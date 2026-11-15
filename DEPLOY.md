@@ -22,16 +22,21 @@ git clone https://github.com/Boss665/Project-Intelligence.git web
 
 ## 2. Add the app to the stack
 
-This adds a `web` service without touching `docker-compose.yml`. Docker Compose reads the override file automatically.
+This adds a `web` service without touching `docker-compose.yml`. Docker Compose reads the override file automatically. The app joins the same Docker networks as Caddy, so Caddy can reach it by the name `web`. (This step needs Caddy running, which it is after the routing stack's own setup.)
 
 ```bash
 cd /opt/routing-stack
-cat > docker-compose.override.yml <<'EOF'
-services:
-  web:
-    build: ./web
-    restart: unless-stopped
-EOF
+NETS=$(docker inspect routing-stack-caddy-1 --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' | sed 's/routing-stack_//g')
+echo "Caddy's networks: $NETS"
+{
+  echo "services:"
+  echo "  web:"
+  echo "    build: ./web"
+  echo "    restart: unless-stopped"
+  echo "    networks:"
+  for n in $NETS; do echo "      - $n"; done
+} > docker-compose.override.yml
+cat docker-compose.override.yml
 docker compose config --services
 ```
 
@@ -47,7 +52,7 @@ docker compose ps web
 docker compose exec caddy wget -qO- http://web:3000 | head -c 120
 ```
 
-`docker compose ps web` should say **(healthy)** after about 30 seconds. The last line should print the start of an HTML page (`<!DOCTYPE html>…`). If it says `bad address 'web'`, Caddy and the app are on different networks: send `docker-compose.yml` to whoever is helping you.
+`docker compose ps web` should say **(healthy)** after about 30 seconds. The last line should print the start of an HTML page (`<!DOCTYPE html>…`). If it says `bad address 'web'`, the app isn't on Caddy's network: check that `docker-compose.override.yml` lists the same networks Caddy is on.
 
 ## 4. Point Caddy at the app, with a password on /admin
 
@@ -97,6 +102,6 @@ cd /opt/routing-stack && docker compose up -d --build web
 docker compose logs --tail=50 web caddy
 ```
 
-- **502 Bad Gateway:** the app isn't running yet or crashed. Check `docker compose ps web` and the `web` logs.
+- **502 Bad Gateway:** if the Caddy log says `lookup web ... no such host`, the app isn't on Caddy's network: redo step 2, then `docker compose up -d web`. Otherwise the app isn't running yet or crashed: check `docker compose ps web` and the `web` logs.
 - **The build stops with "killed" or runs out of memory:** check swap with `free -h`. The VM needs its swap file switched on to build.
 - **The site shows Caddyfile lines as text, or still says "Coming soon":** the new Caddyfile isn't loaded. Redo step 4.
