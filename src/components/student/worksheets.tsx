@@ -33,7 +33,7 @@ function download(sheet: Worksheet) {
     `${sheet.subject} · ${sheet.level}`,
     "",
     ...sheet.questions.map((q, i) => `${i + 1}. ${q}`),
-    ...(sheet.answerKey ? ["", "Answer key", "[The AI writes the answers once it's connected.]"] : []),
+    ...(sheet.answers?.length ? ["", "Answer key", ...sheet.answers.map((a, i) => `${i + 1}. ${a}`)] : []),
   ];
   const url = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/plain" }));
   const link = document.createElement("a");
@@ -56,11 +56,16 @@ export function WorksheetsScreen() {
 
   async function generate() {
     setCreating(true);
-    const sheet = await createWorksheet({ subject, level, topic, count: Number(count), answerKey });
-    await mutate(keys.worksheets);
-    setTopic("");
-    setCreating(false);
-    setOpenId(sheet.id);
+    try {
+      const sheet = await createWorksheet({ subject, level, topic, count: Number(count), answerKey });
+      await mutate(keys.worksheets);
+      setTopic("");
+      setOpenId(sheet.id);
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setCreating(false);
+    }
   }
 
   return (
@@ -87,7 +92,7 @@ export function WorksheetsScreen() {
           </div>
         </div>
         <div className="flex justify-end">
-          <Button variant="primary" onClick={generate} disabled={creating}>
+          <Button variant="primary" onClick={generate} disabled={creating || !topic.trim()}>
             {creating ? "Generating…" : "Generate worksheet"}
           </Button>
         </div>
@@ -106,11 +111,23 @@ export function WorksheetsScreen() {
                 meta={`${sheet.subject} · ${sheet.level} · ${sheet.questions.length} questions`}
                 below={
                   openId === sheet.id ? (
-                    <ol className="flex list-decimal flex-col gap-2 pl-6">
-                      {sheet.questions.map((q, i) => (
-                        <li key={i}>{q}</li>
-                      ))}
-                    </ol>
+                    <div className="flex flex-col gap-4">
+                      <ol className="flex list-decimal flex-col gap-2 pl-6">
+                        {sheet.questions.map((q, i) => (
+                          <li key={i}>{q}</li>
+                        ))}
+                      </ol>
+                      {sheet.answers && sheet.answers.length > 0 && (
+                        <details>
+                          <summary className="cursor-pointer text-muted">Answer key</summary>
+                          <ol className="mt-2 flex list-decimal flex-col gap-2 pl-6">
+                            {sheet.answers.map((a, i) => (
+                              <li key={i}>{a}</li>
+                            ))}
+                          </ol>
+                        </details>
+                      )}
+                    </div>
                   ) : undefined
                 }
               >

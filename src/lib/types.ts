@@ -1,7 +1,6 @@
 /**
- * Shapes of the data the front end reads and writes.
- * The real backend should return these same shapes, so the screens
- * keep working when the sample data is swapped out.
+ * Shapes of the data the screens read and write. The server
+ * (src/server) returns these same shapes.
  */
 
 export type TierId = "lite" | "standard" | "pro";
@@ -50,6 +49,7 @@ export interface CurrentUser {
   email: string;
   planId: PlanId;
   region: string;
+  role: "student" | "admin";
 }
 
 export interface MyUsage {
@@ -78,6 +78,8 @@ export interface Worksheet {
   topic: string;
   questions: string[];
   answerKey: boolean;
+  /** One answer per question, when an answer key was asked for. */
+  answers?: string[];
 }
 
 export interface TutoringSession {
@@ -97,7 +99,7 @@ export interface SyllabusDoc {
   level: string;
   addedOn: string;
   sizeLabel: string;
-  /** Present only for files added in this browser session. */
+  /** Where the saved file opens from. */
   url?: string;
 }
 

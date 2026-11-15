@@ -31,7 +31,8 @@ export function StudyScreen() {
   const { mutate } = useSWRConfig();
   const [notes, setNotes] = useState("");
   const [kind, setKind] = useState<StudySet["kind"]>("flashcards");
-  const [fileName, setFileName] = useState<string | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const fileName = file?.name ?? null;
   const [creating, setCreating] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -40,12 +41,17 @@ export function StudyScreen() {
 
   async function create() {
     setCreating(true);
-    const set = await createStudySet({ notes, kind, fileName: fileName ?? undefined });
-    await mutate(keys.studySets);
-    setNotes("");
-    setFileName(null);
-    setCreating(false);
-    setOpenId(set.id);
+    try {
+      const set = await createStudySet({ notes, kind, file: file ?? undefined });
+      await mutate(keys.studySets);
+      setNotes("");
+      setFile(null);
+      setOpenId(set.id);
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setCreating(false);
+    }
   }
 
   async function remove(id: string) {
@@ -81,7 +87,7 @@ export function StudyScreen() {
               accept=".pdf,.doc,.docx,.txt"
               className="hidden"
               tabIndex={-1}
-              onChange={(e) => setFileName(e.target.files?.[0]?.name ?? null)}
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             />
             {fileName && <span className="self-center text-sm text-muted">{fileName}</span>}
           </div>

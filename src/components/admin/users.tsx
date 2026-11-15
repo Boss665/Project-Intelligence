@@ -39,9 +39,14 @@ export function UsersScreen() {
 
   async function run(id: string, action: () => Promise<void>, refresh: string[]) {
     setBusyId(id);
-    await action();
-    await Promise.all(refresh.map((key) => mutate(key)));
-    setBusyId(null);
+    try {
+      await action();
+      await Promise.all(refresh.map((key) => mutate(key)));
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setBusyId(null);
+    }
   }
 
 

@@ -45,11 +45,16 @@ export function TutoringScreen() {
 
   async function start() {
     setStarting(true);
-    const session = await startSession({ subject, help, question: question.trim() });
-    await mutate(keys.sessions);
-    setQuestion("");
-    setStarting(false);
-    setActiveId(session.id);
+    try {
+      const session = await startSession({ subject, help, question: question.trim() });
+      await mutate(keys.sessions);
+      setQuestion("");
+      setActiveId(session.id);
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setStarting(false);
+    }
   }
 
   if (active) return <SessionView session={active} onBack={() => setActiveId(null)} />;
@@ -103,11 +108,16 @@ function SessionView({ session, onBack }: { session: TutoringSession; onBack: ()
 
   async function reply(text: string) {
     setPending(true);
-    await mutate(keys.sessions, async (current: TutoringSession[] | undefined) => {
-      const updated = await replyInSession(session.id, text);
-      return current?.map((s) => (s.id === updated.id ? updated : s));
-    }, { revalidate: false });
-    setPending(false);
+    try {
+      await mutate(keys.sessions, async (current: TutoringSession[] | undefined) => {
+        const updated = await replyInSession(session.id, text);
+        return current?.map((s) => (s.id === updated.id ? updated : s));
+      }, { revalidate: false });
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setPending(false);
+    }
   }
 
   return (

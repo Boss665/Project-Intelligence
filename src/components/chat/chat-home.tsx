@@ -54,7 +54,7 @@ export function ChatHome() {
             <p className="text-base text-muted">What are we working on today?</p>
           </div>
           <div className="flex flex-col gap-2.5">
-            <Composer onSend={send} disabled={pending || !tier} />
+            <Composer onSend={send} disabled={pending || !tier} allowFiles={false} />
             {pickers("down")}
             {error && <ErrorNote>{error}</ErrorNote>}
           </div>
@@ -74,7 +74,7 @@ export function ChatHome() {
       <div className="sticky bottom-0 border-t border-line bg-canvas/95 px-5 py-3 backdrop-blur sm:px-6">
         <div className="mx-auto flex w-full max-w-[720px] flex-col gap-2">
           {error && <ErrorNote>{error}</ErrorNote>}
-          <Composer onSend={send} disabled={pending || !tier} placeholder="Reply…" />
+          <Composer onSend={send} disabled={pending || !tier} placeholder="Reply…" allowFiles={false} />
           {pickers("up")}
         </div>
       </div>

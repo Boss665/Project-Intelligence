@@ -19,10 +19,10 @@ import {
 } from "@/components/ui/core";
 import { Field, Select } from "@/components/ui/form";
 import { addSyllabusDoc, keys, listSyllabus, removeSyllabusDoc } from "@/lib/api";
-import { LEVELS, MAX_SYLLABUS_DOCS, SUBJECTS, SYLLABUS_FILE_TYPES } from "@/lib/config";
+import { LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, SUBJECTS, SYLLABUS_FILE_TYPES } from "@/lib/config";
 import { cn } from "@/lib/cn";
 
-const MAX_MB = 20;
+const MAX_MB = MAX_UPLOAD_MB;
 
 export function SyllabusScreen() {
   const { data: docs, error, isLoading } = useSWR(keys.syllabus, listSyllabus);
@@ -43,10 +43,15 @@ export function SyllabusScreen() {
     if (file.size > MAX_MB * 1024 * 1024) return setStatus({ text: `Files must be ${MAX_MB} MB or smaller.`, bad: true });
     setUploading(true);
     setStatus({ text: "" });
-    await addSyllabusDoc({ file, subject, level });
-    await mutate(keys.syllabus);
-    setUploading(false);
-    setStatus({ text: `Saved ${file.name}` });
+    try {
+      await addSyllabusDoc({ file, subject, level });
+      await mutate(keys.syllabus);
+      setStatus({ text: `Saved ${file.name}` });
+    } catch (e) {
+      setStatus({ text: e instanceof Error ? e.message : "Couldn't save that file.", bad: true });
+    } finally {
+      setUploading(false);
+    }
     if (fileRef.current) fileRef.current.value = "";
   }
 

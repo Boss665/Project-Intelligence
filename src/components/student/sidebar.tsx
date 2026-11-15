@@ -10,8 +10,10 @@ import {
   Folder,
   Globe,
   GraduationCap,
+  LogOut,
   Menu,
   PanelLeft,
+  ShieldCheck,
   SlidersHorizontal,
   SquarePen,
   User,
@@ -24,7 +26,7 @@ import { useState } from "react";
 import useSWR from "swr";
 import { Brand } from "@/components/brand";
 import { ProgressBar } from "@/components/ui/core";
-import { getMe, getMyUsage, getPlans, keys } from "@/lib/api";
+import { getMe, getMyUsage, getPlans, keys, signOut } from "@/lib/api";
 import { chatStore } from "@/lib/chat-store";
 import { cn } from "@/lib/cn";
 import { RegionDialog } from "./region-dialog";
@@ -108,6 +110,7 @@ export function StudentSidebar() {
         </button>
       )}
 
+      <AdminLink onNavigate={closeMobile} />
       <UsageMeter />
       <UserRow />
     </>
@@ -249,10 +252,24 @@ function UserRow() {
       <span aria-hidden="true" className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-line">
         <User size={18} />
       </span>
-      <span className="flex min-w-0 flex-col">
+      <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate">{me?.name ?? "…"}</span>
-        {plan && <span className="text-xs font-normal text-muted">{plan.name} plan</span>}
+        {plan && <span className="text-xs font-normal text-muted">{me?.role === "admin" ? "Admin" : `${plan.name} plan`}</span>}
       </span>
+      <button type="button" aria-label="Sign out" title="Sign out" onClick={signOut} className={iconButton}>
+        <LogOut size={18} aria-hidden="true" />
+      </button>
     </div>
+  );
+}
+
+function AdminLink({ onNavigate }: { onNavigate: () => void }) {
+  const { data: me } = useSWR(keys.me, getMe);
+  if (me?.role !== "admin") return null;
+  return (
+    <Link href="/admin" onClick={onNavigate} className={rowClass}>
+      <ShieldCheck size={18} className="text-muted" aria-hidden="true" />
+      <span>Admin panel</span>
+    </Link>
   );
 }

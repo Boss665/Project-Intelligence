@@ -1,0 +1,979 @@
+/**
+ * Every /api address the app answers, in one table at the bottom of this file.
+ * Each entry names who may call it: anyone ("public"), anyone signed in,
+ * an approved account ("active"), or an admin.
+ */
+import { readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB } from "@/lib/config";
+import type {
+  Card,
+  ChatMessage,
+  CurrentUser,
+  Effort,
+  GatewaySettings,
+  HelpLevel,
+  PendingRequest,
+  Plan,
+  PlanId,
+  PromoCode,
+  PromptBlock,
+  PromptVersion,
+  Project,
+  Provider,
+  ProviderDraft,
+  SpendSettings,
+  Student,
+  StudySet,
+  SyllabusDoc,
+  TierId,
+  TierSettings,
+  TutoringSession,
+  UsagePeriod,
+  UsageSummary,
+  Worksheet,
+} from "@/lib/types";
+import { apiBase, generate, parseJsonReply, planOf, testEndpoint, usedToday } from "./ai";
+import {
+  type Access,
+  clientIp,
+  endAllSessions,
+  endSession,
+  HttpError,
+  recordAttempt,
+  requireAccess,
+  startSession,
+  tooManyAttempts,
+  type UserRow,
+} from "./auth";
+import { decrypt, encrypt, hashPassword, newId, verifyPassword } from "./crypto";
+import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, type StoredGateway } from "./db";
+import { extractText } from "./extract";
+import { formatDate, formatDateTime, startOf } from "./time";
+
+interface Ctx {
+  request: Request;
+  url: URL;
+  user: UserRow;
+  params: Record<string, string>;
+}
+type Handler = (ctx: Ctx) => unknown | Promise<unknown>;
+
+const TIER_IDS: TierId[] = ["lite", "standard", "pro"];
+const PLAN_IDS: PlanId[] = ["basic", "pro"];
+const BLOCKS: PromptBlock[] = ["shared", "lite", "standard", "pro"];
+
+/* ---------- small helpers ---------- */
+
+async function body(request: Request): Promise<Record<string, unknown>> {
+  try {
+    const data = await request.json();
+    if (data && typeof data === "object" && !Array.isArray(data)) return data as Record<string, unknown>;
+  } catch {
+    /* fall through */
+  }
+  throw new HttpError(400, "That request couldn't be read.");
+}
+
+function text(value: unknown, max = 500) {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[], message: string): T {
+  if (typeof value === "string" && (allowed as readonly string[]).includes(value)) return value as T;
+  throw new HttpError(400, message);
+}
+
+function last4(key: string) {
+  return key.trim().slice(-4);
+}
+
+function httpUrl(value: string) {
+  if (!value) return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol === "http:" || url.protocol === "https:") return value;
+  } catch {
+    /* fall through */
+  }
+  throw new HttpError(400, "Addresses must start with http:// or https://");
+}
+
+function sizeLabel(bytes: number) {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function toCurrentUser(user: UserRow): CurrentUser {
+  return { id: user.id, name: user.name, email: user.email, planId: user.plan_id, region: user.region, role: user.role };
+}
+
+function withCookie(data: unknown, cookie: string) {
+  return Response.json(data, { headers: { "set-cookie": cookie } });
+}
+
+/* ---------- accounts ---------- */
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const WINDOW = 15 * 60_000;
+
+const signUp: Handler = async ({ request }) => {
+  const input = await body(request);
+  const name = text(input.name, 80);
+  const email = text(input.email, 200).toLowerCase();
+  const password = typeof input.password === "string" ? input.password : "";
+  if (!name) throw new HttpError(400, "Enter your name.");
+  if (!EMAIL.test(email)) throw new HttpError(400, "Enter a valid email address.");
+  if (password.length < 8 || password.length > 200) throw new HttpError(400, "Use a password of at least 8 characters.");
+
+  const ipKey = `signup:${clientIp(request)}`;
+  if (tooManyAttempts(ipKey, 5)) throw new HttpError(429, "Too many sign-ups from here. Try again in an hour.");
+  const waiting = db().prepare("SELECT COUNT(*) AS n FROM users WHERE status = 'waiting'").get() as { n: number };
+  if (waiting.n >= 500) throw new HttpError(503, "Sign-ups are paused for now. Please try again later.");
+  if (db().prepare("SELECT 1 FROM users WHERE email = ?").get(email)) {
+    throw new HttpError(409, "An account with this email already exists. Sign in instead.");
+  }
+  recordAttempt(ipKey, 60 * 60_000);
+
+  const id = newId("u");
+  db()
+    .prepare("INSERT INTO users (id, name, email, password_hash, role, status, plan_id, created_at) VALUES (?, ?, ?, ?, 'student', 'waiting', 'basic', ?)")
+    .run(id, name, email, hashPassword(password), Date.now());
+  return withCookie({ role: "student", status: "waiting" }, startSession(id));
+};
+
+const signIn: Handler = async ({ request }) => {
+  const input = await body(request);
+  const email = text(input.email, 200).toLowerCase();
+  const password = typeof input.password === "string" ? input.password : "";
+  const key = `login:${clientIp(request)}:${email}`;
+  if (tooManyAttempts(key, 8)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+
+  const user = db().prepare("SELECT * FROM users WHERE email = ?").get(email) as UserRow | undefined;
+  if (!user || !verifyPassword(password, user.password_hash)) {
+    recordAttempt(key, WINDOW);
+    throw new HttpError(401, "That email or password isn't right.");
+  }
+  return withCookie({ role: user.role, status: user.status }, startSession(user.id));
+};
+
+const signOut: Handler = ({ request }) => withCookie({ ok: true }, endSession(request));
+
+const sessionInfo: Handler = ({ user }) =>
+  user ? { signedIn: true, role: user.role, status: user.status, name: user.name } : { signedIn: false };
+
+/* ---------- student: account ---------- */
+
+const getMe: Handler = ({ user }) => toCurrentUser(user);
+
+const patchMe: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const region = text(input.region, 80);
+  db().prepare("UPDATE users SET region = ? WHERE id = ?").run(region, user.id);
+  return toCurrentUser({ ...user, region });
+};
+
+const myUsage: Handler = ({ user }) => ({ used: usedToday(user.id), limit: planOf(user).dailyMessages });
+
+const getTiers: Handler = ({ user }) => {
+  const settings = getSetting<TierSettings>("tiers");
+  if (user.role === "admin") return settings;
+  // Students don't need to see model IDs or prices.
+  return {
+    ...settings,
+    tiers: settings.tiers.map((t) => ({ ...t, modelId: "", maxReplyTokens: "", inputPricePerM: "", outputPricePerM: "" })),
+  };
+};
+
+const getPlans: Handler = () => getSetting<Plan[]>("plans");
+
+/* ---------- student: chat ---------- */
+
+function history(value: unknown): Array<Pick<ChatMessage, "role" | "text">> {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((m): m is { role: string; text: string } => m && typeof m.text === "string" && (m.role === "user" || m.role === "assistant"))
+    .map((m) => ({ role: m.role as ChatMessage["role"], text: m.text }));
+}
+
+const chat: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const message = text(input.text, 20_000);
+  if (!message) throw new HttpError(400, "Type a message first.");
+  const reply = await generate(user, {
+    mode: "chat",
+    tier: oneOf(input.tier, TIER_IDS, "Pick an AI mode."),
+    effort: oneOf(input.effort ?? "balanced", ["quick", "balanced", "deep"] as Effort[], "Pick an effort level."),
+    messages: [...history(input.history), { role: "user", text: message }],
+  });
+  return { id: newId("m"), role: "assistant", text: reply } satisfies ChatMessage;
+};
+
+/* ---------- student: study sets ---------- */
+
+async function upload(form: FormData, field = "file") {
+  const file = form.get(field);
+  if (!(file instanceof File) || file.size === 0) return null;
+  if (file.size > MAX_UPLOAD_MB * 1024 * 1024) throw new HttpError(413, `Files must be ${MAX_UPLOAD_MB} MB or smaller.`);
+  const ext = file.name.toLowerCase().split(".").pop() ?? "";
+  if (!["pdf", "doc", "docx", "txt"].includes(ext)) throw new HttpError(400, "Use a PDF, Word or text file.");
+  return { name: file.name.slice(0, 200), bytes: new Uint8Array(await file.arrayBuffer()), size: file.size };
+}
+
+const listStudy: Handler = ({ user }) => listItems<StudySet>(user.id, "study");
+
+const createStudy: Handler = async ({ request, user }) => {
+  const form = await request.formData();
+  const kind = oneOf(form.get("kind"), ["flashcards", "quiz"] as const, "Pick flashcards or quiz.");
+  const notes = text(form.get("notes"), 30_000);
+  const file = await upload(form);
+  const fileText = file ? await extractText(file.name, file.bytes) : "";
+  if (file && !fileText && !notes) {
+    throw new HttpError(400, "That file's text couldn't be read. Paste your notes into the box instead.");
+  }
+  const source = [notes, fileText].filter(Boolean).join("\n\n").slice(0, 30_000);
+  if (!source) throw new HttpError(400, "Add some notes or a topic first.");
+
+  const reply = await generate(user, {
+    mode: "study",
+    instructions:
+      `OUTPUT FORMAT\nMake ${kind === "quiz" ? "quiz questions" : "flashcards"} from the student's notes. ` +
+      'Reply with only JSON, no other text: {"title": "short title", "subject": "school subject", "cards": [{"front": "...", "back": "..."}]}. ' +
+      (kind === "quiz"
+        ? "front is the question; back is the correct answer with a one-line reason."
+        : "front is a term or question; back is the answer."),
+    messages: [{ role: "user", text: source }],
+  });
+  const parsed = parseJsonReply<{ title?: unknown; subject?: unknown; cards?: unknown }>(reply);
+  const cards: Card[] = (Array.isArray(parsed.cards) ? parsed.cards : [])
+    .map((c) => ({ front: text((c as Card)?.front, 2000), back: text((c as Card)?.back, 4000) }))
+    .filter((c) => c.front && c.back)
+    .slice(0, 60);
+  if (cards.length === 0) throw new HttpError(502, "The AI didn't return any cards. Please try again.");
+  const set: StudySet = {
+    id: newId("s"),
+    title: text(parsed.title, 80) || file?.name || "Study set",
+    subject: text(parsed.subject, 60) || "General",
+    kind,
+    cards,
+  };
+  saveItem(user.id, "study", set);
+  return set;
+};
+
+const deleteStudy: Handler = ({ user, params }) => deleteItem(user.id, "study", params.id);
+
+/* ---------- student: worksheets ---------- */
+
+const listSheets: Handler = ({ user }) => listItems<Worksheet>(user.id, "worksheet");
+
+const createSheet: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const subject = text(input.subject, 60);
+  const level = text(input.level, 60);
+  const topic = text(input.topic, 200);
+  const count = Math.max(1, Math.min(20, Math.round(Number(input.count) || 10)));
+  const answerKey = input.answerKey === true;
+  if (!topic) throw new HttpError(400, "Enter a topic first.");
+
+  const reply = await generate(user, {
+    mode: "worksheets",
+    subject,
+    level,
+    instructions:
+      `OUTPUT FORMAT\nWrite exactly ${count} practice questions. Reply with only JSON, no other text: ` +
+      (answerKey
+        ? '{"title": "short title", "questions": ["..."], "answers": ["..."]}. answers holds one answer per question, in the same order.'
+        : '{"title": "short title", "questions": ["..."]}. Do not include answers.'),
+    messages: [{ role: "user", text: `Subject: ${subject}\nLevel: ${level}\nTopic: ${topic}` }],
+  });
+  const parsed = parseJsonReply<{ title?: unknown; questions?: unknown; answers?: unknown }>(reply);
+  const strings = (value: unknown) =>
+    (Array.isArray(value) ? value : []).map((v) => text(typeof v === "string" ? v : JSON.stringify(v), 4000)).filter(Boolean);
+  const questions = strings(parsed.questions).slice(0, 40);
+  if (questions.length === 0) throw new HttpError(502, "The AI didn't return any questions. Please try again.");
+  const sheet: Worksheet = {
+    id: newId("w"),
+    title: text(parsed.title, 80) || `${topic} practice`,
+    subject,
+    level,
+    topic,
+    questions,
+    answerKey,
+    ...(answerKey ? { answers: strings(parsed.answers).slice(0, 40) } : {}),
+  };
+  saveItem(user.id, "worksheet", sheet);
+  return sheet;
+};
+
+/* ---------- student: tutoring ---------- */
+
+const HELP_NOTE: Record<HelpLevel, string> = {
+  hints: "Give short hints only and let the student do the working.",
+  steps: "Guide the student one step at a time and wait for their answer.",
+  walkthrough: "Walk through the solution in full, one step per reply, explaining each step.",
+};
+
+function tutorInstructions(session: TutoringSession) {
+  return (
+    `TUTORING SESSION\n${HELP_NOTE[session.help]}\nThis is step ${session.step} of ${session.totalSteps}. ` +
+    (session.step >= session.totalSteps ? "Wrap up: confirm the answer and offer a similar question to try." : "Do not give the final answer yet.")
+  );
+}
+
+const listTutoring: Handler = ({ user }) => listItems<TutoringSession>(user.id, "tutoring");
+
+const startTutoring: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const question = text(input.question, 8000);
+  if (!question) throw new HttpError(400, "Type the question you're stuck on.");
+  const session: TutoringSession = {
+    id: newId("t"),
+    topic: question.slice(0, 48),
+    subject: text(input.subject, 60),
+    help: oneOf(input.help, ["hints", "steps", "walkthrough"] as HelpLevel[], "Pick how much help you want."),
+    step: 1,
+    totalSteps: 4,
+    messages: [{ id: newId("m"), role: "user", text: question }],
+  };
+  const reply = await generate(user, {
+    mode: "tutoring",
+    subject: session.subject,
+    instructions: tutorInstructions(session),
+    messages: session.messages,
+  });
+  session.messages.push({ id: newId("m"), role: "assistant", text: reply });
+  saveItem(user.id, "tutoring", session);
+  return session;
+};
+
+const replyTutoring: Handler = async ({ request, user, params }) => {
+  const session = getItem<TutoringSession>(user.id, "tutoring", params.id);
+  if (!session) throw new HttpError(404, "Session not found.");
+  const input = await body(request);
+  const answer = text(input.text, 8000);
+  if (!answer) throw new HttpError(400, "Type your answer first.");
+  session.messages.push({ id: newId("m"), role: "user", text: answer });
+  session.step = Math.min(session.step + 1, session.totalSteps);
+  const reply = await generate(user, {
+    mode: "tutoring",
+    subject: session.subject,
+    instructions: tutorInstructions(session),
+    messages: session.messages,
+  });
+  session.messages.push({ id: newId("m"), role: "assistant", text: reply });
+  saveItem(user.id, "tutoring", session);
+  return session;
+};
+
+/* ---------- student: syllabus ---------- */
+
+interface DocRow {
+  id: string;
+  name: string;
+  subject: string;
+  level: string;
+  size: number;
+  created_at: number;
+}
+
+function toDoc(row: DocRow): SyllabusDoc {
+  return {
+    id: row.id,
+    name: row.name,
+    subject: row.subject,
+    level: row.level,
+    addedOn: formatDate(row.created_at),
+    sizeLabel: sizeLabel(row.size),
+    url: `/api/syllabus/${row.id}/file`,
+  };
+}
+
+const listSyllabus: Handler = ({ user }) =>
+  (db().prepare("SELECT * FROM syllabus_docs WHERE user_id = ? ORDER BY created_at DESC").all(user.id) as unknown as DocRow[]).map(toDoc);
+
+const addSyllabus: Handler = async ({ request, user }) => {
+  const form = await request.formData();
+  const file = await upload(form);
+  if (!file) throw new HttpError(400, "Choose a file first.");
+  const count = db().prepare("SELECT COUNT(*) AS n FROM syllabus_docs WHERE user_id = ?").get(user.id) as { n: number };
+  if (count.n >= MAX_SYLLABUS_DOCS) throw new HttpError(400, `You can save up to ${MAX_SYLLABUS_DOCS} documents.`);
+  const row: DocRow = {
+    id: newId("d"),
+    name: file.name,
+    subject: text(form.get("subject"), 60),
+    level: text(form.get("level"), 60),
+    size: file.size,
+    created_at: Date.now(),
+  };
+  await writeFile(path.join(FILES_DIR, row.id), file.bytes);
+  const extracted = await extractText(file.name, file.bytes);
+  db()
+    .prepare("INSERT INTO syllabus_docs (id, user_id, name, subject, level, size, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(row.id, user.id, row.name, row.subject, row.level, row.size, extracted, row.created_at);
+  return toDoc(row);
+};
+
+async function removeDocFiles(ids: string[]) {
+  await Promise.all(ids.map((id) => rm(path.join(FILES_DIR, id), { force: true })));
+}
+
+const removeSyllabus: Handler = async ({ user, params }) => {
+  const result = db().prepare("DELETE FROM syllabus_docs WHERE id = ? AND user_id = ?").run(params.id, user.id);
+  if (result.changes) await removeDocFiles([params.id]);
+};
+
+const FILE_TYPES: Record<string, string> = {
+  pdf: "application/pdf",
+  txt: "text/plain; charset=utf-8",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+};
+
+const openSyllabus: Handler = async ({ user, params }) => {
+  const row = db().prepare("SELECT name FROM syllabus_docs WHERE id = ? AND user_id = ?").get(params.id, user.id) as
+    | { name: string }
+    | undefined;
+  if (!row) throw new HttpError(404, "Document not found.");
+  const ext = row.name.toLowerCase().split(".").pop() ?? "";
+  const bytes = await readFile(path.join(FILES_DIR, params.id));
+  return new Response(new Uint8Array(bytes), {
+    headers: {
+      "content-type": FILE_TYPES[ext] ?? "application/octet-stream",
+      "content-disposition": `${ext === "pdf" || ext === "txt" ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, no-store",
+    },
+  });
+};
+
+/* ---------- student: projects and promo codes ---------- */
+
+const listProjects: Handler = ({ user }) => listItems<Project>(user.id, "project");
+
+const createProject: Handler = async ({ request, user }) => {
+  const name = text((await body(request)).name, 80);
+  if (!name) throw new HttpError(400, "Give the project a name.");
+  const project: Project = { id: newId("p"), name, chats: 0, updatedOn: formatDate(Date.now()) };
+  saveItem(user.id, "project", project);
+  return project;
+};
+
+interface PromoRow {
+  id: string;
+  code: string;
+  discount_percent: number;
+  uses_allowed: number;
+  used: number;
+  expires: string;
+  active: number;
+}
+
+function promoExpired(expires: string) {
+  const end = Date.parse(expires);
+  return Number.isFinite(end) && end + 86_400_000 < Date.now();
+}
+
+const applyPromo: Handler = async ({ request, user }) => {
+  const code = text((await body(request)).code, 60);
+  const row = db().prepare("SELECT * FROM promo_codes WHERE code = ? COLLATE NOCASE").get(code) as PromoRow | undefined;
+  if (!row) return { ok: false, message: "That code isn't valid. Check the spelling and try again." };
+  const redeemed = db().prepare("SELECT 1 FROM promo_redemptions WHERE code_id = ? AND user_id = ?").get(row.id, user.id);
+  const applied = { ok: true, message: `Code applied: ${row.discount_percent}% off your next bill.` };
+  if (redeemed) return applied;
+  if (!row.active || row.used >= row.uses_allowed || promoExpired(row.expires)) {
+    return { ok: false, message: "That code has expired or has no uses left." };
+  }
+  db().prepare("INSERT INTO promo_redemptions (code_id, user_id, redeemed_at) VALUES (?, ?, ?)").run(row.id, user.id, Date.now());
+  db().prepare("UPDATE promo_codes SET used = used + 1 WHERE id = ?").run(row.id);
+  return applied;
+};
+
+/* ---------- admin: users ---------- */
+
+const listPending: Handler = () =>
+  (db().prepare("SELECT * FROM users WHERE role = 'student' AND status = 'waiting' ORDER BY created_at").all() as unknown as UserRow[]).map(
+    (u): PendingRequest => ({ id: u.id, name: u.name, email: u.email, requestedOn: formatDate(u.created_at) })
+  );
+
+const approve: Handler = ({ params }) => {
+  db().prepare("UPDATE users SET status = 'active' WHERE id = ? AND role = 'student' AND status = 'waiting'").run(params.id);
+};
+
+async function deleteStudent(id: string) {
+  const user = db().prepare("SELECT id FROM users WHERE id = ? AND role = 'student'").get(id);
+  if (!user) return;
+  const docs = db().prepare("SELECT id FROM syllabus_docs WHERE user_id = ?").all(id) as Array<{ id: string }>;
+  for (const table of ["sessions", "items", "syllabus_docs", "promo_redemptions"]) {
+    db().prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
+  }
+  db().prepare("DELETE FROM users WHERE id = ?").run(id);
+  await removeDocFiles(docs.map((d) => d.id));
+}
+
+const decline: Handler = ({ params }) => deleteStudent(params.id);
+
+const listStudents: Handler = () =>
+  (
+    db().prepare("SELECT * FROM users WHERE role = 'student' AND status != 'waiting' ORDER BY created_at").all() as unknown as UserRow[]
+  ).map(
+    (u): Student => ({
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      planId: u.plan_id,
+      status: u.status === "suspended" ? "suspended" : "active",
+      joinedOn: formatDate(u.created_at),
+    })
+  );
+
+const patchStudent: Handler = async ({ request, params }) => {
+  const input = await body(request);
+  if (input.planId !== undefined) {
+    db()
+      .prepare("UPDATE users SET plan_id = ? WHERE id = ? AND role = 'student'")
+      .run(oneOf(input.planId, PLAN_IDS, "Unknown plan."), params.id);
+  }
+  if (input.status !== undefined) {
+    const status = oneOf(input.status, ["active", "suspended"] as const, "Unknown status.");
+    db().prepare("UPDATE users SET status = ? WHERE id = ? AND role = 'student' AND status != 'waiting'").run(status, params.id);
+    if (status === "suspended") endAllSessions(params.id);
+  }
+};
+
+const removeStudent: Handler = ({ params }) => deleteStudent(params.id);
+
+/* ---------- admin: gateway and providers ---------- */
+
+function toGateway(stored: StoredGateway): GatewaySettings {
+  return { url: stored.url, keyLast4: stored.keyLast4, autoFailover: stored.autoFailover };
+}
+
+const getGateway: Handler = () => toGateway(getSetting<StoredGateway>("gateway"));
+
+const putGateway: Handler = async ({ request }) => {
+  const input = await body(request);
+  const stored = getSetting<StoredGateway>("gateway");
+  stored.url = httpUrl(text(input.url, 500));
+  stored.autoFailover = input.autoFailover !== false;
+  const newKey = text(input.newKey, 500);
+  if (newKey) {
+    stored.keyEnc = encrypt(newKey);
+    stored.keyLast4 = last4(newKey);
+  }
+  setSetting("gateway", stored);
+  return toGateway(stored);
+};
+
+interface ProviderRow {
+  id: string;
+  position: number;
+  name: string;
+  base_url: string;
+  key_enc: string | null;
+  key_last4: string | null;
+  models: string;
+  enabled: number;
+  last_test: string | null;
+}
+
+function providerRows() {
+  return db().prepare("SELECT * FROM providers ORDER BY position").all() as unknown as ProviderRow[];
+}
+
+function toProvider(row: ProviderRow): Provider {
+  return {
+    id: row.id,
+    name: row.name,
+    baseUrl: row.base_url,
+    keyLast4: row.key_last4,
+    models: row.models,
+    enabled: row.enabled === 1,
+    lastTest: row.last_test,
+  };
+}
+
+const getProviders: Handler = () => providerRows().map(toProvider);
+
+const putProviders: Handler = async ({ request }) => {
+  const input = await body(request);
+  const drafts = (Array.isArray(input.providers) ? input.providers : []) as ProviderDraft[];
+  if (drafts.length > 10) throw new HttpError(400, "You can list up to 10 providers.");
+  const existing = new Map(providerRows().map((r) => [r.id, r]));
+  const rows = drafts.map((draft, position) => {
+    const old = existing.get(String(draft.id));
+    const newKey = text(draft.newKey, 500);
+    return {
+      id: old?.id ?? newId("pv"),
+      position,
+      name: text(draft.name, 80),
+      base_url: httpUrl(text(draft.baseUrl, 500)),
+      key_enc: newKey ? encrypt(newKey) : (old?.key_enc ?? null),
+      key_last4: newKey ? last4(newKey) : (old?.key_last4 ?? null),
+      models: text(draft.models, 1000),
+      enabled: draft.enabled === false ? 0 : 1,
+      last_test: old?.last_test ?? null,
+    };
+  });
+  const conn = db();
+  conn.exec("BEGIN");
+  try {
+    conn.exec("DELETE FROM providers");
+    const insert = conn.prepare(
+      "INSERT INTO providers (id, position, name, base_url, key_enc, key_last4, models, enabled, last_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    );
+    for (const r of rows) insert.run(r.id, r.position, r.name, r.base_url, r.key_enc, r.key_last4, r.models, r.enabled, r.last_test);
+    conn.exec("COMMIT");
+  } catch (error) {
+    conn.exec("ROLLBACK");
+    throw error;
+  }
+  return providerRows().map(toProvider);
+};
+
+/** Tests an address with the key just typed, or the saved one if none was typed. */
+const testConnection: Handler = async ({ request }) => {
+  const input = await body(request);
+  const url = text(input.url, 500);
+  if (!url) return { note: "Add an address first" };
+  httpUrl(url);
+  let key = text(input.newKey, 500);
+  let providerId: string | null = null;
+  if (input.kind === "provider") {
+    const row = db().prepare("SELECT id, key_enc FROM providers WHERE id = ?").get(text(input.id, 80)) as
+      | { id: string; key_enc: string | null }
+      | undefined;
+    providerId = row?.id ?? null;
+    if (!key && row?.key_enc) key = decrypt(row.key_enc);
+  } else if (!key) {
+    const stored = getSetting<StoredGateway>("gateway");
+    if (stored.keyEnc) key = decrypt(stored.keyEnc);
+  }
+  if (!key) return { note: "Add a key first" };
+
+  let note: string;
+  try {
+    await testEndpoint(url, key);
+    note = `Connected at ${formatDateTime(Date.now())}`;
+  } catch (error) {
+    const reason = error instanceof Error && /refused|answered/.test(error.message) ? error.message : `no answer from ${apiBase(url)}`;
+    note = `Couldn't connect: ${reason}`;
+  }
+  if (providerId) db().prepare("UPDATE providers SET last_test = ? WHERE id = ?").run(note, providerId);
+  return { note };
+};
+
+/* ---------- admin: tiers, prompts, plans ---------- */
+
+const putTiers: Handler = async ({ request }) => {
+  const input = (await body(request)) as unknown as TierSettings;
+  const current = getSetting<TierSettings>("tiers");
+  const tiers = current.tiers.map((old) => {
+    const next = (Array.isArray(input.tiers) ? input.tiers : []).find((t) => t?.id === old.id);
+    if (!next) return old;
+    return {
+      id: old.id,
+      name: text(next.name, 40) || old.name,
+      blurb: text(next.blurb, 120),
+      enabled: next.enabled !== false,
+      modelId: text(next.modelId, 200),
+      maxReplyTokens: text(next.maxReplyTokens, 12),
+      inputPricePerM: text(next.inputPricePerM, 12),
+      outputPricePerM: text(next.outputPricePerM, 12),
+    };
+  });
+  const settings: TierSettings = { tiers, defaultTier: oneOf(input.defaultTier, TIER_IDS, "Unknown default tier.") };
+  setSetting("tiers", settings);
+  return settings;
+};
+
+interface PromptRow {
+  id: string;
+  block: PromptBlock;
+  text: string;
+  saved_at: number;
+  saved_by: string;
+  current: number;
+}
+
+function toVersion(row: PromptRow): PromptVersion {
+  return { id: row.id, block: row.block, text: row.text, savedOn: formatDateTime(row.saved_at), savedBy: row.saved_by, current: row.current === 1 };
+}
+
+const listPrompts: Handler = () =>
+  (db().prepare("SELECT * FROM prompt_versions ORDER BY saved_at DESC, rowid DESC").all() as unknown as PromptRow[]).map(toVersion);
+
+function savePrompt(block: PromptBlock, promptText: string, by: string) {
+  const row: PromptRow = { id: newId("v"), block, text: promptText, saved_at: Date.now(), saved_by: by, current: 1 };
+  db().prepare("UPDATE prompt_versions SET current = 0 WHERE block = ?").run(block);
+  db()
+    .prepare("INSERT INTO prompt_versions (id, block, text, saved_at, saved_by, current) VALUES (?, ?, ?, ?, ?, 1)")
+    .run(row.id, row.block, row.text, row.saved_at, row.saved_by);
+  return toVersion(row);
+}
+
+const postPrompt: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const promptText = typeof input.text === "string" ? input.text.slice(0, 50_000) : "";
+  return savePrompt(oneOf(input.block, BLOCKS, "Unknown prompt block."), promptText, user.name);
+};
+
+const restorePrompt: Handler = ({ params, user }) => {
+  const old = db().prepare("SELECT * FROM prompt_versions WHERE id = ?").get(params.id) as PromptRow | undefined;
+  if (!old) throw new HttpError(404, "Version not found.");
+  return savePrompt(old.block, old.text, user.name);
+};
+
+const putPlans: Handler = async ({ request }) => {
+  const input = await body(request);
+  const incoming = (Array.isArray(input.plans) ? input.plans : []) as Plan[];
+  const plans = getSetting<Plan[]>("plans").map((old) => {
+    const next = incoming.find((p) => p?.id === old.id);
+    if (!next) return old;
+    return {
+      id: old.id,
+      name: text(next.name, 40) || old.name,
+      price: text(next.price, 40),
+      dailyMessages: Math.max(0, Math.min(100_000, Math.round(Number(next.dailyMessages) || 0))),
+      tiers: TIER_IDS.filter((id) => Array.isArray(next.tiers) && next.tiers.includes(id)),
+    };
+  });
+  setSetting("plans", plans);
+  return plans;
+};
+
+function toPromo(row: PromoRow): PromoCode {
+  return {
+    id: row.id,
+    code: row.code,
+    discountPercent: row.discount_percent,
+    usesAllowed: row.uses_allowed,
+    used: row.used,
+    expires: row.expires,
+    active: row.active === 1,
+  };
+}
+
+const listPromos: Handler = () =>
+  (db().prepare("SELECT * FROM promo_codes ORDER BY rowid DESC").all() as unknown as PromoRow[]).map(toPromo);
+
+const addPromo: Handler = async ({ request }) => {
+  const input = await body(request);
+  const code = text(input.code, 40).toUpperCase();
+  if (!code) throw new HttpError(400, "Enter a code.");
+  if (db().prepare("SELECT 1 FROM promo_codes WHERE code = ? COLLATE NOCASE").get(code)) {
+    throw new HttpError(409, "That code already exists.");
+  }
+  const row: PromoRow = {
+    id: newId("c"),
+    code,
+    discount_percent: Math.max(1, Math.min(100, Math.round(Number(input.discountPercent) || 0))),
+    uses_allowed: Math.max(1, Math.min(1_000_000, Math.round(Number(input.usesAllowed) || 1))),
+    used: 0,
+    expires: text(input.expires, 40) || "No expiry",
+    active: 1,
+  };
+  db()
+    .prepare("INSERT INTO promo_codes (id, code, discount_percent, uses_allowed, used, expires, active) VALUES (?, ?, ?, ?, 0, ?, 1)")
+    .run(row.id, row.code, row.discount_percent, row.uses_allowed, row.expires);
+  return toPromo(row);
+};
+
+const patchPromo: Handler = async ({ request, params }) => {
+  const input = await body(request);
+  db().prepare("UPDATE promo_codes SET active = ? WHERE id = ?").run(input.active === true ? 1 : 0, params.id);
+};
+
+const deletePromo: Handler = ({ params }) => {
+  db().prepare("DELETE FROM promo_redemptions WHERE code_id = ?").run(params.id);
+  db().prepare("DELETE FROM promo_codes WHERE id = ?").run(params.id);
+};
+
+/* ---------- admin: usage ---------- */
+
+const getUsage: Handler = ({ url }) => {
+  const period = oneOf(url.searchParams.get("period") ?? "today", ["today", "week", "month"] as UsagePeriod[], "Unknown period.");
+  const since = startOf(period);
+  const conn = db();
+  const plans = getSetting<Plan[]>("plans");
+  const tiers = getSetting<TierSettings>("tiers").tiers;
+
+  const tierRows = conn
+    .prepare(
+      "SELECT tier, SUM(ok) AS messages, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out, SUM(cost) AS cost FROM usage WHERE created_at >= ? GROUP BY tier"
+    )
+    .all(since) as Array<{ tier: string; messages: number; tokens_in: number; tokens_out: number; cost: number }>;
+  const byTier = tiers.map((tier) => {
+    const row = tierRows.find((r) => r.tier === tier.id);
+    return { name: tier.name, messages: row?.messages ?? 0, tokensIn: row?.tokens_in ?? 0, tokensOut: row?.tokens_out ?? 0, cost: row?.cost ?? 0 };
+  });
+
+  const byProvider = (
+    conn
+      .prepare(
+        "SELECT provider AS name, COUNT(*) AS requests, SUM(1 - ok) AS failed, SUM(cost) AS cost FROM usage WHERE created_at >= ? GROUP BY provider ORDER BY requests DESC"
+      )
+      .all(since) as Array<{ name: string; requests: number; failed: number; cost: number }>
+  ).map((r) => ({ ...r }));
+
+  const students = conn.prepare("SELECT id, name, plan_id, status FROM users WHERE role = 'student' AND status != 'waiting' ORDER BY name").all() as Array<{
+    id: string;
+    name: string;
+    plan_id: PlanId;
+    status: string;
+  }>;
+  const planRows = conn
+    .prepare(
+      "SELECT u.plan_id AS plan, SUM(g.ok) AS messages, SUM(g.cost) AS cost FROM usage g JOIN users u ON u.id = g.user_id WHERE g.created_at >= ? GROUP BY u.plan_id"
+    )
+    .all(since) as Array<{ plan: string; messages: number; cost: number }>;
+  const byPlan = plans.map((plan) => {
+    const row = planRows.find((r) => r.plan === plan.id);
+    return {
+      name: plan.name,
+      students: students.filter((s) => s.plan_id === plan.id).length,
+      messages: row?.messages ?? 0,
+      cost: row?.cost ?? 0,
+    };
+  });
+
+  const todayRows = conn
+    .prepare("SELECT user_id, COUNT(*) AS n FROM usage WHERE ok = 1 AND created_at >= ? GROUP BY user_id")
+    .all(startOf("today")) as Array<{ user_id: string; n: number }>;
+  const byStudent = students.map((s) => {
+    const plan = plans.find((p) => p.id === s.plan_id);
+    return {
+      id: s.id,
+      name: s.name,
+      plan: plan?.name ?? s.plan_id,
+      used: todayRows.find((r) => r.user_id === s.id)?.n ?? 0,
+      limit: plan?.dailyMessages ?? 0,
+    };
+  });
+
+  return {
+    period,
+    messages: byTier.reduce((sum, r) => sum + r.messages, 0),
+    activeStudents: students.filter((s) => s.status === "active").length,
+    estimatedCost: byTier.reduce((sum, r) => sum + r.cost, 0),
+    atCap: byStudent.filter((s) => s.limit > 0 && s.used >= s.limit).length,
+    byTier,
+    byProvider,
+    byPlan,
+    byStudent,
+  } satisfies UsageSummary;
+};
+
+const getSpend: Handler = () => getSetting<SpendSettings>("spend");
+
+const putSpend: Handler = async ({ request }) => {
+  const input = await body(request);
+  const settings: SpendSettings = {
+    monthlyLimit: text(input.monthlyLimit, 12),
+    alertPercent: text(input.alertPercent, 6),
+    blockAtLimit: input.blockAtLimit !== false,
+  };
+  setSetting("spend", settings);
+  return settings;
+};
+
+/* ---------- the table ---------- */
+
+const ROUTES: Array<[method: string, pattern: string, access: Access, handler: Handler]> = [
+  ["GET", "/health", "public", () => ({ ok: true })],
+  ["POST", "/auth/signup", "public", signUp],
+  ["POST", "/auth/login", "public", signIn],
+  ["POST", "/auth/logout", "public", signOut],
+  ["GET", "/auth/session", "public", sessionInfo],
+
+  ["GET", "/me", "active", getMe],
+  ["PATCH", "/me", "active", patchMe],
+  ["GET", "/me/usage", "active", myUsage],
+  ["GET", "/tiers", "active", getTiers],
+  ["GET", "/plans", "active", getPlans],
+  ["POST", "/chat", "active", chat],
+  ["GET", "/study-sets", "active", listStudy],
+  ["POST", "/study-sets", "active", createStudy],
+  ["DELETE", "/study-sets/:id", "active", deleteStudy],
+  ["GET", "/worksheets", "active", listSheets],
+  ["POST", "/worksheets", "active", createSheet],
+  ["GET", "/tutoring", "active", listTutoring],
+  ["POST", "/tutoring", "active", startTutoring],
+  ["POST", "/tutoring/:id/reply", "active", replyTutoring],
+  ["GET", "/syllabus", "active", listSyllabus],
+  ["POST", "/syllabus", "active", addSyllabus],
+  ["DELETE", "/syllabus/:id", "active", removeSyllabus],
+  ["GET", "/syllabus/:id/file", "active", openSyllabus],
+  ["GET", "/projects", "active", listProjects],
+  ["POST", "/projects", "active", createProject],
+  ["POST", "/promo", "active", applyPromo],
+
+  ["GET", "/admin/pending", "admin", listPending],
+  ["POST", "/admin/pending/:id/approve", "admin", approve],
+  ["POST", "/admin/pending/:id/decline", "admin", decline],
+  ["GET", "/admin/students", "admin", listStudents],
+  ["PATCH", "/admin/students/:id", "admin", patchStudent],
+  ["DELETE", "/admin/students/:id", "admin", removeStudent],
+  ["GET", "/admin/gateway", "admin", getGateway],
+  ["PUT", "/admin/gateway", "admin", putGateway],
+  ["POST", "/admin/test", "admin", testConnection],
+  ["GET", "/admin/providers", "admin", getProviders],
+  ["PUT", "/admin/providers", "admin", putProviders],
+  ["PUT", "/admin/tiers", "admin", putTiers],
+  ["GET", "/admin/prompts", "admin", listPrompts],
+  ["POST", "/admin/prompts", "admin", postPrompt],
+  ["POST", "/admin/prompts/:id/restore", "admin", restorePrompt],
+  ["PUT", "/admin/plans", "admin", putPlans],
+  ["GET", "/admin/promo-codes", "admin", listPromos],
+  ["POST", "/admin/promo-codes", "admin", addPromo],
+  ["PATCH", "/admin/promo-codes/:id", "admin", patchPromo],
+  ["DELETE", "/admin/promo-codes/:id", "admin", deletePromo],
+  ["GET", "/admin/usage", "admin", getUsage],
+  ["GET", "/admin/spend", "admin", getSpend],
+  ["PUT", "/admin/spend", "admin", putSpend],
+];
+
+function match(pattern: string, segments: string[]) {
+  const parts = pattern.split("/").filter(Boolean);
+  if (parts.length !== segments.length) return null;
+  const params: Record<string, string> = {};
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].startsWith(":")) params[parts[i].slice(1)] = segments[i];
+    else if (parts[i] !== segments[i]) return null;
+  }
+  return params;
+}
+
+/** Changes must come from the app's own pages, not from another website. */
+function sameSite(request: Request) {
+  const origin = request.headers.get("origin");
+  if (!origin) return true;
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+export async function handle(request: Request, segments: string[]): Promise<Response> {
+  try {
+    for (const [method, pattern, access, handler] of ROUTES) {
+      if (method !== request.method) continue;
+      const params = match(pattern, segments);
+      if (!params) continue;
+      if (method !== "GET" && !sameSite(request)) throw new HttpError(403, "That request came from another site.");
+      const user = requireAccess(request, access) as UserRow;
+      const result = await handler({ request, url: new URL(request.url), user, params });
+      if (result instanceof Response) return result;
+      return Response.json(result ?? { ok: true }, { headers: { "cache-control": "no-store" } });
+    }
+    throw new HttpError(404, "Not found.");
+  } catch (error) {
+    if (error instanceof HttpError) {
+      return Response.json({ error: error.message, code: error.code }, { status: error.status });
+    }
+    console.error("[api]", error);
+    return Response.json({ error: "Something went wrong on the server. Please try again." }, { status: 500 });
+  }
+}

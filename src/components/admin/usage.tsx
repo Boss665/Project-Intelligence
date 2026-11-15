@@ -154,8 +154,13 @@ function SpendCard({ initial }: { initial: SpendSettings }) {
 
   async function save() {
     setSaving(true);
-    await mutate(keys.spend, saveSpendSettings(form), { revalidate: false });
-    setSaving(false);
+    try {
+      await mutate(keys.spend, saveSpendSettings(form), { revalidate: false });
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (

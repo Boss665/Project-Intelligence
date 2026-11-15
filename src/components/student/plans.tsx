@@ -51,7 +51,7 @@ export function PlansScreen() {
                   {current ? (
                     <Tag className="min-h-11 px-3.5">Your current plan</Tag>
                   ) : (
-                    <Button variant="primary" onClick={() => setUpgradeNote("Payments aren't connected yet. This button will open checkout once they are.")}>
+                    <Button variant="primary" onClick={() => setUpgradeNote("Online payment isn't set up yet. Ask your admin to switch your plan.")}>
                       Switch to {plan.name}
                     </Button>
                   )}
