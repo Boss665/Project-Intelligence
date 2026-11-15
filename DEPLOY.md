@@ -51,49 +51,33 @@ docker compose exec caddy wget -qO- http://web:3000 | head -c 120
 
 ## 4. Point Caddy at the app, with a password on /admin
 
-Make a password hash. This asks for the password twice and prints a line starting with `$2a$`:
+This replaces the Caddyfile with a complete, known-good one. The original is kept in `Caddyfile.bak`.
 
 ```bash
-docker compose exec caddy caddy hash-password
+cd /opt/routing-stack
+[ -f Caddyfile.bak ] || cp Caddyfile Caddyfile.bak
+read -s -p "Choose an admin password: " PW; echo
+HASH=$(docker run --rm caddy:2 caddy hash-password --plaintext "$PW"); unset PW
+echo "${HASH:0:4}"
 ```
 
-Back up the Caddyfile and open it:
+The last line should print `$2a$`. Then write the file, check it and restart Caddy:
 
 ```bash
-cp Caddyfile Caddyfile.bak
-nano Caddyfile
-```
-
-Inside the block for `app.nightfall-lightspeedai.xyz` (or `{$DOMAIN}`), delete the whole `respond` directive: the word `respond`, the quotes and everything between them, and any number after them such as `200`. If the text runs over several lines, delete all of them. Put these lines in its place, with your hash in place of `PASTE_HASH_HERE`:
-
-```caddyfile
-	basic_auth /admin* {
-		admin PASTE_HASH_HERE
-	}
-	reverse_proxy web:3000
-```
-
-The finished block looks like this (keep any other lines, such as `encode` or `header`, that were already there):
-
-```caddyfile
+cat > Caddyfile <<EOF
 app.nightfall-lightspeedai.xyz {
+	encode zstd gzip
 	basic_auth /admin* {
-		admin $2a$14$...your hash...
+		admin $HASH
 	}
 	reverse_proxy web:3000
 }
-```
-
-If the site shows these lines as text, they are still inside the `respond` quotes. Save with Ctrl+O, Enter, then exit with Ctrl+X.
-
-Check the file and restart Caddy:
-
-```bash
-docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+EOF
+docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker compose restart caddy
 ```
 
-`validate` should end with `Valid configuration`. If it doesn't, put the backup back with `cp Caddyfile.bak Caddyfile` and restart Caddy.
+`validate` should end with `Valid configuration`.
 
 ## 5. Open it
 
@@ -115,4 +99,4 @@ docker compose logs --tail=50 web caddy
 
 - **502 Bad Gateway:** the app isn't running yet or crashed. Check `docker compose ps web` and the `web` logs.
 - **The build stops with "killed" or runs out of memory:** check swap with `free -h`. The VM needs its swap file switched on to build.
-- **Back to "Coming soon":** the Caddyfile edit didn't take effect. Run the `validate` command, then `docker compose restart caddy`.
+- **The site shows Caddyfile lines as text, or still says "Coming soon":** the new Caddyfile isn't loaded. Redo step 4.
