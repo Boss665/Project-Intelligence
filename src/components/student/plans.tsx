@@ -1,0 +1,127 @@
+"use client";
+
+import { Check } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import useSWR from "swr";
+import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, StatusNote, Tag } from "@/components/ui/core";
+import { Input } from "@/components/ui/form";
+import { applyPromoCode, getMe, getPlans, getTierSettings, keys } from "@/lib/api";
+import { cn } from "@/lib/cn";
+import type { PromoResult } from "@/lib/types";
+
+export function PlansScreen() {
+  const { data: plans, error } = useSWR(keys.plans, getPlans);
+  const { data: me } = useSWR(keys.me, getMe);
+  const { data: tierSettings } = useSWR(keys.tiers, getTierSettings);
+  const [upgradeNote, setUpgradeNote] = useState("");
+
+  const tierName = (id: string) => tierSettings?.tiers.find((t) => t.id === id)?.name ?? id;
+
+  return (
+    <Page>
+      <PageHeader title="Plans" description="Pick the plan that fits how you study." />
+
+      {error && <ErrorNote>Couldn&apos;t load plans.</ErrorNote>}
+      {!plans && !error && <LoadingRows count={2} />}
+      {plans && (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-4">
+          {plans.map((plan) => {
+            const current = plan.id === me?.planId;
+            const features = [
+              `${plan.tiers.map(tierName).join(", ")} AI`,
+              `${plan.dailyMessages} messages a day`,
+              "Study, Worksheets, Tutoring and Syllabus",
+            ];
+            return (
+              <Card key={plan.id} className={cn(!current && "border-accent!")}>
+                <h2 className="font-display text-lg font-semibold">{plan.name}</h2>
+                <p className="flex items-baseline gap-1.5">
+                  <span className="font-display text-[32px] font-semibold">{plan.price || "[PRICE]"}</span>
+                  <span className="text-muted">per month</span>
+                </p>
+                <ul className="flex flex-col gap-2.5">
+                  {features.map((f) => (
+                    <li key={f} className="flex items-start gap-2.5">
+                      <Check size={16} className="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-auto pt-1">
+                  {current ? (
+                    <Tag className="min-h-11 px-3.5">Your current plan</Tag>
+                  ) : (
+                    <Button variant="primary" onClick={() => setUpgradeNote("Payments aren't connected yet. This button will open checkout once they are.")}>
+                      Switch to {plan.name}
+                    </Button>
+                  )}
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+      {upgradeNote && <StatusNote>{upgradeNote}</StatusNote>}
+
+      <PromoCard />
+    </Page>
+  );
+}
+
+function PromoCard() {
+  const [code, setCode] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState<PromoResult | null>(null);
+  const [emptyNote, setEmptyNote] = useState(false);
+
+  async function apply(event: FormEvent) {
+    event.preventDefault();
+    if (!code.trim()) {
+      setEmptyNote(true);
+      return;
+    }
+    setEmptyNote(false);
+    setChecking(true);
+    setResult(await applyPromoCode(code));
+    setChecking(false);
+  }
+
+  return (
+    <Card>
+      <CardTitle description="Have a code? Enter it here and the discount goes on your next bill.">Promo code</CardTitle>
+      <form onSubmit={apply} className="flex flex-wrap gap-3">
+        <Input
+          aria-label="Promo code"
+          value={code}
+          onChange={(e) => {
+            setCode(e.target.value);
+            setResult(null);
+          }}
+          placeholder="Enter code"
+          className="w-auto flex-[1_1_220px] uppercase"
+          autoComplete="off"
+        />
+        <Button type="submit" variant="primary" disabled={checking}>
+          {checking ? "Checking…" : "Apply"}
+        </Button>
+      </form>
+      {emptyNote && <StatusNote tone="bad">Enter a code first.</StatusNote>}
+      {result && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-line bg-canvas py-1 pr-1 pl-3.5">
+          <StatusNote tone={result.ok ? "good" : "bad"}>{result.message}</StatusNote>
+          {result.ok && (
+            <Button
+              variant="quiet"
+              onClick={() => {
+                setResult(null);
+                setCode("");
+              }}
+            >
+              Remove
+            </Button>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}

@@ -1,0 +1,199 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import useSWR, { useSWRConfig } from "swr";
+import {
+  Button,
+  Card,
+  CardTitle,
+  ErrorNote,
+  LoadingRows,
+  Page,
+  PageHeader,
+  ProgressBar,
+  StatusNote,
+  Tag,
+} from "@/components/ui/core";
+import { Field, Input, Segmented, SwitchRow } from "@/components/ui/form";
+import { getSpendSettings, getUsage, keys, saveSpendSettings } from "@/lib/api";
+import { COST_CURRENCY } from "@/lib/config";
+import type { SpendSettings, UsagePeriod } from "@/lib/types";
+
+const PERIODS = [
+  { value: "today", label: "Today" },
+  { value: "week", label: "This week" },
+  { value: "month", label: "This month" },
+] as const;
+
+const num = (n: number) => n.toLocaleString("en-GB");
+const money = (n: number) => `${COST_CURRENCY} ${n.toFixed(2)}`;
+
+export function UsageScreen() {
+  const [period, setPeriod] = useState<UsagePeriod>("today");
+  const { data, error, isLoading } = useSWR(keys.usage(period), ([, p]) => getUsage(p));
+  const spend = useSWR(keys.spend, getSpendSettings);
+
+  return (
+    <Page wide>
+      <PageHeader
+        title="Usage"
+        description="See how much the app is being used and what it costs. Costs are estimates from the prices in AI tiers."
+        actions={<Segmented label="Period" hideLabel options={PERIODS} value={period} onChange={setPeriod} />}
+      />
+
+      {error && <ErrorNote>Couldn&apos;t load usage.</ErrorNote>}
+      {isLoading && !data && <LoadingRows count={2} />}
+      {data && (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-4">
+          <Stat label="Messages" value={num(data.messages)} />
+          <Stat label="Active students" value={num(data.activeStudents)} />
+          <Stat label="Estimated cost" value={money(data.estimatedCost)} />
+          <Stat label="Students at their cap today" value={num(data.atCap)} />
+        </div>
+      )}
+
+      {spend.data ? <SpendCard key={JSON.stringify(spend.data)} initial={spend.data} /> : <LoadingRows count={1} />}
+
+      {data && (
+        <>
+          <TableCard
+            title="By AI tier"
+            head={["Tier", "Messages", "Tokens in", "Tokens out", "Estimated cost"]}
+            rows={data.byTier.map((r) => [r.name, num(r.messages), num(r.tokensIn), num(r.tokensOut), money(r.cost)])}
+          />
+          <TableCard
+            title="By provider"
+            head={["Provider", "Requests", "Failed", "Estimated cost"]}
+            rows={data.byProvider.map((r) => [
+              r.name,
+              num(r.requests),
+              r.failed > 0 ? <Tag tone="warn">{r.failed}</Tag> : "0",
+              money(r.cost),
+            ])}
+          />
+          <TableCard
+            title="By plan"
+            head={["Plan", "Students", "Messages", "Estimated cost"]}
+            rows={data.byPlan.map((r) => [r.name, num(r.students), num(r.messages), money(r.cost)])}
+          />
+          <Card>
+            <CardTitle description="Messages used today against each student's daily cap.">By student</CardTitle>
+            <ul className="flex flex-col">
+              {data.byStudent.map((s) => (
+                <li key={s.id} className="flex flex-wrap items-center gap-3 border-t border-line py-3">
+                  <span className="min-w-0 flex-[1_1_180px] font-medium">{s.name}</span>
+                  <Tag>{s.plan}</Tag>
+                  <span className="w-[140px] text-[13px] text-muted">
+                    {s.used} of {s.limit} messages
+                  </span>
+                  <div className="min-w-[160px] flex-1">
+                    <ProgressBar value={(s.used / Math.max(1, s.limit)) * 100} label={`${s.name}'s messages used today`} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </>
+      )}
+    </Page>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex flex-col gap-2 rounded-2xl border border-line bg-panel p-5">
+      <span className="text-[13px] text-muted">{label}</span>
+      <span className="font-display text-[28px] font-semibold">{value}</span>
+    </div>
+  );
+}
+
+function TableCard({ title, head, rows }: { title: string; head: string[]; rows: ReactNode[][] }) {
+  return (
+    <Card>
+      <CardTitle>{title}</CardTitle>
+      <div className="relative overflow-x-auto">
+        <table className="w-full min-w-[520px] border-collapse text-left text-sm">
+          <thead>
+            <tr className="text-xs text-muted">
+              {head.map((h, i) => (
+                <th key={h} scope="col" className={`border-b border-line px-3 py-2.5 font-medium ${i > 0 ? "text-right" : ""}`}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((cells, r) => (
+              <tr key={r} className="border-b border-line last:border-b-0">
+                {cells.map((cell, i) =>
+                  i === 0 ? (
+                    <th key={i} scope="row" className="px-3 py-3 font-medium">
+                      {cell}
+                    </th>
+                  ) : (
+                    <td key={i} className="px-3 py-3 text-right tabular-nums">
+                      {cell}
+                    </td>
+                  )
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+function SpendCard({ initial }: { initial: SpendSettings }) {
+  const { mutate } = useSWRConfig();
+  const [form, setForm] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial);
+
+  async function save() {
+    setSaving(true);
+    await mutate(keys.spend, saveSpendSettings(form), { revalidate: false });
+    setSaving(false);
+  }
+
+  return (
+    <Card>
+      <CardTitle description="Stops a surprise bill. Compare these estimates with your gateway's logs and each provider's bill.">
+        Spend limit
+      </CardTitle>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-4">
+        <Field label={`Monthly spend limit (${COST_CURRENCY})`}>
+          <Input
+            inputMode="decimal"
+            value={form.monthlyLimit}
+            onChange={(e) => setForm({ ...form, monthlyLimit: e.target.value })}
+            placeholder="[AMOUNT]"
+          />
+        </Field>
+        <Field label="Alert me at this share of the limit (%)">
+          <Input
+            type="number"
+            min={1}
+            max={100}
+            value={form.alertPercent}
+            onChange={(e) => setForm({ ...form, alertPercent: e.target.value })}
+          />
+        </Field>
+      </div>
+      <SwitchRow
+        title="Block new messages when the limit is reached"
+        description="Students see a message asking them to try again later."
+        checked={form.blockAtLimit}
+        onChange={(blockAtLimit) => setForm({ ...form, blockAtLimit })}
+      />
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <StatusNote>{dirty ? "Unsaved changes" : ""}</StatusNote>
+        <Button variant="primary" onClick={save} disabled={!dirty || saving}>
+          {saving ? "Saving…" : "Save limit"}
+        </Button>
+      </div>
+    </Card>
+  );
+}

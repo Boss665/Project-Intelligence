@@ -1,0 +1,69 @@
+@import "tailwindcss";
+
+/*
+  Design tokens, taken from the Claude Design mockups.
+  Change a colour here and it changes everywhere.
+*/
+@theme {
+  --color-canvas: #0e1116;
+  --color-panel: #141821;
+  --color-raised: #1a1f2a;
+  --color-hover: #222837;
+  --color-selected: #2f3850;
+  --color-line: #2a3142;
+  --color-line-strong: #3a4359;
+  --color-line-focus: #5a6480;
+  --color-ink: #eceef3;
+  --color-muted: #a3abbb;
+  --color-accent: #f2b544;
+  --color-accent-hover: #ffd27a;
+  --color-on-accent: #15110a;
+  --color-info-bg: #23405c;
+  --color-info-ink: #d6ecff;
+  --color-warn-bg: #5a3a12;
+  --color-warn-ink: #ffd9a0;
+  --color-danger-bg: #5c2328;
+  --color-danger-ink: #ffd6d9;
+
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-display: "Space Grotesk Variable", "Inter Variable", system-ui, sans-serif;
+  --font-mono: ui-monospace, Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.45;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  ::placeholder {
+    color: var(--color-muted);
+    opacity: 1;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.6);
+  }
+}
+
+/* Lets a textarea grow with its text, in browsers that support it. */
+.auto-grow {
+  field-sizing: content;
+}

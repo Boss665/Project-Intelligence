@@ -1,0 +1,190 @@
+"use client";
+
+import { Search } from "lucide-react";
+import { useState } from "react";
+import useSWR, { useSWRConfig } from "swr";
+import {
+  Button,
+  EmptyState,
+  ErrorNote,
+  List,
+  ListRow,
+  LoadingRows,
+  Page,
+  PageHeader,
+  Section,
+  Tag,
+} from "@/components/ui/core";
+import { Input } from "@/components/ui/form";
+import {
+  approveRequest,
+  declineRequest,
+  getPlans,
+  keys,
+  listPending,
+  listStudents,
+  removeStudent,
+  updateStudent,
+} from "@/lib/api";
+import type { PlanId } from "@/lib/types";
+
+export function UsersScreen() {
+  const pending = useSWR(keys.pending, listPending);
+  const students = useSWR(keys.students, listStudents);
+  const { data: plans } = useSWR(keys.plans, getPlans);
+  const { mutate } = useSWRConfig();
+  const [query, setQuery] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+
+  async function run(id: string, action: () => Promise<void>, refresh: string[]) {
+    setBusyId(id);
+    await action();
+    await Promise.all(refresh.map((key) => mutate(key)));
+    setBusyId(null);
+  }
+
+
+  const q = query.trim().toLowerCase();
+  const shown = students.data?.filter((s) => !q || s.name.toLowerCase().includes(q) || s.email.toLowerCase().includes(q));
+
+  return (
+    <Page wide>
+      <PageHeader title="Users & access" description="Students sign up, then wait here until you approve them." />
+
+      <Section title="Waiting for approval" count={pending.data?.length}>
+        {pending.error && <ErrorNote>Couldn&apos;t load requests.</ErrorNote>}
+        {pending.isLoading && <LoadingRows count={2} />}
+        {pending.data && pending.data.length === 0 && <EmptyState>No one is waiting for approval.</EmptyState>}
+        {pending.data && pending.data.length > 0 && (
+          <List>
+            {pending.data.map((r) => (
+              <ListRow key={r.id} title={r.name} meta={`${r.email} · Requested ${r.requestedOn}`}>
+                <Button
+                  variant="primary"
+                  disabled={busyId === r.id}
+                  onClick={() => run(r.id, () => approveRequest(r.id), [keys.pending, keys.students])}
+                >
+                  Approve
+                </Button>
+                <Button disabled={busyId === r.id} onClick={() => run(r.id, () => declineRequest(r.id), [keys.pending])}>
+                  Decline
+                </Button>
+              </ListRow>
+            ))}
+          </List>
+        )}
+      </Section>
+
+      <Section
+        title="Students"
+        count={students.data?.length}
+        actions={
+          <label className="relative block">
+            <span className="sr-only">Search students</span>
+            <Search size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" aria-hidden="true" />
+            <Input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by name or email"
+              className="w-[260px] pl-9"
+            />
+          </label>
+        }
+      >
+        {students.error && <ErrorNote>Couldn&apos;t load students.</ErrorNote>}
+        {students.isLoading && <LoadingRows count={4} />}
+        {shown && shown.length === 0 && <EmptyState>{q ? "No students match that search." : "No students yet."}</EmptyState>}
+        {shown && shown.length > 0 && (
+          <div className="relative overflow-x-auto rounded-xl border border-line bg-panel">
+            <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+              <thead>
+                <tr className="text-xs text-muted">
+                  <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Name</th>
+                  <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Email</th>
+                  <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Plan</th>
+                  <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Status</th>
+                  <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Joined</th>
+                  <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((s) => {
+                  const busy = busyId === s.id;
+                  return (
+                    <tr key={s.id} className="border-b border-hover last:border-b-0">
+                      <td className="px-4 py-2 font-medium whitespace-nowrap">{s.name}</td>
+                      <td className="px-4 py-2 text-muted">{s.email}</td>
+                      <td className="px-4 py-2">
+                        <select
+                          aria-label={`Plan for ${s.name}`}
+                          value={s.planId}
+                          disabled={busy}
+                          onChange={(e) =>
+                            run(s.id, () => updateStudent(s.id, { planId: e.target.value as PlanId }), [keys.students])
+                          }
+                          className="min-h-11 rounded-[10px] border border-line-strong bg-canvas px-2.5 text-sm hover:border-line-focus"
+                        >
+                          {plans?.map((plan) => (
+                            <option key={plan.id} value={plan.id}>
+                              {plan.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-4 py-2">
+                        <Tag tone={s.status === "active" ? "info" : "warn"}>
+                          {s.status === "active" ? "Active" : "Suspended"}
+                        </Tag>
+                      </td>
+                      <td className="px-4 py-2 whitespace-nowrap text-muted">{s.joinedOn}</td>
+                      <td className="px-4 py-2">
+                        <div className="flex justify-end gap-2">
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() =>
+                              run(
+                                s.id,
+                                () => updateStudent(s.id, { status: s.status === "active" ? "suspended" : "active" }),
+                                [keys.students]
+                              )
+                            }
+                          >
+                            {s.status === "active" ? "Suspend" : "Restore"}
+                          </Button>
+                          {confirmId === s.id ? (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                disabled={busy}
+                                onClick={() => run(s.id, () => removeStudent(s.id), [keys.students]).then(() => setConfirmId(null))}
+                              >
+                                Confirm remove
+                              </Button>
+                              <Button size="sm" variant="quiet" onClick={() => setConfirmId(null)}>
+                                Cancel
+                              </Button>
+                            </>
+                          ) : (
+                            <Button size="sm" onClick={() => setConfirmId(s.id)}>
+                              Remove
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+    </Page>
+  );
+}

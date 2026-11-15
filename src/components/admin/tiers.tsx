@@ -1,0 +1,143 @@
+"use client";
+
+import { useState } from "react";
+import useSWR, { useSWRConfig } from "swr";
+import { Button, Card, ErrorNote, LoadingRows, Page, PageHeader, StatusNote } from "@/components/ui/core";
+import { Field, Input, Segmented, Switch, SwitchRow } from "@/components/ui/form";
+import { getPlans, getTierSettings, keys, savePlans, saveTierSettings } from "@/lib/api";
+import type { Plan, Tier, TierId, TierSettings } from "@/lib/types";
+
+export function TiersScreen() {
+  const settings = useSWR(keys.tiers, getTierSettings);
+  const plans = useSWR(keys.plans, getPlans);
+
+  return (
+    <Page wide>
+      {(settings.error || plans.error) && <ErrorNote>Couldn&apos;t load AI tier settings.</ErrorNote>}
+      {settings.data && plans.data ? (
+        <TiersForm key={JSON.stringify([settings.data, plans.data])} initial={settings.data} initialPlans={plans.data} />
+      ) : (
+        <>
+          <PageHeader title="AI tiers" description="Set the model behind Lite, Standard and Pro, and which plans can use each one." />
+          <LoadingRows count={3} />
+        </>
+      )}
+    </Page>
+  );
+}
+
+function TiersForm({ initial, initialPlans }: { initial: TierSettings; initialPlans: Plan[] }) {
+  const { mutate } = useSWRConfig();
+  const [settings, setSettings] = useState(initial);
+  const [plans, setPlans] = useState(initialPlans);
+  const [saving, setSaving] = useState(false);
+
+  const dirty = JSON.stringify([settings, plans]) !== JSON.stringify([initial, initialPlans]);
+
+  const updateTier = (id: TierId, changes: Partial<Tier>) =>
+    setSettings((s) => ({ ...s, tiers: s.tiers.map((t) => (t.id === id ? { ...t, ...changes } : t)) }));
+
+  const setPlanTier = (planId: Plan["id"], tierId: TierId, on: boolean) =>
+    setPlans((list) =>
+      list.map((p) =>
+        p.id === planId
+          ? { ...p, tiers: on ? [...new Set([...p.tiers, tierId])] : p.tiers.filter((t) => t !== tierId) }
+          : p
+      )
+    );
+
+  async function save() {
+    setSaving(true);
+    await Promise.all([
+      mutate(keys.tiers, saveTierSettings(settings), { revalidate: false }),
+      mutate(keys.plans, savePlans(plans), { revalidate: false }),
+    ]);
+    setSaving(false);
+  }
+
+  const tierOptions = settings.tiers.map((t) => ({ value: t.id, label: t.name }));
+
+  return (
+    <>
+      <PageHeader
+        title="AI tiers"
+        description="Set the model behind Lite, Standard and Pro, and which plans can use each one."
+        actions={
+          <Segmented
+            label="Tier for new chats"
+            options={tierOptions}
+            value={settings.defaultTier}
+            onChange={(defaultTier) => setSettings((s) => ({ ...s, defaultTier }))}
+          />
+        }
+      />
+
+      {settings.tiers.map((tier) => (
+        <Card key={tier.id}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-col gap-0.5">
+              <h2 className="font-display text-lg font-semibold">{tier.name}</h2>
+              <span className="text-[13px] text-muted">{tier.blurb}</span>
+            </div>
+            <Switch label={`Offer the ${tier.name} tier`} checked={tier.enabled} onChange={(enabled) => updateTier(tier.id, { enabled })} />
+          </div>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
+            <Field label="Model ID" hint="As named in the gateway">
+              <Input value={tier.modelId} onChange={(e) => updateTier(tier.id, { modelId: e.target.value })} placeholder="model-id" />
+            </Field>
+            <Field label="Longest reply" hint="In tokens">
+              <Input
+                inputMode="numeric"
+                value={tier.maxReplyTokens}
+                onChange={(e) => updateTier(tier.id, { maxReplyTokens: e.target.value })}
+                placeholder="e.g. 1000"
+              />
+            </Field>
+            <Field label="Input price per 1M tokens" hint="Used to estimate cost">
+              <Input
+                inputMode="decimal"
+                value={tier.inputPricePerM}
+                onChange={(e) => updateTier(tier.id, { inputPricePerM: e.target.value })}
+                placeholder="[PRICE]"
+              />
+            </Field>
+            <Field label="Output price per 1M tokens" hint="Used to estimate cost">
+              <Input
+                inputMode="decimal"
+                value={tier.outputPricePerM}
+                onChange={(e) => updateTier(tier.id, { outputPricePerM: e.target.value })}
+                placeholder="[PRICE]"
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-x-8 gap-y-2">
+            {plans.map((plan) => (
+              <SwitchRow
+                key={plan.id}
+                title={`Available on ${plan.name}`}
+                checked={plan.tiers.includes(tier.id)}
+                onChange={(on) => setPlanTier(plan.id, tier.id, on)}
+              />
+            ))}
+          </div>
+        </Card>
+      ))}
+
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <StatusNote>{dirty ? "Unsaved changes" : ""}</StatusNote>
+        <Button
+          onClick={() => {
+            setSettings(initial);
+            setPlans(initialPlans);
+          }}
+          disabled={!dirty || saving}
+        >
+          Discard
+        </Button>
+        <Button variant="primary" onClick={save} disabled={!dirty || saving}>
+          {saving ? "Saving…" : "Save changes"}
+        </Button>
+      </div>
+    </>
+  );
+}

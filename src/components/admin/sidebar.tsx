@@ -1,0 +1,64 @@
+"use client";
+
+import { ArrowLeft, ChartColumn, CreditCard, KeyRound, Layers, ScrollText, User, Users, type LucideIcon } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Brand } from "@/components/brand";
+import { cn } from "@/lib/cn";
+
+const NAV: Array<{ href: string; label: string; icon: LucideIcon }> = [
+  { href: "/admin/users", label: "Users & access", icon: Users },
+  { href: "/admin/providers", label: "Providers & API keys", icon: KeyRound },
+  { href: "/admin/tiers", label: "AI tiers", icon: Layers },
+  { href: "/admin/prompts", label: "System prompts", icon: ScrollText },
+  { href: "/admin/plans", label: "Plans & limits", icon: CreditCard },
+  { href: "/admin/usage", label: "Usage", icon: ChartColumn },
+];
+
+const rowClass =
+  "flex min-h-11 items-center gap-3 rounded-[10px] px-3 text-ink whitespace-nowrap transition-colors hover:bg-hover";
+
+export function AdminSidebar() {
+  const pathname = usePathname();
+
+  return (
+    <nav
+      aria-label="Admin"
+      className="flex shrink-0 flex-col gap-1 border-b border-line bg-panel p-3 md:sticky md:top-0 md:h-dvh md:w-[248px] md:border-r md:border-b-0"
+    >
+      <div className="flex min-h-11 items-center justify-between gap-2 pb-1 pl-2 md:pb-2">
+        <Brand tag="Admin" />
+      </div>
+
+      <div className="-mx-3 flex gap-1 overflow-x-auto px-3 pb-1 md:mx-0 md:flex-col md:overflow-visible md:px-0 md:pb-0">
+        {NAV.map((item) => {
+          const active = pathname === item.href;
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={active ? "page" : undefined}
+              className={cn(rowClass, active && "bg-hover font-semibold")}
+            >
+              <Icon size={18} className={active ? "text-ink" : "text-muted"} aria-hidden="true" />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
+      </div>
+
+      <div aria-hidden="true" className="hidden flex-1 md:block" />
+      <Link href="/" className={cn(rowClass, "hidden md:flex")}>
+        <ArrowLeft size={18} className="text-muted" aria-hidden="true" />
+        <span>Back to the app</span>
+      </Link>
+      <div className="mt-1 hidden min-h-[52px] items-center gap-3 border-t border-line px-2 pt-1 font-medium md:flex">
+        <span aria-hidden="true" className="flex size-[34px] items-center justify-center rounded-full bg-line">
+          <User size={18} />
+        </span>
+        <span>[Admin name]</span>
+      </div>
+    </nav>
+  );
+}

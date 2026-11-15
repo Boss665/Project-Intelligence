@@ -1,0 +1,225 @@
+"use client";
+
+import { Trash2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import useSWR, { useSWRConfig } from "swr";
+import {
+  Button,
+  Card,
+  CardTitle,
+  EmptyState,
+  ErrorNote,
+  LoadingRows,
+  Page,
+  PageHeader,
+  StatusNote,
+  Tag,
+} from "@/components/ui/core";
+import { Field, Input, SwitchRow } from "@/components/ui/form";
+import {
+  addPromoCode,
+  deletePromoCode,
+  getPlans,
+  getTierSettings,
+  keys,
+  listPromoCodes,
+  savePlans,
+  setPromoActive,
+} from "@/lib/api";
+import type { Plan, TierId, TierSettings } from "@/lib/types";
+
+export function AdminPlansScreen() {
+  const plans = useSWR(keys.plans, getPlans);
+  const tiers = useSWR(keys.tiers, getTierSettings);
+
+  return (
+    <Page wide>
+      <PageHeader title="Plans & limits" description="Set what each plan costs and includes." />
+      {plans.error && <ErrorNote>Couldn&apos;t load plans.</ErrorNote>}
+      {plans.data && tiers.data ? (
+        <PlansForm key={JSON.stringify(plans.data)} initial={plans.data} tierSettings={tiers.data} />
+      ) : (
+        <LoadingRows count={2} />
+      )}
+      <PromoCodes />
+    </Page>
+  );
+}
+
+function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: TierSettings }) {
+  const { mutate } = useSWRConfig();
+  const [plans, setPlans] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const dirty = JSON.stringify(plans) !== JSON.stringify(initial);
+
+  const update = (id: Plan["id"], changes: Partial<Plan>) =>
+    setPlans((list) => list.map((p) => (p.id === id ? { ...p, ...changes } : p)));
+
+  const setTier = (plan: Plan, tier: TierId, on: boolean) =>
+    update(plan.id, { tiers: on ? [...new Set([...plan.tiers, tier])] : plan.tiers.filter((t) => t !== tier) });
+
+  async function save() {
+    setSaving(true);
+    await mutate(keys.plans, savePlans(plans), { revalidate: false });
+    await mutate(keys.myUsage);
+    setSaving(false);
+  }
+
+  return (
+    <>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(300px,1fr))] gap-4">
+        {plans.map((plan) => (
+          <Card key={plan.id}>
+            <h2 className="font-display text-lg font-semibold">{plan.name || "Untitled plan"}</h2>
+            <Field label="Plan name">
+              <Input value={plan.name} onChange={(e) => update(plan.id, { name: e.target.value })} />
+            </Field>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4">
+              <Field label="Price per month">
+                <Input value={plan.price} onChange={(e) => update(plan.id, { price: e.target.value })} placeholder="[PRICE]" />
+              </Field>
+              <Field label="Messages per day">
+                <Input
+                  type="number"
+                  min={0}
+                  value={plan.dailyMessages}
+                  onChange={(e) => update(plan.id, { dailyMessages: Number(e.target.value) })}
+                />
+              </Field>
+            </div>
+            <span className="text-[13px] text-muted">AI tiers included</span>
+            {tierSettings.tiers.map((tier) => (
+              <SwitchRow
+                key={tier.id}
+                title={tier.name}
+                description={tier.enabled ? undefined : "Switched off in AI tiers"}
+                checked={plan.tiers.includes(tier.id)}
+                onChange={(on) => setTier(plan, tier.id, on)}
+              />
+            ))}
+          </Card>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <StatusNote>{dirty ? "Unsaved changes" : ""}</StatusNote>
+        <Button onClick={() => setPlans(initial)} disabled={!dirty || saving}>
+          Discard
+        </Button>
+        <Button variant="primary" onClick={save} disabled={!dirty || saving}>
+          {saving ? "Saving…" : "Save plans"}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function PromoCodes() {
+  const { data: codes, error } = useSWR(keys.promoCodes, listPromoCodes);
+  const { mutate } = useSWRConfig();
+  const [form, setForm] = useState({ code: "", discount: "", uses: "", expires: "" });
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function add(event: FormEvent) {
+    event.preventDefault();
+    const code = form.code.trim().toUpperCase();
+    const discount = Number(form.discount);
+    const uses = Number(form.uses);
+    if (!code) return setProblem("Enter a code.");
+    if (codes?.some((c) => c.code === code)) return setProblem("That code already exists.");
+    if (!(discount > 0 && discount <= 100)) return setProblem("Discount must be between 1 and 100%.");
+    if (!(uses > 0)) return setProblem("Uses allowed must be at least 1.");
+    setProblem("");
+    setBusy(true);
+    await addPromoCode({ code, discountPercent: discount, usesAllowed: uses, expires: form.expires.trim() || "No expiry" });
+    await mutate(keys.promoCodes);
+    setForm({ code: "", discount: "", uses: "", expires: "" });
+    setBusy(false);
+  }
+
+  async function act(action: () => Promise<void>) {
+    setBusy(true);
+    await action();
+    await mutate(keys.promoCodes);
+    setBusy(false);
+  }
+
+  return (
+    <Card>
+      <CardTitle description="Students enter these on the Plans page.">Promo codes</CardTitle>
+      <form onSubmit={add} className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] items-end gap-3">
+        <Field label="Code">
+          <Input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="e.g. WELCOME10" className="uppercase" />
+        </Field>
+        <Field label="Discount (%)">
+          <Input type="number" min={1} max={100} value={form.discount} onChange={(e) => setForm({ ...form, discount: e.target.value })} />
+        </Field>
+        <Field label="Uses allowed">
+          <Input type="number" min={1} value={form.uses} onChange={(e) => setForm({ ...form, uses: e.target.value })} />
+        </Field>
+        <Field label="Expires">
+          <Input type="date" value={form.expires} onChange={(e) => setForm({ ...form, expires: e.target.value })} />
+        </Field>
+        <Button type="submit" variant="primary" disabled={busy}>
+          Add code
+        </Button>
+      </form>
+      {problem && <StatusNote tone="bad">{problem}</StatusNote>}
+
+      {error && <ErrorNote>Couldn&apos;t load promo codes.</ErrorNote>}
+      {codes && codes.length === 0 && <EmptyState>No promo codes yet.</EmptyState>}
+      {codes && codes.length > 0 && (
+        <div className="relative overflow-x-auto">
+          <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+            <thead>
+              <tr className="text-xs text-muted">
+                {["Code", "Discount", "Used", "Expires", "Status"].map((h) => (
+                  <th key={h} scope="col" className="border-b border-line px-3 py-2.5 font-medium">
+                    {h}
+                  </th>
+                ))}
+                <th scope="col" className="border-b border-line px-3 py-2.5">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {codes.map((c) => {
+                const usedUp = c.used >= c.usesAllowed;
+                return (
+                  <tr key={c.id} className="border-b border-line last:border-b-0">
+                    <td className="px-3 py-2 font-mono font-medium">{c.code}</td>
+                    <td className="px-3 py-2">{c.discountPercent}% off</td>
+                    <td className="px-3 py-2">
+                      {c.used} of {c.usesAllowed}
+                    </td>
+                    <td className="px-3 py-2 text-muted">{c.expires}</td>
+                    <td className="px-3 py-2">
+                      <Tag tone={c.active && !usedUp ? "info" : "warn"}>{usedUp ? "Used up" : c.active ? "Active" : "Off"}</Tag>
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="flex justify-end gap-2">
+                        <Button size="sm" disabled={busy} onClick={() => act(() => setPromoActive(c.id, !c.active))}>
+                          {c.active ? "Turn off" : "Turn on"}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="quiet"
+                          aria-label={`Delete ${c.code}`}
+                          disabled={busy}
+                          onClick={() => act(() => deletePromoCode(c.id))}
+                        >
+                          <Trash2 size={16} aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
