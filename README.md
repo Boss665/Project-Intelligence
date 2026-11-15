@@ -15,6 +15,8 @@ npm run dev
 
 Then open http://localhost:3000. The admin panel is at http://localhost:3000/admin.
 
+To put it on the VPS, follow [DEPLOY.md](DEPLOY.md).
+
 Other commands:
 
 | Command | What it does |
