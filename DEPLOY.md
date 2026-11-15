@@ -64,7 +64,7 @@ cp Caddyfile Caddyfile.bak
 nano Caddyfile
 ```
 
-Inside the block for `app.nightfall-lightspeedai.xyz` (or `{$DOMAIN}`), replace the line that contains `respond` and `Coming soon` with these lines, putting your hash in place of `PASTE_HASH_HERE`:
+Inside the block for `app.nightfall-lightspeedai.xyz` (or `{$DOMAIN}`), delete the whole `respond` directive: the word `respond`, the quotes and everything between them, and any number after them such as `200`. If the text runs over several lines, delete all of them. Put these lines in its place, with your hash in place of `PASTE_HASH_HERE`:
 
 ```caddyfile
 	basic_auth /admin* {
@@ -73,7 +73,18 @@ Inside the block for `app.nightfall-lightspeedai.xyz` (or `{$DOMAIN}`), replace 
 	reverse_proxy web:3000
 ```
 
-Leave any other lines in the block as they are. Save with Ctrl+O, Enter, then exit with Ctrl+X.
+The finished block looks like this (keep any other lines, such as `encode` or `header`, that were already there):
+
+```caddyfile
+app.nightfall-lightspeedai.xyz {
+	basic_auth /admin* {
+		admin $2a$14$...your hash...
+	}
+	reverse_proxy web:3000
+}
+```
+
+If the site shows these lines as text, they are still inside the `respond` quotes. Save with Ctrl+O, Enter, then exit with Ctrl+X.
 
 Check the file and restart Caddy:
 
