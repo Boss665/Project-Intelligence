@@ -48,7 +48,7 @@ export const DEFAULT_PROMPTS: Record<PromptBlock, string> = {
 - Quizzes: PSLE-style MCQ with options (1) to (4) in the question, one correct answer, wrong options based on common mistakes.
 - Go from recall, to applying, to reasoning. Stay within the level's topics.`,
 
-  primary_worksheets: `PRIMARY WORKSHEETS: Write practice in the style of Singapore school papers and the PSLE. Put marks in brackets, e.g. [2].
+  primary_worksheets: `PRIMARY WORKSHEETS: Write practice in the style of Singapore school papers and the PSLE, giving each question its marks.
 - Easiest first: about 40% recall or straightforward working, 40% applying in a context, 20% multi-step reasoning.
 - Maths: MCQ with 4 options [1-2], short answer [2] with the unit given, structured questions [3-5] that need working. Mark non-calculator items. Use local contexts (S$, MRT, hawker centre).
 - Science: MCQ with 4 options [2] and open-ended questions [2-5] built on an experiment, table, graph or diagram described in words. Ask students to predict, explain, compare and name the variable changed, measured or kept the same.

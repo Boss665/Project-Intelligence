@@ -8,6 +8,7 @@ import path from "node:path";
 import { LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS } from "@/lib/config";
 import { PROMPT_BLOCKS } from "@/lib/prompts";
 import { cleanProfile } from "@/lib/profile";
+import { cleanQuestion, normaliseWorksheet } from "@/lib/worksheet";
 import type {
   BillingSettings,
   Card,
@@ -26,6 +27,7 @@ import type {
   PromptBlock,
   PromptVersion,
   Project,
+  QuestionMix,
   Provider,
   ProviderDraft,
   SpendSettings,
@@ -70,6 +72,7 @@ import {
 import { decrypt, encrypt, hashPassword, newId, verifyPassword } from "./crypto";
 import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, type StoredGateway } from "./db";
 import { extractText } from "./extract";
+import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 
 interface Ctx {
@@ -331,7 +334,14 @@ const deleteStudy: Handler = ({ user, params }) => deleteItem(user.id, "study", 
 
 /* ---------- student: worksheets ---------- */
 
-const listSheets: Handler = ({ user }) => listItems<Worksheet>(user.id, "worksheet");
+const listSheets: Handler = ({ user }) => listItems<Worksheet>(user.id, "worksheet").map(normaliseWorksheet);
+
+const MIX_LINE: Record<QuestionMix, string> = {
+  mixed:
+    "Mix the types: about a third mcq, the rest a mix of short, structured and open, in the style this subject and level use in school papers.",
+  mcq: "Make every question type mcq.",
+  open: "Don't use mcq. Mix short, structured and open questions, in the style this subject and level use in school papers.",
+};
 
 const createSheet: Handler = async ({ request, user }) => {
   const input = await body(request);
@@ -340,6 +350,7 @@ const createSheet: Handler = async ({ request, user }) => {
   const topic = text(input.topic, 200);
   const count = Math.max(1, Math.min(20, Math.round(Number(input.count) || 10)));
   const answerKey = input.answerKey === true;
+  const mix = oneOf(input.mix ?? "mixed", ["mixed", "mcq", "open"] as QuestionMix[], "Pick the kinds of question.");
   if (!topic) throw new HttpError(400, "Enter a topic first.");
 
   const reply = await generate(user, {
@@ -347,16 +358,25 @@ const createSheet: Handler = async ({ request, user }) => {
     subject,
     level,
     instructions:
-      `OUTPUT FORMAT\nWrite exactly ${count} practice questions. Reply with only JSON, no other text: ` +
+      `OUTPUT FORMAT\nWrite exactly ${count} practice questions, easiest first. ${MIX_LINE[mix]}\n` +
+      "Question types: mcq = four options, exactly one correct; short = a one-line answer such as a number with its unit or a word; " +
+      "structured = needs working or several steps, optionally split into parts; open = answered in sentences (explain, describe, write).\n" +
+      'Reply with only JSON, no other text: {"title": "short title", "questions": [{"type": "mcq" | "short" | "structured" | "open", ' +
+      '"text": "the question", "options": ["4 options, mcq only"], "parts": ["sub-questions, structured only, optional"], "marks": 2}]' +
       (answerKey
-        ? '{"title": "short title", "questions": ["..."], "answers": ["..."]}. answers holds one answer per question, in the same order.'
-        : '{"title": "short title", "questions": ["..."]}. Do not include answers.'),
+        ? ', "answers": ["..."]}. answers holds one answer per question, in the same order: for mcq the option number and a one-line reason; otherwise the answer with its unit and the marking points.'
+        : "}. Do not include answers.") +
+      "\nDon't number the questions, options or parts, and don't add answer lines or blanks for writing: the app adds those. " +
+      "Use **bold** only for key words. Describe any diagram, table or picture in words inside the question.",
     messages: [{ role: "user", text: `Subject: ${subject}\nLevel: ${level}\nTopic: ${topic}` }],
   });
   const parsed = parseJsonReply<{ title?: unknown; questions?: unknown; answers?: unknown }>(reply);
   const strings = (value: unknown) =>
     (Array.isArray(value) ? value : []).map((v) => text(typeof v === "string" ? v : JSON.stringify(v), 4000)).filter(Boolean);
-  const questions = strings(parsed.questions).slice(0, 40);
+  const questions = (Array.isArray(parsed.questions) ? parsed.questions : [])
+    .map(cleanQuestion)
+    .filter((q): q is NonNullable<typeof q> => q !== null)
+    .slice(0, 40);
   if (questions.length === 0) throw new HttpError(502, "The AI didn't return any questions. Please try again.");
   const sheet: Worksheet = {
     id: newId("w"),
@@ -370,6 +390,24 @@ const createSheet: Handler = async ({ request, user }) => {
   };
   saveItem(user.id, "worksheet", sheet);
   return sheet;
+};
+
+/** Downloads a worksheet as a PDF or Word file, with or without its answer key. */
+const exportSheet: Handler = async ({ user, params, url }) => {
+  const saved = getItem<Worksheet>(user.id, "worksheet", params.id);
+  if (!saved) throw new HttpError(404, "Worksheet not found.");
+  const sheet = normaliseWorksheet(saved);
+  const format = oneOf(url.searchParams.get("format") ?? "pdf", ["pdf", "docx"] as const, "Pick PDF or Word.");
+  const withKey = url.searchParams.get("key") === "1" && Boolean(sheet.answers?.length);
+  const file = format === "pdf" ? await worksheetPdf(sheet, withKey) : await worksheetDocx(sheet, withKey);
+  const name = fileName(sheet, format, withKey);
+  return new Response(new Uint8Array(file), {
+    headers: {
+      "content-type": format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "content-disposition": `attachment; filename="${name.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "")}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      "cache-control": "no-store",
+    },
+  });
 };
 
 /* ---------- student: tutoring ---------- */
@@ -1186,6 +1224,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["DELETE", "/study-sets/:id", "student", deleteStudy],
   ["GET", "/worksheets", "student", listSheets],
   ["POST", "/worksheets", "student", createSheet],
+  ["GET", "/worksheets/:id/export", "student", exportSheet],
   ["GET", "/tutoring", "student", listTutoring],
   ["POST", "/tutoring", "student", startTutoring],
   ["POST", "/tutoring/:id/reply", "student", replyTutoring],
