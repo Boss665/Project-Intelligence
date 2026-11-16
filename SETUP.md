@@ -52,23 +52,42 @@ Student → Nightfall Study → NewAPI gateway → your providers
 
 ### 2a. In NewAPI's console
 
+**Open the console.** NewAPI's dashboard isn't on the internet: it only listens on the server itself, so nobody else can reach it. You open it through an SSH tunnel, which passes it privately to your own computer.
+
+1. On **your computer** (Git Bash on Windows), run this and leave the window open:
+
+   ```bash
+   ssh -i "$HOME/.ssh/oracle_vps.key" -L 3000:127.0.0.1:3000 opc@213.35.114.162
+   ```
+
+   It signs you in to the server as usual. While that window stays open, the tunnel stays open.
+2. In your browser, go to **http://localhost:3000**. That's NewAPI's dashboard, coming through the tunnel.
+3. Sign in with the NewAPI admin account you made in its setup wizard. (This is NewAPI's own account, separate from the Nightfall Study admin.)
+4. When you're done, close the dashboard tab and type `exit` in the SSH window. The tunnel closes with it.
+
+If the browser says the address is already in use or shows something else, another program on your computer is using port 3000. Use a different local port: change `-L 3000:` to `-L 3300:` in the command, then go to http://localhost:3300 instead.
+
+**Then, in the dashboard:**
+
 1. **Add each provider as a channel** (on NewAPI's **Channels** page): its API key, and the model names it serves. Give your bulk-token providers a higher priority than OpenRouter so they're tried first.
 2. **Create a key for the app** (NewAPI calls these tokens). Give it a **quota**, so a mistake can't run up an unlimited bill, and name it something like `nightfall-study`.
 3. **Write down the model names** exactly as NewAPI lists them (for example the name of your Sonnet-class and Opus-class models). You'll need them in [part 3](#3-choose-a-model-for-each-ai-tier).
 
-### 2b. Find the gateway's address
+### 2b. Check the app can reach the gateway
 
-The app reaches NewAPI inside Docker, not over the internet. On the server, list the stack's services:
+The app talks to NewAPI inside Docker, not over the internet, at the address **`http://new-api:3000`** (`new-api` is NewAPI's name in your routing stack). For that to work, the app has to share a Docker network with NewAPI. Check from the server:
 
 ```bash
-cd /opt/routing-stack && docker compose config --services
+cd /opt/routing-stack
+docker compose exec web wget -qO- http://new-api:3000/api/status | head -c 60; echo
 ```
 
-Find NewAPI's service name in the list (often `new-api` or `newapi`). The gateway address is then `http://` + that name + `:3000`, for example `http://new-api:3000`.
+- **If it prints something starting with `{"data":`** (or includes `"success":true`), the app can reach NewAPI. Use `http://new-api:3000` in 2c.
+- **If it says `bad address 'new-api'`**, they don't share a network yet. Redo [step 3 of the upgrade](DEPLOY.md#step-3-give-the-app-its-settings-and-a-data-volume) in DEPLOY.md (it now joins NewAPI's network too), run `docker compose up -d web`, then run the check again.
 
 ### 2c. In the app: **Providers & API keys**
 
-1. **Gateway address:** paste the address from 2b.
+1. **Gateway address:** `http://new-api:3000` (from 2b).
 2. **Gateway key:** paste the key from 2a.
 3. Press **Test connection**. It should say **Connected at** and the time. If it says the key was refused, the key is wrong or switched off in NewAPI.
 4. Press **Save gateway**. The key is stored encrypted and never shown again. The screen only shows its last four characters, as `••••abcd`. To change it, paste a new one and save; leave the field empty to keep the saved one.
