@@ -17,6 +17,7 @@ import {
   SlidersHorizontal,
   SquarePen,
   User,
+  UserPen,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import { getMe, getMyUsage, getPlans, keys, signOut } from "@/lib/api";
 import { formatReset } from "@/lib/limits";
 import { chatStore } from "@/lib/chat-store";
 import { cn } from "@/lib/cn";
+import { ProfileDialog } from "./profile-dialog";
 import { RegionDialog } from "./region-dialog";
 
 interface NavItem {
@@ -59,6 +61,7 @@ export function StudentSidebar() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [regionOpen, setRegionOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
   const closeMobile = () => setMobileOpen(false);
@@ -100,15 +103,18 @@ export function StudentSidebar() {
         />
       </button>
       {settingsOpen && (
-        <button
-          type="button"
-          onClick={() => setRegionOpen(true)}
-          className={cn(rowClass, "pl-[42px] text-sm")}
-        >
-          <Globe size={16} className="text-muted" aria-hidden="true" />
-          <span className="flex-1">Region &amp; level</span>
-          <ChevronRight size={16} className="text-muted" aria-hidden="true" />
-        </button>
+        <>
+          <button type="button" onClick={() => setProfileOpen(true)} className={cn(rowClass, "pl-[42px] text-sm")}>
+            <UserPen size={16} className="text-muted" aria-hidden="true" />
+            <span className="flex-1">Profile</span>
+            <ChevronRight size={16} className="text-muted" aria-hidden="true" />
+          </button>
+          <button type="button" onClick={() => setRegionOpen(true)} className={cn(rowClass, "pl-[42px] text-sm")}>
+            <Globe size={16} className="text-muted" aria-hidden="true" />
+            <span className="flex-1">Region &amp; level</span>
+            <ChevronRight size={16} className="text-muted" aria-hidden="true" />
+          </button>
+        </>
       )}
 
       <AdminLink onNavigate={closeMobile} />
@@ -196,6 +202,7 @@ export function StudentSidebar() {
         </nav>
       )}
 
+      <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
       <RegionDialog open={regionOpen} onClose={() => setRegionOpen(false)} />
     </>
   );

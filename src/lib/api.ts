@@ -28,6 +28,7 @@ import type {
   ProviderDraft,
   SpendSettings,
   Student,
+  StudentProfile,
   StudySet,
   SyllabusDoc,
   TierId,
@@ -130,6 +131,8 @@ export const getMe = () => get<CurrentUser>("/me");
 /** Saves the student's region and school level. */
 export const saveRegionAndLevel = (input: { region: string; level: string }) =>
   call<CurrentUser>("PATCH", "/me", input);
+/** Saves the student's name and profile (nickname, course, interests, goals, style). */
+export const saveProfile = (input: { name: string; profile: StudentProfile }) => call<CurrentUser>("PATCH", "/me", input);
 export const getMyUsage = () => get<MyUsage>("/me/usage");
 export const getTierSettings = () => get<TierSettings>("/tiers");
 export const getPlans = () => get<Plan[]>("/plans");

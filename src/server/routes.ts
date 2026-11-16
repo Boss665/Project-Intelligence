@@ -6,6 +6,8 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS } from "@/lib/config";
+import { PROMPT_BLOCKS } from "@/lib/prompts";
+import { cleanProfile } from "@/lib/profile";
 import type {
   Card,
   ChatMessage,
@@ -41,6 +43,7 @@ import {
   endAllSessions,
   endSession,
   HttpError,
+  readProfile,
   recordAttempt,
   requireAccess,
   startSession,
@@ -62,7 +65,7 @@ type Handler = (ctx: Ctx) => unknown | Promise<unknown>;
 
 const TIER_IDS: TierId[] = ["lite", "standard", "pro"];
 const PLAN_IDS: PlanId[] = ["basic", "pro", "max"];
-const BLOCKS: PromptBlock[] = ["shared", "lite", "standard", "pro"];
+const BLOCKS: PromptBlock[] = PROMPT_BLOCKS;
 
 /* ---------- small helpers ---------- */
 
@@ -127,6 +130,7 @@ function toCurrentUser(user: UserRow): CurrentUser {
     region: user.region || REGIONS[0],
     level: user.level,
     role: user.role,
+    profile: readProfile(user),
   };
 }
 
@@ -196,10 +200,16 @@ const patchMe: Handler = async ({ request, user }) => {
   const input = await body(request);
   const region = input.region === undefined ? user.region : text(input.region, 80);
   const level = input.level === undefined ? user.level : text(input.level, 60);
+  const name = input.name === undefined ? user.name : text(input.name, 80);
+  const profile = input.profile === undefined ? readProfile(user) : cleanProfile(input.profile);
   if (!REGIONS.includes(region)) throw new HttpError(400, "That region isn't available yet.");
   if (!LEVELS.includes(level)) throw new HttpError(400, "Pick a school level from the list.");
-  db().prepare("UPDATE users SET region = ?, level = ? WHERE id = ?").run(region, level, user.id);
-  return toCurrentUser({ ...user, region, level });
+  if (!name) throw new HttpError(400, "Enter your name.");
+  const profileJson = JSON.stringify(profile);
+  db()
+    .prepare("UPDATE users SET region = ?, level = ?, name = ?, profile = ? WHERE id = ?")
+    .run(region, level, name, profileJson, user.id);
+  return toCurrentUser({ ...user, region, level, name, profile: profileJson });
 };
 
 const myUsage: Handler = ({ user }) => ({ windows: usageWindows(user.id, planOf(user)) });
