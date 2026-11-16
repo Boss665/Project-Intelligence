@@ -26,6 +26,7 @@ import {
   savePlans,
   setPromoActive,
 } from "@/lib/api";
+import { LIMIT_WINDOWS, formatUnits, multiplierOf } from "@/lib/limits";
 import type { Plan, TierId, TierSettings } from "@/lib/types";
 
 export function AdminPlansScreen() {
@@ -34,7 +35,11 @@ export function AdminPlansScreen() {
 
   return (
     <Page wide>
-      <PageHeader title="Plans & limits" description="Set what each plan costs and includes." />
+      <PageHeader
+        title="Plans & limits"
+        description="Set what each plan costs, which AI tiers it includes and how much it can use. Leave a limit empty for no limit."
+      />
+      {tiers.data && <MultiplierNote tierSettings={tiers.data} />}
       {plans.error && <ErrorNote>Couldn&apos;t load plans.</ErrorNote>}
       {plans.data && tiers.data ? (
         <PlansForm key={JSON.stringify(plans.data)} initial={plans.data} tierSettings={tiers.data} />
@@ -43,6 +48,17 @@ export function AdminPlansScreen() {
       )}
       <PromoCodes />
     </Page>
+  );
+}
+
+/** Explains how a tier's tokens count against the limits below. */
+function MultiplierNote({ tierSettings }: { tierSettings: TierSettings }) {
+  const parts = tierSettings.tiers.map((t) => `${t.name} ${multiplierOf(t.usageMultiplier)}x`);
+  return (
+    <p className="text-[13px] text-muted">
+      Limits count every token sent and received, times the tier&apos;s multiplier ({parts.join(", ")}). Change the
+      multipliers in AI tiers.
+    </p>
   );
 }
 
@@ -72,25 +88,38 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
 
   return (
     <>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(300px,1fr))] gap-4">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-4">
         {plans.map((plan) => (
           <Card key={plan.id}>
             <h2 className="font-display text-lg font-semibold">{plan.name || "Untitled plan"}</h2>
             <Field label="Plan name">
               <Input value={plan.name} onChange={(e) => update(plan.id, { name: e.target.value })} />
             </Field>
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4">
-              <Field label="Price per month" hint="Before GST, e.g. S$5">
-                <Input value={plan.price} onChange={(e) => update(plan.id, { price: e.target.value })} placeholder="S$0" />
-              </Field>
-              <Field label="Messages per day">
-                <Input
-                  type="number"
-                  min={0}
-                  value={plan.dailyMessages}
-                  onChange={(e) => update(plan.id, { dailyMessages: Number(e.target.value) })}
-                />
-              </Field>
+            <Field label="Price per month" hint="Before GST, e.g. S$5">
+              <Input value={plan.price} onChange={(e) => update(plan.id, { price: e.target.value })} placeholder="S$0" />
+            </Field>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[13px] text-muted">Usage limits, in tokens</span>
+              {LIMIT_WINDOWS.map((w) => (
+                <label key={w.id} className="flex items-center justify-between gap-3 text-sm">
+                  <span className="whitespace-nowrap">{w.every.charAt(0).toUpperCase() + w.every.slice(1)}</span>
+                  <span className="w-[140px] shrink-0">
+                    <Input
+                      inputMode="numeric"
+                      aria-label={`${plan.name || "Plan"} limit ${w.every}`}
+                      value={plan.limits[w.id] || ""}
+                      onChange={(e) =>
+                        update(plan.id, { limits: { ...plan.limits, [w.id]: Number(e.target.value.replace(/[^\d]/g, "")) || 0 } })
+                      }
+                      placeholder="No limit"
+                      className="text-right tabular-nums"
+                    />
+                  </span>
+                </label>
+              ))}
+              <span className="text-xs text-muted">
+                {LIMIT_WINDOWS.map((w) => (plan.limits[w.id] ? `${formatUnits(plan.limits[w.id])} ${w.every}` : `no limit ${w.every}`)).join(" · ")}
+              </span>
             </div>
             <span className="text-[13px] text-muted">AI tiers included</span>
             {tierSettings.tiers.map((tier) => (

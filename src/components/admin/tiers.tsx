@@ -87,7 +87,7 @@ function TiersForm({ initial, initialPlans }: { initial: TierSettings; initialPl
             </div>
             <Switch label={`Offer the ${tier.name} tier`} checked={tier.enabled} onChange={(enabled) => updateTier(tier.id, { enabled })} />
           </div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-4">
             <Field label="Model ID" hint="As named in the gateway">
               <Input value={tier.modelId} onChange={(e) => updateTier(tier.id, { modelId: e.target.value })} placeholder="model-id" />
             </Field>
@@ -113,6 +113,14 @@ function TiersForm({ initial, initialPlans }: { initial: TierSettings; initialPl
                 value={tier.outputPricePerM}
                 onChange={(e) => updateTier(tier.id, { outputPricePerM: e.target.value })}
                 placeholder="e.g. 3.00"
+              />
+            </Field>
+            <Field label="Usage multiplier" hint="Each token counts this many times against plan limits">
+              <Input
+                inputMode="decimal"
+                value={tier.usageMultiplier}
+                onChange={(e) => updateTier(tier.id, { usageMultiplier: e.target.value })}
+                placeholder="e.g. 2"
               />
             </Field>
           </div>

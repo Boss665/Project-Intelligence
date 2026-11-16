@@ -2,11 +2,13 @@
  * The app's database: one SQLite file in DATA_DIR (./data by default,
  * /data in Docker). Tables are created the first time the server starts.
  */
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { DEFAULT_MULTIPLIERS } from "@/lib/limits";
 import { DEFAULT_PROMPTS } from "@/lib/prompts";
-import type { Plan, SpendSettings, TierSettings } from "@/lib/types";
+import type { Plan, SpendSettings, TierId, TierSettings } from "@/lib/types";
 import { hashPassword, newId } from "./crypto";
 
 export const DATA_DIR = path.resolve(/*turbopackIgnore: true*/ process.env.DATA_DIR || "./data");
@@ -82,6 +84,7 @@ CREATE TABLE IF NOT EXISTS usage (
   tokens_in INTEGER NOT NULL DEFAULT 0,
   tokens_out INTEGER NOT NULL DEFAULT 0,
   cost REAL NOT NULL DEFAULT 0,
+  units REAL NOT NULL DEFAULT 0,
   ok INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL
 );
@@ -107,16 +110,29 @@ CREATE TABLE IF NOT EXISTS promo_redemptions (
 const DEFAULT_TIERS: TierSettings = {
   defaultTier: "standard",
   tiers: [
-    { id: "lite", name: "Lite", blurb: "Short, fast answers", enabled: true, modelId: "", maxReplyTokens: "", inputPricePerM: "", outputPricePerM: "" },
-    { id: "standard", name: "Standard", blurb: "Step-by-step help", enabled: true, modelId: "", maxReplyTokens: "", inputPricePerM: "", outputPricePerM: "" },
-    { id: "pro", name: "Pro", blurb: "In-depth worked solutions", enabled: true, modelId: "", maxReplyTokens: "", inputPricePerM: "", outputPricePerM: "" },
+    { id: "lite", name: "Lite", blurb: "Short, fast answers", enabled: true, modelId: "", maxReplyTokens: "", inputPricePerM: "", outputPricePerM: "", usageMultiplier: DEFAULT_MULTIPLIERS.lite },
+    { id: "standard", name: "Standard", blurb: "Step-by-step help", enabled: true, modelId: "", maxReplyTokens: "", inputPricePerM: "", outputPricePerM: "", usageMultiplier: DEFAULT_MULTIPLIERS.standard },
+    { id: "pro", name: "Pro", blurb: "In-depth worked solutions", enabled: true, modelId: "", maxReplyTokens: "", inputPricePerM: "", outputPricePerM: "", usageMultiplier: DEFAULT_MULTIPLIERS.pro },
   ],
 };
 
+/**
+ * Usage limits are in usage units (tokens x tier multiplier, see
+ * src/lib/limits.ts). Pro has 3x Basic's limits; Max has 5x Pro's at 4x the price.
+ */
 const DEFAULT_PLANS: Plan[] = [
-  { id: "basic", name: "Basic", price: "S$5", dailyMessages: 40, tiers: ["lite", "standard"] },
-  { id: "pro", name: "Pro", price: "S$10", dailyMessages: 120, tiers: ["lite", "standard", "pro"] },
+  { id: "basic", name: "Basic", price: "S$5", limits: { fiveHour: 30_000, daily: 80_000, weekly: 300_000 }, tiers: ["lite", "standard"] },
+  { id: "pro", name: "Pro", price: "S$10", limits: { fiveHour: 90_000, daily: 240_000, weekly: 900_000 }, tiers: ["lite", "standard", "pro"] },
+  { id: "max", name: "Max", price: "S$40", limits: { fiveHour: 450_000, daily: 1_200_000, weekly: 4_500_000 }, tiers: ["lite", "standard", "pro"] },
 ];
+
+/** SHA-256 of the earlier, longer default prompts, so untouched ones can be swapped for the shorter text. */
+const OLD_DEFAULT_PROMPT_HASHES = new Set([
+  "3e2007437e2d16c89fd4313408fb77683c29a8539eab6511e9653214fb0c7610",
+  "afa867e194360bcb1822238c05ead8f2adcd32e41106264cfcf9d234196ac989",
+  "a17d989062fe02a01a9c335ba6a9e055531bf74fafa0c3bc9d1acf9644e7b487",
+  "682105359873766b7d0f79467987c3043158e86e8c80584e99b20c176e18f01e",
+]);
 
 const DEFAULT_SPEND: SpendSettings = { monthlyLimit: "", alertPercent: "80", blockAtLimit: true };
 
@@ -176,15 +192,66 @@ function upgrade(conn: DatabaseSync) {
     }
   }
 
-  // Fill in plan prices that were left blank.
+  // Swap the earlier, longer default prompts for the shorter ones, if nobody has edited them.
+  for (const block of ["shared", "lite", "standard", "pro"] as const) {
+    const current = conn
+      .prepare("SELECT text, saved_by FROM prompt_versions WHERE block = ? AND current = 1 ORDER BY saved_at DESC LIMIT 1")
+      .get(block) as { text: string; saved_by: string } | undefined;
+    const hash = current ? createHash("sha256").update(current.text).digest("hex") : "";
+    if (current?.saved_by === "Default" && OLD_DEFAULT_PROMPT_HASHES.has(hash)) {
+      conn.prepare("UPDATE prompt_versions SET current = 0 WHERE block = ?").run(block);
+      conn
+        .prepare("INSERT INTO prompt_versions (id, block, text, saved_at, saved_by, current) VALUES (?, ?, ?, ?, 'Default', 1)")
+        .run(newId("v"), block, DEFAULT_PROMPTS[block], now);
+    }
+  }
+
+  // Usage is counted in tokens x tier multiplier: add the column and fill it in for earlier messages.
+  const usageColumns = conn.prepare("PRAGMA table_info(usage)").all() as Array<{ name: string }>;
+  if (!usageColumns.some((c) => c.name === "units")) {
+    conn.exec("ALTER TABLE usage ADD COLUMN units REAL NOT NULL DEFAULT 0");
+    conn.exec(
+      `UPDATE usage SET units = (tokens_in + tokens_out) * CASE tier WHEN 'standard' THEN ${Number(DEFAULT_MULTIPLIERS.standard)} WHEN 'pro' THEN ${Number(DEFAULT_MULTIPLIERS.pro)} ELSE ${Number(DEFAULT_MULTIPLIERS.lite)} END`
+    );
+  }
+
+  // Give each AI tier a usage multiplier.
+  const tiersRow = conn.prepare("SELECT value FROM settings WHERE key = 'tiers'").get() as { value: string } | undefined;
+  if (tiersRow) {
+    const settings = JSON.parse(tiersRow.value) as TierSettings;
+    let changed = false;
+    for (const tier of settings.tiers) {
+      if (tier.usageMultiplier === undefined) {
+        tier.usageMultiplier = DEFAULT_MULTIPLIERS[tier.id as TierId] ?? "1";
+        changed = true;
+      }
+    }
+    if (changed) conn.prepare("UPDATE settings SET value = ? WHERE key = 'tiers'").run(JSON.stringify(settings));
+  }
+
+  // Plans: fill in blank prices, swap messages-per-day for token limits, and add the Max plan.
   const plansRow = conn.prepare("SELECT value FROM settings WHERE key = 'plans'").get() as { value: string } | undefined;
   if (plansRow) {
-    const plans = JSON.parse(plansRow.value) as Plan[];
+    const plans = JSON.parse(plansRow.value) as Array<Plan & { dailyMessages?: number }>;
     let changed = false;
     for (const plan of plans) {
-      const price = DEFAULT_PLANS.find((p) => p.id === plan.id)?.price;
-      if (!plan.price && price) {
-        plan.price = price;
+      const defaults = DEFAULT_PLANS.find((p) => p.id === plan.id);
+      if (!plan.price && defaults?.price) {
+        plan.price = defaults.price;
+        changed = true;
+      }
+      if (!plan.limits) {
+        plan.limits = { ...(defaults ?? DEFAULT_PLANS[0]).limits };
+        changed = true;
+      }
+      if ("dailyMessages" in plan) {
+        delete plan.dailyMessages;
+        changed = true;
+      }
+    }
+    for (const plan of DEFAULT_PLANS) {
+      if (!plans.some((p) => p.id === plan.id)) {
+        plans.push(structuredClone(plan));
         changed = true;
       }
     }

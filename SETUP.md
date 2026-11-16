@@ -95,6 +95,7 @@ For each of **Lite**, **Standard** and **Pro**:
 | **Model ID** | The model name exactly as NewAPI lists it. A typo here makes every message in that tier fail. |
 | **Longest reply** | Optional cap on reply length, in tokens (about ¾ of a word each). Leave empty for the model's own limit. |
 | **Input / Output price per 1M tokens** | From your provider's price list, in US$. Only used to estimate cost on the **Usage** screen and for the spend limit. |
+| **Usage multiplier** | How many times each token on this tier counts against a plan's usage limits. Starts at 1 for Lite, 2 for Standard and 3.5 for Pro. |
 
 **Tier for new chats** is the tier a chat starts on. Press **Save changes** when done.
 
@@ -118,16 +119,26 @@ A simple starting point that fits your plan: a fast, cheap model for Lite, a Son
 
 ### Plans
 
-There are two plans, **Basic** and **Pro**. For each:
+There are three plans, **Basic**, **Pro** and **Max**. For each:
 
 | Field | What it does |
 | --- | --- |
 | **Plan name** | Shown to students. |
-| **Price per month** | Shown on the student **Plans** page. Already set to S$5 (Basic) and S$10 (Pro), before GST. |
-| **Messages per day** | How many AI messages a student on this plan can send each day. It resets at midnight, Singapore time. |
+| **Price per month** | Shown on the student **Plans** page. Already set to S$5 (Basic), S$10 (Pro) and S$40 (Max), before GST. |
+| **Usage limits, in tokens** | Three limits: **Every 5 hours** (a rolling window over the last 5 hours), **Per day** (resets at midnight) and **Per week** (resets Monday at midnight), Singapore time. Every token a message uses, sent and received, counts once on Lite, twice on Standard and 3.5 times on Pro (the multipliers in **AI tiers**). Leave a limit empty for no limit. |
 | **AI tiers included** | Which tiers the plan can use. A student can see other tiers in the menu, marked with the plan that unlocks them, but can't use them. |
 
 Press **Save plans**.
+
+The starting limits are:
+
+| Plan | Every 5 hours | Per day | Per week |
+| --- | --- | --- | --- |
+| Basic | 30,000 | 80,000 | 300,000 |
+| Pro (3x Basic) | 90,000 | 240,000 | 900,000 |
+| Max (5x Pro) | 450,000 | 1,200,000 | 4,500,000 |
+
+A typical message uses roughly 1,500 to 3,000 tokens, including the system prompt and the chat so far. Check the limits against your provider's prices before launch: a student who uses a full weekly limit on Pro every week can cost more than their plan brings in.
 
 **Payments aren't connected yet.** When a student presses **Switch to Pro**, they're told to ask you. To move a student to another plan, change it in the **Plan** column on **Users & access**.
 
@@ -148,7 +159,7 @@ Students see "Code applied: 10% off your next bill", but nothing is charged or d
 
 The estimate comes from the token counts each provider reports and the prices you entered in [part 3](#3-choose-a-model-for-each-ai-tier). Check it against NewAPI's own usage logs and your providers' bills now and then. NewAPI's quota on the app's key (part 2a) is a second safety net that doesn't depend on the estimate.
 
-The rest of the **Usage** screen shows messages, active students, estimated cost and who has hit their daily cap, for **Today**, **This week** or **This month**, broken down by tier, provider, plan and student.
+The rest of the **Usage** screen shows messages, active students, estimated cost and who is at a usage limit right now, for **Today**, **This week** or **This month**, broken down by tier, provider, plan and student.
 
 ## 7. Send a test message
 
@@ -170,7 +181,7 @@ cd /opt/routing-stack && docker compose logs --tail=50 web | grep "\[ai\]"
 | "… isn't set up yet. Ask your admin to choose its model" | That tier has no **Model ID**. Do [part 3](#3-choose-a-model-for-each-ai-tier). |
 | "The AI couldn't answer just now" | The gateway and every provider failed. The log line shows why: `HTTP 401` is a wrong key, `HTTP 404` or "model not found" is a wrong **Model ID**, and a quota error means the app's NewAPI key has run out. |
 | "The app has reached its limit for this month" | The spend limit in [part 6](#6-set-a-monthly-spend-limit). |
-| "You've reached today's message limit" | That student's daily cap in [part 5](#plans). |
+| "You've used your 5-hour / daily / weekly limit" | That plan's usage limits in [part 5](#plans). The message says when the student can send more. |
 
 ## 8. Let students in
 
@@ -206,7 +217,7 @@ New students start on the **Basic** plan. Their level is sent to the AI with eve
 - [ ] NewAPI: the app's key has a quota.
 - [ ] **AI tiers:** each tier you offer has a **Model ID** and prices.
 - [ ] **System prompts:** you've read the shared rules and are happy with the homework rule.
-- [ ] **Plans & limits:** messages per day and tiers per plan are what you want.
+- [ ] **Plans & limits:** usage limits, prices and tiers per plan are what you want.
 - [ ] **Usage:** a monthly spend limit is set, with **Block new messages** on.
 - [ ] You've sent a test message on each tier and seen it on **Usage**.
 - [ ] You've made a backup and copied it off the server ([DEPLOY.md](DEPLOY.md#backing-up-and-restoring)).
