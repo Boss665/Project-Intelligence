@@ -187,13 +187,33 @@ export interface StudySet {
   cards: Card[];
 }
 
+/**
+ * mcq: 4 options, one correct. short: a one-line answer. structured: needs
+ * working or several steps, may have parts (a), (b). open: an answer in
+ * sentences (explain, describe, write).
+ */
+export type QuestionType = "mcq" | "short" | "structured" | "open";
+/** Which kinds of question a worksheet asks for. */
+export type QuestionMix = "mixed" | "mcq" | "open";
+
+export interface WorksheetQuestion {
+  type: QuestionType;
+  /** The question; may use **bold** for key words. */
+  text: string;
+  /** MCQ only: the four options, without numbering. */
+  options?: string[];
+  /** Structured only: sub-questions (a), (b)…, without the letters. */
+  parts?: string[];
+  marks: number;
+}
+
 export interface Worksheet {
   id: string;
   title: string;
   subject: string;
   level: string;
   topic: string;
-  questions: string[];
+  questions: WorksheetQuestion[];
   answerKey: boolean;
   /** One answer per question, when an answer key was asked for. */
   answers?: string[];

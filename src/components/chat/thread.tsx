@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type { ChatMessage } from "@/lib/types";
+import { Markdown } from "@/components/ui/markdown";
 import { cn } from "@/lib/cn";
 
 export function Thread({ messages, pending }: { messages: ChatMessage[]; pending?: boolean }) {
@@ -20,12 +21,12 @@ export function Thread({ messages, pending }: { messages: ChatMessage[]; pending
         >
           <div
             className={cn(
-              "max-w-[85%] rounded-2xl px-4 py-3 whitespace-pre-wrap",
-              message.role === "user" ? "border border-line-strong/40 bg-selected" : "border border-line bg-panel"
+              "max-w-[85%] rounded-2xl px-4 py-3",
+              message.role === "user" ? "border border-line-strong/40 bg-selected whitespace-pre-wrap" : "border border-line bg-panel"
             )}
           >
             <span className="sr-only">{message.role === "user" ? "You said: " : "AI said: "}</span>
-            {message.text}
+            {message.role === "assistant" ? <Markdown>{message.text}</Markdown> : message.text}
           </div>
         </div>
       ))}

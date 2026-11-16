@@ -43,7 +43,7 @@ Other commands:
 | `/pending` | Shown until an admin approves the account |
 | `/` | Home: chat with the AI, with Model (Lite, Standard, Pro) and Effort pickers |
 | `/study` | Turn notes into flashcards or quizzes |
-| `/worksheets` | Make practice sheets by subject, level and topic |
+| `/worksheets` | Make practice sheets by subject, level and topic (mixed MCQ, short-answer, structured and open-ended questions), downloadable as PDF or Word with working space and an optional answer key |
 | `/tutoring` | Step-by-step tutoring sessions |
 | `/syllabus` | Save syllabus documents |
 | `/projects` | Group chats into projects |
@@ -81,6 +81,7 @@ src/
     routes.ts           Every /api address and who may call it
     ai.ts               Checks, system prompt, gateway call, usage record
     billing.ts          Free trials, access checks, parent link codes, payments
+    worksheet-export.ts Worksheet PDF (pdfkit, DejaVu Sans font) and Word (docx) files
     auth.ts             Sign-in sessions
     db.ts               The database (SQLite) and its tables
     crypto.ts           Password hashing and API key encryption

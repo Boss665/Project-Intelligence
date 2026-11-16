@@ -30,6 +30,7 @@ import type {
   Project,
   Provider,
   ProviderDraft,
+  QuestionMix,
   SpendSettings,
   Student,
   StudentProfile,
@@ -188,8 +189,12 @@ export const deleteStudySet = (id: string) => call<void>("DELETE", `/study-sets/
 
 export const listWorksheets = () => get<Worksheet[]>("/worksheets");
 
-export const createWorksheet = (input: { subject: string; level: string; topic: string; count: number; answerKey: boolean }) =>
+export const createWorksheet = (input: { subject: string; level: string; topic: string; count: number; answerKey: boolean; mix: QuestionMix }) =>
   call<Worksheet>("POST", "/worksheets", input);
+
+/** Address that downloads a worksheet as a PDF or Word file. */
+export const worksheetFileUrl = (id: string, format: "pdf" | "docx", withKey: boolean) =>
+  `/api/worksheets/${encodeURIComponent(id)}/export?format=${format}${withKey ? "&key=1" : ""}`;
 
 /* ---------- student: tutoring ---------- */
 
