@@ -23,11 +23,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { Brand } from "@/components/brand";
 import { ProgressBar } from "@/components/ui/core";
-import { getMe, getMyUsage, getPlans, keys, signOut } from "@/lib/api";
+import { getMe, getMyUsage, getPlans, go, keys, signOut } from "@/lib/api";
 import { formatReset } from "@/lib/limits";
 import { chatStore } from "@/lib/chat-store";
 import { cn } from "@/lib/cn";
@@ -57,6 +57,11 @@ const iconButton =
 
 export function StudentSidebar() {
   const pathname = usePathname();
+  const { data: me } = useSWR(keys.me, getMe);
+  // Parents have their own Family page instead of the study app.
+  useEffect(() => {
+    if (me?.role === "parent") go("/family");
+  }, [me?.role]);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -276,7 +281,7 @@ function UserRow() {
         <span className="truncate">{me?.name ?? "…"}</span>
         {plan && (
           <span className="truncate text-xs font-normal text-muted">
-            {me?.role === "admin" ? "Admin" : `${plan.name} plan`}
+            {me?.role === "admin" ? "Admin" : me?.access.kind === "trial" ? `${plan.name} trial` : `${plan.name} plan`}
             {me?.level ? ` · ${me.level}` : ""}
           </span>
         )}

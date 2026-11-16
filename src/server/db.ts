@@ -26,8 +26,26 @@ CREATE TABLE IF NOT EXISTS users (
   region TEXT NOT NULL DEFAULT 'Singapore',
   level TEXT NOT NULL DEFAULT '',
   profile TEXT NOT NULL DEFAULT '{}',
+  parent_id TEXT NOT NULL DEFAULT '',
+  trial_ends_at INTEGER NOT NULL DEFAULT 0,
+  paid_until INTEGER NOT NULL DEFAULT 0,
+  link_code TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY,
+  parent_id TEXT NOT NULL,
+  child_id TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  reference TEXT NOT NULL UNIQUE,
+  promo_code_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'waiting',
+  created_at INTEGER NOT NULL,
+  decided_at INTEGER,
+  decided_by TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS payments_by_status ON payments (status, created_at);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -104,6 +122,7 @@ CREATE TABLE IF NOT EXISTS promo_redemptions (
   code_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   redeemed_at INTEGER NOT NULL,
+  payment_id TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (code_id, user_id)
 );
 `;
@@ -177,6 +196,24 @@ function upgrade(conn: DatabaseSync) {
   }
   if (!columns.some((c) => c.name === "profile")) {
     conn.exec("ALTER TABLE users ADD COLUMN profile TEXT NOT NULL DEFAULT '{}'");
+  }
+  const promoColumns = conn.prepare("PRAGMA table_info(promo_redemptions)").all() as Array<{ name: string }>;
+  if (!promoColumns.some((c) => c.name === "payment_id")) {
+    conn.exec("ALTER TABLE promo_redemptions ADD COLUMN payment_id TEXT NOT NULL DEFAULT ''");
+  }
+  // Parents, free trials and payments.
+  for (const [name, type] of [
+    ["parent_id", "TEXT NOT NULL DEFAULT ''"],
+    ["trial_ends_at", "INTEGER NOT NULL DEFAULT 0"],
+    ["paid_until", "INTEGER NOT NULL DEFAULT 0"],
+    ["link_code", "TEXT NOT NULL DEFAULT ''"],
+  ] as const) {
+    if (columns.some((c) => c.name === name)) continue;
+    conn.exec(`ALTER TABLE users ADD COLUMN ${name} ${type}`);
+    // Students approved before trials existed get a 7-day trial from now, so nobody is locked out by the upgrade.
+    if (name === "trial_ends_at") {
+      conn.prepare("UPDATE users SET trial_ends_at = ? WHERE role = 'student' AND status != 'waiting'").run(Date.now() + 7 * 86_400_000);
+    }
   }
   // Singapore is the only region for now.
   conn.exec("UPDATE users SET region = 'Singapore' WHERE region = ''");

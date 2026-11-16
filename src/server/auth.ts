@@ -1,6 +1,6 @@
 /** Sign-in sessions: a random token in a cookie, stored hashed in the database. */
 import { cleanProfile } from "@/lib/profile";
-import type { PlanId, StudentProfile } from "@/lib/types";
+import type { PlanId, Role, StudentProfile } from "@/lib/types";
 import { db } from "./db";
 import { newToken, sha256 } from "./crypto";
 
@@ -22,13 +22,21 @@ export interface UserRow {
   name: string;
   email: string;
   password_hash: string;
-  role: "student" | "admin";
+  role: Role;
   status: "waiting" | "active" | "suspended";
   plan_id: PlanId;
   region: string;
   level: string;
   /** JSON of the student's StudentProfile. */
   profile: string;
+  /** The parent account this student is linked to, or "". */
+  parent_id: string;
+  /** When the free trial ends (epoch ms); 0 if it hasn't started. */
+  trial_ends_at: number;
+  /** When paid access ends (epoch ms); 0 if never paid. */
+  paid_until: number;
+  /** Code a parent enters to link to this student; made on first use. */
+  link_code: string;
   created_at: number;
 }
 
@@ -86,7 +94,8 @@ export function currentUser(request: Request): UserRow | null {
   return row ?? null;
 }
 
-export type Access = "public" | "signed-in" | "active" | "admin";
+/** active = any approved account; student = approved students and admins (not parents); parent = approved parents. */
+export type Access = "public" | "signed-in" | "active" | "student" | "parent" | "admin";
 
 /** Checks who is asking. Throws the right error if they aren't allowed. */
 export function requireAccess(request: Request, access: Access): UserRow | null {
@@ -97,6 +106,8 @@ export function requireAccess(request: Request, access: Access): UserRow | null 
   if (user.status === "waiting") throw new HttpError(403, "Your account is waiting for approval.", "waiting");
   if (user.status === "suspended") throw new HttpError(403, "Your account has been suspended.", "suspended");
   if (access === "admin" && user.role !== "admin") throw new HttpError(403, "This is for admins only.", "not-admin");
+  if (access === "student" && user.role === "parent") throw new HttpError(403, "This is for students. Parents use the Family page.", "not-student");
+  if (access === "parent" && user.role !== "parent") throw new HttpError(403, "This is for parent accounts.", "not-parent");
   return user;
 }
 

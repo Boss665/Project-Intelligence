@@ -1,0 +1,166 @@
+/**
+ * Free trials and parent payments.
+ *
+ * Each student gets one free trial (BillingSettings.trialDays on the trial
+ * plan), starting when an admin approves them or a parent creates their
+ * account. After it ends the AI is locked until a parent pays: the parent
+ * picks a plan on the Family page, pays by PayNow with a reference code and
+ * taps "I've paid"; an admin confirms it on the Payments screen, which adds
+ * BillingSettings.paidDays to the child's access. Admins and parents aren't
+ * billed.
+ */
+import { randomInt } from "node:crypto";
+import type { AccessInfo, BillingSettings, Payment, PaymentStatus, Plan, PlanId } from "@/lib/types";
+import { HttpError, type UserRow } from "./auth";
+import { db, getSetting } from "./db";
+import { formatDate, formatDateTime } from "./time";
+
+const DAY_MS = 86_400_000;
+
+export const DEFAULT_BILLING: BillingSettings = {
+  trialDays: 7,
+  trialPlan: "basic",
+  paidDays: 30,
+  payNowName: "",
+  payNowNumber: "",
+  note: "We confirm payments within one working day.",
+};
+
+export function billing(): BillingSettings {
+  return { ...DEFAULT_BILLING, ...getSetting<Partial<BillingSettings>>("billing") };
+}
+
+/** Where a user stands: on a trial, paid up, ended, or not billed at all. */
+export function accessOf(user: Pick<UserRow, "role" | "trial_ends_at" | "paid_until">, now = Date.now()): AccessInfo {
+  if (user.role !== "student") return { kind: "staff", until: null };
+  if (user.paid_until > now) return { kind: "paid", until: user.paid_until };
+  if (user.trial_ends_at > now) return { kind: "trial", until: user.trial_ends_at };
+  return { kind: "ended", until: null };
+}
+
+/** Throws a friendly error if a student's trial or paid time has run out. */
+export function checkAccess(user: UserRow) {
+  if (user.role === "parent") throw new HttpError(403, "Parent accounts can't use the study tools. Sign in as your child instead.", "not-student");
+  if (accessOf(user).kind !== "ended") return;
+  const message = user.trial_ends_at
+    ? "Your free trial has ended. Ask a parent to choose a plan for you on their Family page."
+    : "Your plan has ended. Ask a parent to renew it on their Family page.";
+  throw new HttpError(402, message, "no-access");
+}
+
+/** Starts a student's free trial, once. Does nothing if they've had one or have paid. */
+export function startTrial(userId: string, now = Date.now()) {
+  const settings = billing();
+  db()
+    .prepare("UPDATE users SET trial_ends_at = ?, plan_id = ? WHERE id = ? AND role = 'student' AND trial_ends_at = 0 AND paid_until = 0")
+    .run(now + settings.trialDays * DAY_MS, settings.trialPlan, userId);
+}
+
+/** Adds paid days to a student, counting from whenever their current access ends. */
+export function addPaidDays(userId: string, days: number, planId?: PlanId, now = Date.now()) {
+  const user = db().prepare("SELECT trial_ends_at, paid_until FROM users WHERE id = ? AND role = 'student'").get(userId) as
+    | Pick<UserRow, "trial_ends_at" | "paid_until">
+    | undefined;
+  if (!user) throw new HttpError(404, "Student not found.");
+  const from = Math.max(now, user.paid_until, user.trial_ends_at);
+  const until = from + days * DAY_MS;
+  if (planId) db().prepare("UPDATE users SET paid_until = ?, plan_id = ? WHERE id = ?").run(until, planId, userId);
+  else db().prepare("UPDATE users SET paid_until = ? WHERE id = ?").run(until, userId);
+}
+
+/* ---------- link codes ---------- */
+
+// No 0/O or 1/I, so codes are easy to read out and type.
+const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function randomCode(length: number) {
+  return Array.from({ length }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join("");
+}
+
+/** The student's parent link code, made the first time it's needed. */
+export function linkCodeFor(user: UserRow) {
+  if (user.role !== "student") return "";
+  if (user.link_code) return user.link_code;
+  for (;;) {
+    const code = randomCode(6);
+    if (!db().prepare("SELECT 1 FROM users WHERE link_code = ?").get(code)) {
+      db().prepare("UPDATE users SET link_code = ? WHERE id = ?").run(code, user.id);
+      return code;
+    }
+  }
+}
+
+/* ---------- payments ---------- */
+
+export interface PaymentRow {
+  id: string;
+  parent_id: string;
+  child_id: string;
+  plan_id: PlanId;
+  amount: string;
+  reference: string;
+  /** The promo code taken off this payment, or "". */
+  promo_code_id: string;
+  status: PaymentStatus;
+  created_at: number;
+  decided_at: number | null;
+  decided_by: string;
+}
+
+const PAYMENT_SELECT = `
+  SELECT p.*, c.name AS child_name, par.name AS parent_name, par.email AS parent_email
+  FROM payments p
+  LEFT JOIN users c ON c.id = p.child_id
+  LEFT JOIN users par ON par.id = p.parent_id`;
+
+type JoinedPayment = PaymentRow & { child_name: string | null; parent_name: string | null; parent_email: string | null };
+
+function toPayment(row: JoinedPayment): Payment {
+  const plan = getSetting<Plan[]>("plans").find((p) => p.id === row.plan_id);
+  return {
+    id: row.id,
+    reference: row.reference,
+    childId: row.child_id,
+    childName: row.child_name ?? "Removed student",
+    parentName: row.parent_name ?? "Removed parent",
+    parentEmail: row.parent_email ?? "",
+    planId: row.plan_id,
+    planName: plan?.name ?? row.plan_id,
+    amount: row.amount,
+    status: row.status,
+    createdOn: formatDateTime(row.created_at),
+    decidedOn: row.decided_at ? formatDate(row.decided_at) : null,
+  };
+}
+
+export function listPayments(where: string, ...args: Array<string | number>): Payment[] {
+  return (db().prepare(`${PAYMENT_SELECT} WHERE ${where} ORDER BY p.created_at DESC`).all(...args) as unknown as JoinedPayment[]).map(toPayment);
+}
+
+/**
+ * A price like "S$5" with a discount taken off, e.g. "S$4.50". Returns the
+ * price unchanged if it has no number in it.
+ */
+export function discounted(price: string, percent: number) {
+  const match = price.match(/^(.*?)(\d+(?:\.\d+)?)(.*)$/);
+  if (!match || percent <= 0) return price;
+  const value = Math.max(0, Number(match[2]) * (1 - Math.min(100, percent) / 100));
+  const shown = Number.isInteger(value) ? String(value) : value.toFixed(2);
+  return `${match[1]}${shown}${match[3]}`;
+}
+
+/** The student's promo code that hasn't been used on a confirmed payment yet, if any. */
+export function unusedPromo(childId: string) {
+  return db()
+    .prepare(
+      "SELECT c.id, c.code, c.discount_percent FROM promo_redemptions r JOIN promo_codes c ON c.id = r.code_id WHERE r.user_id = ? AND r.payment_id = '' ORDER BY r.redeemed_at LIMIT 1"
+    )
+    .get(childId) as { id: string; code: string; discount_percent: number } | undefined;
+}
+
+export function newReference() {
+  for (;;) {
+    const ref = `NS-${randomCode(6)}`;
+    if (!db().prepare("SELECT 1 FROM payments WHERE reference = ?").get(ref)) return ref;
+  }
+}

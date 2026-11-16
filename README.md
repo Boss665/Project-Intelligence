@@ -47,12 +47,14 @@ Other commands:
 | `/tutoring` | Step-by-step tutoring sessions |
 | `/syllabus` | Save syllabus documents |
 | `/projects` | Group chats into projects |
-| `/plans` | Basic and Pro plans, plus a promo code box |
+| `/plans` | Plans, the student's trial or paid status, their parent link code, and a promo code box |
+| `/family` | Parents: add or link children, see their trial and usage, choose and pay for plans |
 | `/admin/users` | Approve sign-ups; change plans; suspend or remove students |
 | `/admin/providers` | Gateway address and key; providers, their order and API keys |
 | `/admin/tiers` | Model, reply length, prices and plan access for each AI tier |
 | `/admin/prompts` | Edit the shared rules, each tier's prompt and the Primary Study / Worksheets / Tutoring prompts, with version history |
 | `/admin/plans` | Plan prices, 5-hour/daily/weekly usage limits and included tiers; promo codes |
+| `/admin/payments` | Confirm parents' PayNow payments; PayNow details and free-trial settings |
 | `/admin/usage` | Usage and estimated cost by tier, provider, plan and student; spend limit |
 
 ## Where things live
@@ -78,6 +80,7 @@ src/
   server/               Runs on the server only
     routes.ts           Every /api address and who may call it
     ai.ts               Checks, system prompt, gateway call, usage record
+    billing.ts          Free trials, access checks, parent link codes, payments
     auth.ts             Sign-in sessions
     db.ts               The database (SQLite) and its tables
     crypto.ts           Password hashing and API key encryption
@@ -89,7 +92,8 @@ To rename the app, change `APP_NAME` in `src/lib/config.ts`. To change colours, 
 
 ## How the server works
 
-- **Accounts.** Students sign up and wait; an admin approves them under Users & access. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
+- **Accounts.** Students and parents sign up and wait; an admin approves them under Users & access. Parents can also make logins for their children, which are ready at once.
+- **Trials and payments.** Each student gets one free trial (7 days of Basic by default). After it, the AI is locked until a parent pays: the parent pays by PayNow with a reference code and an admin confirms it, which adds 30 days. The rules are in `src/server/billing.ts`. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
 - **Every message is checked on the server** before anything is sent to a provider: signed in, approved, plan includes the tier, under the plan's 5-hour, daily and weekly usage limits (tokens x tier multiplier), under the monthly spend limit.
 - **Where requests go.** The gateway first, then each switched-on provider that has a key, in list order. Turning off "Switch providers automatically" uses only the first.
 - **Keys.** Gateway and provider keys are stored encrypted and never sent back to the browser. The encryption secret is `APP_SECRET` if set, otherwise a file in the data folder.

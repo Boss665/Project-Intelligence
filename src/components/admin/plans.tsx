@@ -95,7 +95,7 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
             <Field label="Plan name">
               <Input value={plan.name} onChange={(e) => update(plan.id, { name: e.target.value })} />
             </Field>
-            <Field label="Price per month" hint="Before GST, e.g. S$5">
+            <Field label="Price per month" hint="What parents pay, e.g. S$5">
               <Input value={plan.price} onChange={(e) => update(plan.id, { price: e.target.value })} placeholder="S$0" />
             </Field>
             <div className="flex flex-col gap-1.5">

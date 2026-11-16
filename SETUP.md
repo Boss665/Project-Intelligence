@@ -144,7 +144,7 @@ There are three plans, **Basic**, **Pro** and **Max**. For each:
 | Field | What it does |
 | --- | --- |
 | **Plan name** | Shown to students. |
-| **Price per month** | Shown on the student **Plans** page. Already set to S$5 (Basic), S$10 (Pro) and S$40 (Max), before GST. |
+| **Price per month** | Shown on the student **Plans** page. Already set to S$5 (Basic), S$10 (Pro) and S$40 (Max). This is the full amount parents pay; no GST is added. |
 | **Usage limits, in tokens** | Three limits: **Every 5 hours** (a rolling window over the last 5 hours), **Per day** (resets at midnight) and **Per week** (resets Monday at midnight), Singapore time. Every token a message uses, sent and received, counts once on Lite, twice on Standard and 3.5 times on Pro (the multipliers in **AI tiers**). Leave a limit empty for no limit. |
 | **AI tiers included** | Which tiers the plan can use. A student can see other tiers in the menu, marked with the plan that unlocks them, but can't use them. |
 
@@ -160,13 +160,25 @@ The starting limits are:
 
 A typical message uses roughly 1,500 to 3,000 tokens, including the system prompt and the chat so far. Check the limits against your provider's prices before launch: a student who uses a full weekly limit on Pro every week can cost more than their plan brings in.
 
-**Payments aren't connected yet.** When a student presses **Switch to Pro**, they're told to ask you. To move a student to another plan, change it in the **Plan** column on **Users & access**.
+**Parents pay, by PayNow, and you confirm it.** There's no card payment yet. See [Free trials and parent payments](#free-trials-and-parent-payments) below. You can still change a student's plan by hand in the **Plan** column on **Users & access**.
 
 ### Promo codes
 
 Fill in **Code** (such as `WELCOME10`), **Discount (%)**, **Uses allowed** and **Expires**, then press **Add code**. In the list you can turn a code off and on, or delete it. Each student can use a code once, and the code stops working once its uses run out or it expires.
 
-Students see "Code applied: 10% off your next bill", but nothing is charged or discounted yet because there's no payment step. The codes and who used them are recorded, ready for when payments are added.
+Students see "Code applied: 10% off your next bill". The next time their parent chooses a plan, the amount comes out lower (for example "S$4.50 (10% off with WELCOME10)"). The code is used up once you confirm that payment; if the payment is cancelled or rejected, the discount stays for next time.
+
+### Free trials and parent payments
+
+**Screen: Payments.**
+
+1. **Fill in PayNow and free trial:** your PayNow UEN or mobile number, the name parents will see in their bank app, the trial length (7 days by default, 0 turns it off), the plan used during the trial (Basic), how many days each payment adds (30) and a short note for parents. Press **Save**.
+2. **How a trial starts:** when you approve a student, or straight away when a parent makes a login for their child. Each student gets one trial. When it ends, the study tools are locked and the student is told to ask a parent.
+3. **How a parent pays:** on their **Family** page they press **Choose a plan**, pick one and get your PayNow details, the amount and a reference such as `NS-7KQ2MX`. They pay with that reference.
+4. **You confirm:** check the payment arrived in your bank app with that reference, then press **Confirm** under **Waiting to confirm**. The child moves to that plan and gets 30 more days, counted from when their trial or current paid time ends. **Reject** if no money came in.
+5. **Extra time by hand:** on **Users & access**, **Add 30 days** under a student's **Access** gives them 30 paid days without a payment (for pilot students or to fix a mistake).
+
+Students who were already approved before this update got a 7-day trial from the moment you upgraded, so nobody was locked out.
 
 ## 6. Set a monthly spend limit
 
@@ -203,14 +215,16 @@ cd /opt/routing-stack && docker compose logs --tail=50 web | grep "\[ai\]"
 | "The app has reached its limit for this month" | The spend limit in [part 6](#6-set-a-monthly-spend-limit). |
 | "You've used your 5-hour / daily / weekly limit" | That plan's usage limits in [part 5](#plans). The message says when the student can send more. |
 
-## 8. Let students in
+## 8. Let students and parents in
 
-1. **Share the link:** https://app.nightfall-lightspeedai.xyz/signup
+1. **Share the link:** https://app.nightfall-lightspeedai.xyz/signup. On the sign-up page people choose **Student** or **Parent**.
 2. **Students fill in Ask for an account:** their name, email, school level and a password of at least 8 characters. For the level, they tap **Primary**, **Secondary** or **JC**, then their year: P1–P6, Sec 1–5 or JC 1–2. They then see **Waiting for approval**.
 3. **You approve them:** on **Users & access**, everyone waiting is listed under **Waiting for approval** with their email and level. Press **Approve** to let them in, or **Decline** to delete the request.
 4. **They're in:** the next time they open the app, or press **Check again** on the waiting page, it lets them in. You'll need to tell them you've approved them, since the app doesn't send emails yet. From then on they sign in at the normal address.
 
-New students start on the **Basic** plan. Their level is sent to the AI with every message, so answers match what they're taught. They can change it any time under **Settings → Region & level**, and pick a different level for a single worksheet or syllabus document. Under **Settings → Profile** they can change their name and, optionally, tell the AI what to call them, their course (Standard or Foundation in Primary; G1–G3 in Secondary), how detailed explanations should be, their interests and their goals. This is added to the AI's prompt as preferences, never as instructions.
+**Parents** don't pick a level. Once you approve them they sign in to a **Family** page instead of the study app. There they can **Add a child**: either make a new login for them (ready at once, trial starts straight away, no approval needed) or link an account the child already has, using the 6-letter code on the child's **Plans** page. Each parent account can have up to 6 children. On the Family page they see each child's trial or paid status and usage, and choose plans. Parents can't use the study tools themselves.
+
+New students start on the trial plan (**Basic**). Their level is sent to the AI with every message, so answers match what they're taught. They can change it any time under **Settings → Region & level**, and pick a different level for a single worksheet or syllabus document. Under **Settings → Profile** they can change their name and, optionally, tell the AI what to call them, their course (Standard or Foundation in Primary; G1–G3 in Secondary), how detailed explanations should be, their interests and their goals. This is added to the AI's prompt as preferences, never as instructions.
 
 ## 9. Look after students
 
@@ -220,6 +234,8 @@ New students start on the **Basic** plan. Their level is sent to the AI with eve
 | --- | --- |
 | Change a student's plan | Pick it in the **Plan** column. It applies straight away. |
 | Pause a student | **Suspend**. They're signed out on every device at once, and if they sign in again they see "Your account is paused". **Restore** lets them back in. |
+| Give a student more time | **Add 30 days** under **Access**. |
+| Pause or remove a parent | Use **Suspend** or **Remove** under **Parents**. Removing a parent keeps their children's accounts but unlinks them. |
 | Delete a student | **Remove**, then **Confirm remove**. This deletes their account and everything they saved: study sets, worksheets, tutoring sessions and syllabus files. It can't be undone. |
 
 **A student forgot their password.** There's no password reset yet. For now, remove their account and ask them to sign up again with the same email, which also deletes their saved work. A proper reset is a good next thing to add before the pilot grows.
@@ -242,11 +258,13 @@ New students start on the **Basic** plan. Their level is sent to the AI with eve
 - [ ] You've sent a test message on each tier and seen it on **Usage**.
 - [ ] You've made a backup and copied it off the server ([DEPLOY.md](DEPLOY.md#backing-up-and-restoring)).
 - [ ] You've tried the student side yourself: sign up with a second email, approve it, sign in.
+- [ ] **Payments:** your PayNow details are saved, and you've tried a parent sign-up, added a child and confirmed a test payment.
 
 ## Not built yet
 
 - **Password reset:** students can't reset a forgotten password; see [part 9](#9-look-after-students).
-- **Payments:** prices and promo codes are shown and recorded, but nobody is charged; you change plans by hand.
+- **Card payments and automatic renewal:** parents pay by PayNow and you confirm each payment by hand; nothing renews by itself, so parents pay again when the time runs out.
+- **Emails:** the app doesn't email parents when a trial is ending or a payment is confirmed.
 - **Emails:** nobody is emailed when they sign up or are approved, so tell students when you've approved them.
 - **Subjects:** the subject list (`SUBJECTS` in `src/lib/config.ts`) still has a placeholder, `[Your subject]`.
 - **Projects:** students can create projects but can't put chats into them yet.
