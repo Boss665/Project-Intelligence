@@ -1,6 +1,6 @@
-# Project Intelligence: student AI app
+# Nightfall Study
 
-The front end for a student AI study app: a chat home screen, Study, Worksheets, Tutoring, Syllabus, Projects and Plans for students, and an admin panel for access, providers and API keys, AI tiers, system prompts, plans and usage.
+A student AI study app for Singapore, primary to JC: a chat home screen, Study, Worksheets, Tutoring, Syllabus, Projects and Plans for students, and an admin panel for access, providers and API keys, AI tiers, system prompts, plans and usage.
 
 The app has its own server built in: sign-up with admin approval, a database, and the calls to your AI gateway. Nothing is sample data any more.
 
@@ -21,7 +21,11 @@ ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='a-long-password' npm run dev
 
 Then open http://localhost:3000 and sign in. Data is kept in a `data/` folder (ignored by git).
 
-To put it on the VPS, follow [DEPLOY.md](DEPLOY.md).
+**Guides:**
+
+- [DEPLOY.md](DEPLOY.md): install, upgrade, back up and fix the app on the VPS.
+- [SETUP.md](SETUP.md): sign in as admin, connect the AI, set up tiers, prompts, plans and limits, and let students in.
+- [DESIGN.md](DESIGN.md): the look, and when to use each colour.
 
 Other commands:
 
@@ -108,9 +112,9 @@ The prompt the app ships with is in `src/lib/prompts.ts`. The server fills the d
 
 - **Payments.** Plans are switched by the admin; promo codes are recorded but nothing is billed.
 - **Streaming.** A reply appears when it is complete, not word by word.
-- **Files in chat.** The home chat doesn't take attachments. Study sets and the Syllabus screen do. Old `.doc` files are saved but their text isn't read; PDF, `.docx` and text files are.
+- **Files in chat.** The home chat doesn't take attachments. Study sets and the Syllabus screen do. Syllabus files must be PDF, `.docx` or text; scanned PDFs are marked as having no readable text.
 - **A second sign-in step for admins.** Until then, keep the Caddy password on `/admin` (see DEPLOY.md).
-- **Spend alerts.** The monthly limit blocks new messages when reached, but no alert is sent at the alert level.
+- **Spend alerts by email.** The admin panel shows a warning at the alert level and at the limit, but nothing is emailed.
 - **Password reset for students.** An admin can remove the account so the student signs up again.
 
 ## Placeholders to fill in

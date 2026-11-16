@@ -1,20 +1,79 @@
-# Putting the app on the VPS
+# Putting Nightfall Study on the server
 
-This runs the app as one more container in the routing stack at `/opt/routing-stack`, next to Caddy, NewAPI, Postgres and Redis. Caddy already holds the HTTPS certificate for `app.nightfall-lightspeedai.xyz`.
+The app runs as one container, `web`, in the routing stack at `/opt/routing-stack` on the VPS, next to Caddy, NewAPI, Postgres and Redis. Caddy holds the HTTPS certificate for `app.nightfall-lightspeedai.xyz` and passes visitors to the app.
 
-The app keeps its own data (accounts, settings, saved work, uploaded files) in a Docker volume called `web-data`. It does not touch NewAPI's Postgres.
+The app keeps everything it saves (accounts, settings, prompts, students' work, uploaded files) in a Docker volume called `web-data`. It does not touch NewAPI's Postgres.
 
-**Already running the sample-data version?** Go to [Upgrading from the sample-data version](#upgrading-from-the-sample-data-version).
+This guide covers the server. Once the app is running, [SETUP.md](SETUP.md) covers signing in, connecting the AI and letting students in.
 
-## 1. Get the code onto the server
+**Which part do you need?**
 
-SSH in from your computer:
+| Your situation | Go to |
+| --- | --- |
+| The server runs the earlier version on sample data (everything resets when the page reloads) | [Upgrading from the sample-data version](#upgrading-from-the-sample-data-version) |
+| A new server, or the app has never been installed | [Installing from scratch](#installing-from-scratch) |
+| The app already has sign-in and you've changed something on GitHub | [Updating after a change on GitHub](#updating-after-a-change-on-github) |
+
+All commands are run on the server unless a step says otherwise. To get there, run this **on your own computer**:
 
 ```bash
 ssh -i "$HOME/.ssh/oracle_vps.key" opc@213.35.114.162
 ```
 
-Then, on the server:
+---
+
+## Upgrading from the sample-data version
+
+The sample-data version has nothing worth keeping, so the upgrade is: get the new code, give the app an admin sign-in and somewhere to keep its data, then rebuild. Your Caddyfile stays as it is.
+
+### 1. Get the new code
+
+First merge the pull request on GitHub so the code is on `main`. Then:
+
+```bash
+cd /opt/routing-stack/web && git pull
+git log --oneline -1
+```
+
+The last line should mention the backend, for example *"Close gaps found while testing the real backend"*. If `git pull` says `Already up to date`, the pull request isn't merged yet.
+
+### 2. Choose the admin sign-in
+
+Follow [Choose the admin sign-in](#2-choose-the-admin-sign-in) below, then come back here.
+
+### 3. Give the app its settings and a data volume
+
+This rewrites `docker-compose.override.yml` with two new lines: `env_file` (the admin sign-in) and `volumes` (where data is kept). It saves the old file as `docker-compose.override.yml.bak` first.
+
+```bash
+cd /opt/routing-stack
+cp docker-compose.override.yml docker-compose.override.yml.bak
+```
+
+Then run the commands in [Add the app to the stack](#3-add-the-app-to-the-stack) below.
+
+### 4. Rebuild and check
+
+```bash
+cd /opt/routing-stack
+docker compose up -d --build web
+docker compose ps web
+docker compose exec caddy wget -qO- http://web:3000/api/health
+```
+
+The build takes a few minutes. `docker compose ps web` should say **(healthy)** after about 30 seconds, and the last command should print `{"ok":true}`.
+
+### 5. Sign in
+
+Open https://app.nightfall-lightspeedai.xyz. You'll now see a **Sign in** page instead of the app. Sign in with the admin email and password from step 2, then carry on with [SETUP.md](SETUP.md).
+
+Your Caddyfile still asks for the old `/admin` password (user `admin`) in front of the admin panel. Keep it: it's a second lock on top of the app's own admin sign-in.
+
+---
+
+## Installing from scratch
+
+### 1. Get the code onto the server
 
 ```bash
 sudo dnf -y install git
@@ -22,23 +81,24 @@ cd /opt/routing-stack
 git clone https://github.com/Boss665/Project-Intelligence.git web
 ```
 
-## 2. Choose the admin sign-in
+### 2. Choose the admin sign-in
 
-The admin account isn't created by signing up. It comes from a small settings file that only the server reads. Use a long password (12 characters or more) without a `'` in it.
+The admin account isn't created by signing up on the website. It comes from a small settings file, `web.env`, that only the server reads. Use a long password (12 characters or more) without a `'` in it.
 
 ```bash
 cd /opt/routing-stack
 read -p "Admin email: " AE
 read -s -p "Admin password: " AP; echo
-printf "ADMIN_EMAIL=%s\nADMIN_PASSWORD='%s'\n" "$AE" "$AP" > web.env
+printf "ADMIN_EMAIL=%s\nADMIN_PASSWORD='%s'\nADMIN_NAME=Admin\n" "$AE" "$AP" > web.env
 chmod 600 web.env; unset AP
+cat web.env | sed 's/PASSWORD=.*/PASSWORD=(hidden)/'
 ```
 
-To change the admin password later, edit `web.env` and run `docker compose up -d web`.
+The last line shows the file with the password hidden. `chmod 600` means only you (and Docker) can read it. To use your own name in the app, change `ADMIN_NAME=Admin` later (see [The settings file](#the-settings-file-webenv)).
 
-## 3. Add the app to the stack
+### 3. Add the app to the stack
 
-This adds a `web` service without touching `docker-compose.yml`. Docker Compose reads the override file automatically. The app joins the same Docker networks as Caddy, so Caddy can reach it by the name `web`. (This step needs Caddy running.)
+This adds the `web` service without touching `docker-compose.yml`, which Docker Compose combines with the override file automatically. The app joins the same Docker networks as Caddy, so Caddy can reach it by the name `web`. Caddy must be running for this step.
 
 ```bash
 cd /opt/routing-stack
@@ -61,9 +121,9 @@ cat docker-compose.override.yml
 docker compose config --services
 ```
 
-The list should include `web`.
+The file should show `env_file: ./web.env` and `- web-data:/data`, and the list of services should include `web`.
 
-## 4. Build and start it
+### 4. Build and start it
 
 The first build takes a few minutes on the Arm VM.
 
@@ -75,9 +135,9 @@ docker compose exec caddy wget -qO- http://web:3000/api/health
 
 `docker compose ps web` should say **(healthy)** after about 30 seconds. The last line should print `{"ok":true}`. If it says `bad address 'web'`, the app isn't on Caddy's network: check that `docker-compose.override.yml` lists the same networks Caddy is on.
 
-## 5. Point Caddy at the app
+### 5. Point Caddy at the app
 
-This replaces the Caddyfile with a complete, known-good one. The original is kept in `Caddyfile.bak`. It keeps a second password in front of `/admin`, on top of the app's own admin sign-in.
+This replaces the Caddyfile with a complete, known-good one and keeps the original as `Caddyfile.bak`. It puts a second password (a "gate") in front of `/admin`, on top of the app's own admin sign-in.
 
 ```bash
 cd /opt/routing-stack
@@ -97,28 +157,9 @@ docker compose restart caddy
 
 `validate` should end with `Valid configuration`.
 
-## 6. Sign in and connect the AI
+Now open https://app.nightfall-lightspeedai.xyz, sign in with the admin email and password from step 2, and continue with [SETUP.md](SETUP.md).
 
-1. Open https://app.nightfall-lightspeedai.xyz and sign in with the admin email and password from step 2. Opening `/admin` also asks for the Caddy gate (`admin` and the password from step 5).
-2. **Providers & API keys:** enter the gateway address and a gateway key, then press **Test connection** and **Save gateway**.
-   - From inside the stack, the gateway's address is `http://SERVICE:3000`, where `SERVICE` is NewAPI's name in the output of `docker compose config --services`.
-   - Create the key in NewAPI's own console, with a quota on it.
-   - Provider keys go into NewAPI's Channels page. The Providers list in this app is optional: anything you add there is called directly when there is no gateway, or as a fallback if the gateway fails.
-3. **AI tiers:** give Lite, Standard and Pro a model ID each (the names your gateway knows), and the price per million tokens so cost estimates work.
-4. **System prompts:** replace the bracketed placeholders such as `[REGION]`.
-5. Send a test message from the home screen ("Back to the app").
-
-Students then sign up at `/signup` and appear under **Users & access** for you to approve.
-
-## Upgrading from the sample-data version
-
-The old version had no data to keep, so this is: pull the code, add the admin sign-in and the data volume, rebuild.
-
-```bash
-cd /opt/routing-stack/web && git pull
-```
-
-Then do **step 2**, **step 3** and **step 4** above, and continue from **step 6**. Your Caddyfile from before already works, so skip step 5.
+---
 
 ## Updating after a change on GitHub
 
@@ -127,26 +168,74 @@ cd /opt/routing-stack/web && git pull
 cd /opt/routing-stack && docker compose up -d --build web
 ```
 
-Your data stays in the `web-data` volume across rebuilds.
+Everything saved stays in the `web-data` volume across rebuilds. If the database needs changes for a new version, the app makes them itself when it starts.
 
-## Backing up
+## The settings file (`web.env`)
 
-Everything the app stores is in the `web-data` volume. This saves a copy into the current folder:
+`/opt/routing-stack/web.env` holds the app's private settings. After editing it (`nano /opt/routing-stack/web.env`), apply it with:
 
 ```bash
-docker run --rm -v routing-stack_web-data:/data -v "$PWD":/backup alpine tar czf /backup/web-data-$(date +%F).tgz -C /data .
+cd /opt/routing-stack && docker compose up -d web
 ```
 
-Keep backups somewhere off the server. They contain student accounts and the secret that unlocks the saved API keys.
+| Setting | What it does |
+| --- | --- |
+| `ADMIN_EMAIL` | The admin's sign-in email. |
+| `ADMIN_PASSWORD` | The admin's password. Change it here; the new one works after `docker compose up -d web`. |
+| `ADMIN_NAME` | The name shown for the admin in the app (optional). |
+| `APP_SECRET` | Optional. The secret that encrypts saved API keys. Leave it out and the app makes one and keeps it in the data volume, which is the simplest choice. |
+| `APP_TIMEZONE` | Optional. The time zone for "today" and the daily message cap. Defaults to `Asia/Singapore`. |
+
+Two things to know:
+
+- **Changing `ADMIN_EMAIL` adds a second admin** rather than renaming the first, so both emails can sign in as admin. To get rid of the old one, ask for a "remove admin" option to be added; there isn't one yet.
+- **If you ever set `APP_SECRET`, never change or lose it.** Saved gateway and provider keys can only be read with the secret they were saved under. If it's lost, enter the keys again in the admin panel.
+
+## Backing up and restoring
+
+Everything the app stores is in the `web-data` volume: the database, uploaded syllabus files, and the secret that unlocks saved API keys. This saves a copy into `/opt/routing-stack`:
+
+```bash
+cd /opt/routing-stack
+docker volume ls | grep web-data
+docker run --rm -v routing-stack_web-data:/data -v "$PWD":/backup alpine tar czf /backup/web-data-$(date +%F).tgz -C /data .
+ls -lh web-data-*.tgz
+```
+
+The first command shows the volume's full name. If it isn't `routing-stack_web-data`, use the name it shows in the second command.
+
+Then copy the backup to your own computer. Run this **on your computer**, not the server:
+
+```bash
+scp -i "$HOME/.ssh/oracle_vps.key" "opc@213.35.114.162:/opt/routing-stack/web-data-*.tgz" .
+```
+
+Keep backups somewhere safe: they contain student accounts and their work, and the secret for your API keys.
+
+To restore a backup (this replaces everything the app holds now):
+
+```bash
+cd /opt/routing-stack
+docker compose stop web
+docker run --rm -v routing-stack_web-data:/data -v "$PWD":/backup alpine sh -c "rm -rf /data/* && tar xzf /backup/web-data-2026-11-16.tgz -C /data"
+docker compose start web
+```
+
+Change `web-data-2026-11-16.tgz` to the name of your backup file.
 
 ## If something goes wrong
 
 ```bash
+cd /opt/routing-stack
 docker compose logs --tail=50 web caddy
 ```
 
-- **Can't sign in as admin:** the log says `No admin account yet` when `web.env` wasn't read. Check the file exists, that `docker-compose.override.yml` has the `env_file` line, then run `docker compose up -d web`.
-- **"The AI couldn't answer just now":** the `web` log has a line starting `[ai]` with the gateway's or provider's error.
-- **502 Bad Gateway:** if the Caddy log says `lookup web ... no such host`, the app isn't on Caddy's network: redo step 3, then `docker compose up -d web`. Otherwise the app isn't running yet or crashed: check `docker compose ps web` and the `web` logs.
-- **The build stops with "killed" or runs out of memory:** check swap with `free -h`. The VM needs its swap file switched on to build.
-- **Everything was reset after a rebuild:** the data volume isn't attached. Check `docker-compose.override.yml` has the `volumes` lines from step 3.
+| What you see | What it means and what to do |
+| --- | --- |
+| Can't sign in as admin | The `web` log says `No admin account yet` when `web.env` wasn't read. Check the file exists, that `docker-compose.override.yml` has the `env_file` line, then run `docker compose up -d web`. |
+| "Too many tries. Wait 15 minutes" | Eight wrong passwords for one email in 15 minutes. Wait, or restart the app with `docker compose restart web` to clear the count. |
+| "The AI couldn't answer just now" | The `web` log has a line starting `[ai]` with the gateway's or provider's error. See [SETUP.md](SETUP.md#if-the-ai-doesnt-answer). |
+| 502 Bad Gateway | If the Caddy log says `lookup web ... no such host`, the app isn't on Caddy's network: redo [step 3](#3-add-the-app-to-the-stack), then `docker compose up -d web`. Otherwise the app isn't running yet or crashed: check `docker compose ps web` and the `web` logs. |
+| The build stops with "killed" | The server ran out of memory while building. Check swap is on with `free -h`; the VM needs its swap file switched on to build. |
+| Everything was reset after a rebuild | The data volume isn't attached. Check `docker-compose.override.yml` has the `volumes` lines from [step 3](#3-add-the-app-to-the-stack). |
+| The site still looks old | Your browser kept a saved copy. Press Ctrl+Shift+R (Cmd+Shift+R on a Mac). |

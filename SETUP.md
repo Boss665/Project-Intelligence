@@ -1,0 +1,221 @@
+# Setting up Nightfall Study
+
+This guide takes you from a freshly installed app to students using it: signing in as admin, connecting the AI, setting up tiers, prompts and plans, and approving students. To install or upgrade the app on the server first, see [DEPLOY.md](DEPLOY.md).
+
+Work through it in order the first time. Each part says which admin screen it's on. All admin screens are in the sidebar after you sign in.
+
+**Contents**
+
+1. [Sign in as admin](#1-sign-in-as-admin)
+2. [Connect the AI](#2-connect-the-ai)
+3. [Choose a model for each AI tier](#3-choose-a-model-for-each-ai-tier)
+4. [Check the system prompts](#4-check-the-system-prompts)
+5. [Set up plans, limits and promo codes](#5-set-up-plans-limits-and-promo-codes)
+6. [Set a monthly spend limit](#6-set-a-monthly-spend-limit)
+7. [Send a test message](#7-send-a-test-message)
+8. [Let students in](#8-let-students-in)
+9. [Look after students](#9-look-after-students)
+10. [Before you invite the pilot](#10-before-you-invite-the-pilot)
+
+---
+
+## How signing in works
+
+There are two kinds of account:
+
+| | Admin (you) | Students |
+| --- | --- | --- |
+| **How the account is made** | From `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the server's `web.env` file ([DEPLOY.md](DEPLOY.md#2-choose-the-admin-sign-in)) | They fill in **Ask for an account** at `/signup` |
+| **Before they can use the app** | Ready straight away | Wait until you approve them |
+| **What they see** | The admin panel, plus the student app (with every AI tier, for testing) | The student app only |
+
+Signing in lasts 30 days on each device, or until the person presses **Sign out** (the arrow next to their name at the bottom of the sidebar). Passwords are stored hashed: nobody, including you, can read them back.
+
+The admin panel has two locks. Opening any `/admin` page first asks for the Caddy gate password (user `admin`, set in [DEPLOY.md](DEPLOY.md#5-point-caddy-at-the-app)). Then the app checks you're signed in as the admin. Even if a student learns the gate password, the app still refuses them.
+
+## 1. Sign in as admin
+
+1. Open **https://app.nightfall-lightspeedai.xyz**. Anyone who isn't signed in is sent to the **Sign in** page.
+2. Enter the admin email and password from `web.env`, then press **Sign in**.
+3. You land on the admin panel, at **Users & access**. When your browser asks for the `/admin` gate, use `admin` and the gate password.
+
+To get from the admin panel to the student app, use **Back to the app** at the bottom of the admin sidebar. To get back, use **Admin panel** in the student sidebar.
+
+## 2. Connect the AI
+
+The app sends every AI request to your NewAPI gateway, using one gateway key. NewAPI holds the providers' own keys and passes each request on.
+
+```
+Student → Nightfall Study → NewAPI gateway → your providers
+                         ↘ (backup) providers listed in the app
+```
+
+### 2a. In NewAPI's console
+
+1. **Add each provider as a channel** (on NewAPI's **Channels** page): its API key, and the model names it serves. Give your bulk-token providers a higher priority than OpenRouter so they're tried first.
+2. **Create a key for the app** (NewAPI calls these tokens). Give it a **quota**, so a mistake can't run up an unlimited bill, and name it something like `nightfall-study`.
+3. **Write down the model names** exactly as NewAPI lists them (for example the name of your Sonnet-class and Opus-class models). You'll need them in [part 3](#3-choose-a-model-for-each-ai-tier).
+
+### 2b. Find the gateway's address
+
+The app reaches NewAPI inside Docker, not over the internet. On the server, list the stack's services:
+
+```bash
+cd /opt/routing-stack && docker compose config --services
+```
+
+Find NewAPI's service name in the list (often `new-api` or `newapi`). The gateway address is then `http://` + that name + `:3000`, for example `http://new-api:3000`.
+
+### 2c. In the app: **Providers & API keys**
+
+1. **Gateway address:** paste the address from 2b.
+2. **Gateway key:** paste the key from 2a.
+3. Press **Test connection**. It should say **Connected at** and the time. If it says the key was refused, the key is wrong or switched off in NewAPI.
+4. Press **Save gateway**. The key is stored encrypted and never shown again. The screen only shows its last four characters, as `••••abcd`. To change it, paste a new one and save; leave the field empty to keep the saved one.
+5. **Switch providers automatically when one fails:** leave this on. If the gateway fails, the app tries the providers listed underneath, in order.
+
+**The Providers list is optional.** It's a backup for when the gateway itself is down. OpenRouter is listed already, without a key. To use it as a backup:
+
+- **Base URL:** already filled in for OpenRouter.
+- **API key:** an OpenRouter key.
+- **Models it serves:** the model names from part 3, as OpenRouter names them, separated by commas.
+- Press **Test** on its row, then **Save providers**.
+
+Use the arrows to change the order, and the switch to turn a provider off without deleting it.
+
+## 3. Choose a model for each AI tier
+
+**Screen: AI tiers.** Students pick a tier in the **Model** menu above the chat box. Each tier needs a model before anyone can use it.
+
+For each of **Lite**, **Standard** and **Pro**:
+
+| Field | What to put |
+| --- | --- |
+| **Offer the … tier** (switch) | On to offer it. Off hides it from every student. |
+| **Model ID** | The model name exactly as NewAPI lists it. A typo here makes every message in that tier fail. |
+| **Longest reply** | Optional cap on reply length, in tokens (about ¾ of a word each). Leave empty for the model's own limit. |
+| **Input / Output price per 1M tokens** | From your provider's price list, in US$. Only used to estimate cost on the **Usage** screen and for the spend limit. |
+
+**Tier for new chats** is the tier a chat starts on. Press **Save changes** when done.
+
+A simple starting point that fits your plan: a fast, cheap model for Lite, a Sonnet-class model for Standard, and an Opus-class model for Pro.
+
+## 4. Check the system prompts
+
+**Screen: System prompts.** The system prompt is the AI's standing instructions. It's already written for Nightfall Study: Singapore, primary to JC, plain-text maths, the right helplines, and a block for each tier. You don't have to change anything, but read it once.
+
+- **Shared rules** go first in every message. **Lite**, **Standard** and **Pro** each add their own block.
+- **What the AI receives** at the bottom shows the full prompt for any tier, mode, subject and level, including edits you haven't saved. Use it to check a change before saving.
+- Words in double braces, such as `{{level}}`, are filled in by the app. Keep them exactly as written.
+- **Save** creates a new version. Students get it from their next message. Every saved version is listed under **Version history**; **Restore** brings an old one back as a new version.
+- **Reset to default** loads the original text into the editor (it isn't saved until you press **Save**).
+
+**Check the homework rule.** The shared rules tell the AI to teach the method on graded homework and tests, and let the student finish their own answer. Change that line if your policy is different.
+
+## 5. Set up plans, limits and promo codes
+
+**Screen: Plans & limits.**
+
+### Plans
+
+There are two plans, **Basic** and **Pro**. For each:
+
+| Field | What it does |
+| --- | --- |
+| **Plan name** | Shown to students. |
+| **Price per month** | Shown on the student **Plans** page. Already set to S$5 (Basic) and S$10 (Pro), before GST. |
+| **Messages per day** | How many AI messages a student on this plan can send each day. It resets at midnight, Singapore time. |
+| **AI tiers included** | Which tiers the plan can use. A student can see other tiers in the menu, marked with the plan that unlocks them, but can't use them. |
+
+Press **Save plans**.
+
+**Payments aren't connected yet.** When a student presses **Switch to Pro**, they're told to ask you. To move a student to another plan, change it in the **Plan** column on **Users & access**.
+
+### Promo codes
+
+Fill in **Code** (such as `WELCOME10`), **Discount (%)**, **Uses allowed** and **Expires**, then press **Add code**. In the list you can turn a code off and on, or delete it. Each student can use a code once, and the code stops working once its uses run out or it expires.
+
+Students see "Code applied: 10% off your next bill", but nothing is charged or discounted yet because there's no payment step. The codes and who used them are recorded, ready for when payments are added.
+
+## 6. Set a monthly spend limit
+
+**Screen: Usage**, under **Monthly spend limit**.
+
+1. **Monthly spend limit (US$):** the most you want the AI to cost in a month, by the app's estimate.
+2. **Alert me at this share of the limit (%):** once this month's estimated cost passes this share (80% is a good start), a yellow warning appears at the top of every admin screen. It turns red at the limit.
+3. **Block new messages when the limit is reached:** on means students see "try again later" once the limit is reached, until next month or until you raise it. Off means only the warning shows.
+4. Press **Save limit**.
+
+The estimate comes from the token counts each provider reports and the prices you entered in [part 3](#3-choose-a-model-for-each-ai-tier). Check it against NewAPI's own usage logs and your providers' bills now and then. NewAPI's quota on the app's key (part 2a) is a second safety net that doesn't depend on the estimate.
+
+The rest of the **Usage** screen shows messages, active students, estimated cost and who has hit their daily cap, for **Today**, **This week** or **This month**, broken down by tier, provider, plan and student.
+
+## 7. Send a test message
+
+1. Press **Back to the app** at the bottom of the admin sidebar.
+2. Type a question in the chat box and press Enter. Try each tier from the **Model** menu (as admin you can use all three).
+3. Back in the admin panel, **Usage** should show your messages.
+
+### If the AI doesn't answer
+
+The student sees a short message. The exact cause is in the server log:
+
+```bash
+cd /opt/routing-stack && docker compose logs --tail=50 web | grep "\[ai\]"
+```
+
+| The student sees | Usually means |
+| --- | --- |
+| "The AI isn't connected yet" | No gateway saved, and no provider with a key. Do [part 2c](#2c-in-the-app-providers--api-keys). |
+| "… isn't set up yet. Ask your admin to choose its model" | That tier has no **Model ID**. Do [part 3](#3-choose-a-model-for-each-ai-tier). |
+| "The AI couldn't answer just now" | The gateway and every provider failed. The log line shows why: `HTTP 401` is a wrong key, `HTTP 404` or "model not found" is a wrong **Model ID**, and a quota error means the app's NewAPI key has run out. |
+| "The app has reached its limit for this month" | The spend limit in [part 6](#6-set-a-monthly-spend-limit). |
+| "You've reached today's message limit" | That student's daily cap in [part 5](#plans). |
+
+## 8. Let students in
+
+1. **Share the link:** https://app.nightfall-lightspeedai.xyz/signup
+2. **Students fill in Ask for an account:** their name, email, school level and a password of at least 8 characters. For the level, they tap **Primary**, **Secondary** or **JC**, then their year: P1–P6, Sec 1–5 or JC 1–2. They then see **Waiting for approval**.
+3. **You approve them:** on **Users & access**, everyone waiting is listed under **Waiting for approval** with their email and level. Press **Approve** to let them in, or **Decline** to delete the request.
+4. **They're in:** the next time they open the app, or press **Check again** on the waiting page, it lets them in. You'll need to tell them you've approved them, since the app doesn't send emails yet. From then on they sign in at the normal address.
+
+New students start on the **Basic** plan. Their level is sent to the AI with every message, so answers match what they're taught. They can change it any time under **Settings → Region & level**, and pick a different level for a single worksheet or syllabus document.
+
+## 9. Look after students
+
+**Screen: Users & access**, under **Students**. Search by name or email.
+
+| To… | Do this |
+| --- | --- |
+| Change a student's plan | Pick it in the **Plan** column. It applies straight away. |
+| Pause a student | **Suspend**. They're signed out on every device at once, and if they sign in again they see "Your account is paused". **Restore** lets them back in. |
+| Delete a student | **Remove**, then **Confirm remove**. This deletes their account and everything they saved: study sets, worksheets, tutoring sessions and syllabus files. It can't be undone. |
+
+**A student forgot their password.** There's no password reset yet. For now, remove their account and ask them to sign up again with the same email, which also deletes their saved work. A proper reset is a good next thing to add before the pilot grows.
+
+**Built-in protection:**
+
+- Eight wrong passwords for one email within 15 minutes pauses sign-in for that email for 15 minutes.
+- Five sign-ups an hour from one internet address; no more than 500 people waiting at once.
+- Each student can keep up to 10 syllabus documents of up to 20 MB each: PDF, Word (.docx) or text. Scanned PDFs (photos of pages) have no text the AI can read, so the app marks them **No readable text**.
+
+## 10. Before you invite the pilot
+
+- [ ] The admin password in `web.env` is long and not used anywhere else.
+- [ ] **Providers & API keys:** the gateway passes **Test connection** and is saved.
+- [ ] NewAPI: the app's key has a quota.
+- [ ] **AI tiers:** each tier you offer has a **Model ID** and prices.
+- [ ] **System prompts:** you've read the shared rules and are happy with the homework rule.
+- [ ] **Plans & limits:** messages per day and tiers per plan are what you want.
+- [ ] **Usage:** a monthly spend limit is set, with **Block new messages** on.
+- [ ] You've sent a test message on each tier and seen it on **Usage**.
+- [ ] You've made a backup and copied it off the server ([DEPLOY.md](DEPLOY.md#backing-up-and-restoring)).
+- [ ] You've tried the student side yourself: sign up with a second email, approve it, sign in.
+
+## Not built yet
+
+- **Password reset:** students can't reset a forgotten password; see [part 9](#9-look-after-students).
+- **Payments:** prices and promo codes are shown and recorded, but nobody is charged; you change plans by hand.
+- **Emails:** nobody is emailed when they sign up or are approved, so tell students when you've approved them.
+- **Subjects:** the subject list (`SUBJECTS` in `src/lib/config.ts`) still has a placeholder, `[Your subject]`.
+- **Projects:** students can create projects but can't put chats into them yet.
