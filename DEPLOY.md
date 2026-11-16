@@ -54,13 +54,13 @@ The last line shows the file with the password hidden: your email and `ADMIN_PAS
 
 ### Step 3: Give the app its settings and a data volume
 
-This keeps a copy of the current `docker-compose.override.yml` as `docker-compose.override.yml.bak`, then rewrites it with two new parts: `env_file` (the admin sign-in from step 2) and `volumes` (where the app keeps its data).
+This keeps a copy of the current `docker-compose.override.yml` as `docker-compose.override.yml.bak`, then rewrites it with two new parts: `env_file` (the admin sign-in from step 2) and `volumes` (where the app keeps its data). It also puts the app on the same Docker networks as Caddy (so visitors reach it) and NewAPI (so it can reach the AI).
 
 ```bash
 cd /opt/routing-stack
 cp docker-compose.override.yml docker-compose.override.yml.bak
-NETS=$(docker inspect routing-stack-caddy-1 --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' | sed 's/routing-stack_//g')
-echo "Caddy's networks: $NETS"
+NETS=$(for c in routing-stack-caddy-1 routing-stack-new-api-1; do docker inspect $c --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' 2>/dev/null; done | tr ' ' '\n' | sed 's/^routing-stack_//' | grep -v '^$' | sort -u | tr '\n' ' ')
+echo "Networks to join: $NETS"
 {
   echo "services:"
   echo "  web:"
@@ -126,12 +126,12 @@ The last line shows the file with the password hidden. `chmod 600` means only yo
 
 ### 3. Add the app to the stack
 
-This adds the `web` service without touching `docker-compose.yml`, which Docker Compose combines with the override file automatically. The app joins the same Docker networks as Caddy, so Caddy can reach it by the name `web`. Caddy must be running for this step.
+This adds the `web` service without touching `docker-compose.yml`, which Docker Compose combines with the override file automatically. The app joins the same Docker networks as Caddy (so Caddy can reach it by the name `web`) and as NewAPI (so the app can reach the gateway by the name `new-api`). Caddy must be running for this step.
 
 ```bash
 cd /opt/routing-stack
-NETS=$(docker inspect routing-stack-caddy-1 --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' | sed 's/routing-stack_//g')
-echo "Caddy's networks: $NETS"
+NETS=$(for c in routing-stack-caddy-1 routing-stack-new-api-1; do docker inspect $c --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' 2>/dev/null; done | tr ' ' '\n' | sed 's/^routing-stack_//' | grep -v '^$' | sort -u | tr '\n' ' ')
+echo "Networks to join: $NETS"
 {
   echo "services:"
   echo "  web:"
