@@ -1,7 +1,6 @@
 /**
- * Shapes of the data the front end reads and writes.
- * The real backend should return these same shapes, so the screens
- * keep working when the sample data is swapped out.
+ * Shapes of the data the screens read and write. The server
+ * (src/server) returns these same shapes.
  */
 
 export type TierId = "lite" | "standard" | "pro";
@@ -52,6 +51,7 @@ export interface CurrentUser {
   region: string;
   /** School level, e.g. "Secondary 3". Sent to the AI with every message. */
   level: string;
+  role: "student" | "admin";
 }
 
 export interface MyUsage {
@@ -80,6 +80,8 @@ export interface Worksheet {
   topic: string;
   questions: string[];
   answerKey: boolean;
+  /** One answer per question, when an answer key was asked for. */
+  answers?: string[];
 }
 
 export interface TutoringSession {
@@ -99,7 +101,9 @@ export interface SyllabusDoc {
   level: string;
   addedOn: string;
   sizeLabel: string;
-  /** Present only for files added in this browser session. */
+  /** False when no text could be read from the file (e.g. a scanned PDF), so the AI can't use it. */
+  readable: boolean;
+  /** Where the saved file opens from. */
   url?: string;
 }
 
@@ -121,6 +125,8 @@ export interface PendingRequest {
   id: string;
   name: string;
   email: string;
+  /** School level the student picked when signing up. */
+  level: string;
   requestedOn: string;
 }
 
@@ -129,6 +135,7 @@ export interface Student {
   name: string;
   email: string;
   planId: PlanId;
+  level: string;
   status: "active" | "suspended";
   joinedOn: string;
 }

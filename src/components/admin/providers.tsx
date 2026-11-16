@@ -32,7 +32,7 @@ export function ProvidersScreen() {
     <Page wide>
       <PageHeader
         title="Providers & API keys"
-        description="Connect the gateway and the providers behind it. Saved keys are never shown again, only their last 4 characters."
+        description="Connect the gateway, and any providers the app can call directly. Saved keys are never shown again, only their last 4 characters."
       />
       {gateway.error && <ErrorNote>Couldn&apos;t load gateway settings.</ErrorNote>}
       {gateway.data ? <GatewayCard key={JSON.stringify(gateway.data)} initial={gateway.data} /> : <LoadingRows count={1} />}
@@ -56,13 +56,18 @@ function GatewayCard({ initial }: { initial: GatewaySettings }) {
 
   async function save() {
     setSaving(true);
-    await mutate(keys.gateway, saveGateway({ url, autoFailover, newKey }), { revalidate: false });
-    setSaving(false);
+    try {
+      await mutate(keys.gateway, saveGateway({ url, autoFailover, newKey }), { revalidate: false });
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
     <Card>
-      <CardTitle description="Your app server sends every AI request here, using the gateway key.">Gateway</CardTitle>
+      <CardTitle description="The app server sends every AI request here first, using the gateway key. Leave it empty to use only the providers below.">Gateway</CardTitle>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-4">
         <Field label="Gateway address">
           <Input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-gateway-address" />
@@ -79,7 +84,7 @@ function GatewayCard({ initial }: { initial: GatewaySettings }) {
       </div>
       <SwitchRow
         title="Switch providers automatically when one fails"
-        description="Requests move down the provider list until one answers."
+        description="If the gateway fails, requests move down the provider list until one answers."
         checked={autoFailover}
         onChange={setAutoFailover}
       />
@@ -88,7 +93,7 @@ function GatewayCard({ initial }: { initial: GatewaySettings }) {
         <Button
           onClick={async () => {
             setTestNote("Testing…");
-            setTestNote(await testConnection({ url }));
+            setTestNote(await testConnection({ kind: "gateway", url, newKey }));
           }}
         >
           Test connection
@@ -129,8 +134,13 @@ function ProvidersCard({ initial }: { initial: Provider[] }) {
 
   async function save() {
     setSaving(true);
-    await mutate(keys.providers, saveProviders(rows), { revalidate: false });
-    setSaving(false);
+    try {
+      await mutate(keys.providers, saveProviders(rows), { revalidate: false });
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setSaving(false);
+    }
   }
 
   const dirty = JSON.stringify(rows) !== JSON.stringify(initial);
@@ -138,7 +148,7 @@ function ProvidersCard({ initial }: { initial: Provider[] }) {
   return (
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <CardTitle description="Requests go to the first switched-on provider. If it fails, the next one is tried.">
+        <CardTitle description="Called directly, in this order, when there is no gateway or the gateway fails. Each needs an address and a key, and must accept the model IDs set in AI tiers.">
           Providers
         </CardTitle>
         <Button onClick={add}>
@@ -158,12 +168,12 @@ function ProvidersCard({ initial }: { initial: Provider[] }) {
                 <Tag>{role}</Tag>
                 {!row.enabled && <Tag tone="warn">Off</Tag>}
                 <span className="flex-1" />
-                <StatusNote>{tests[row.id] ?? "Not tested yet"}</StatusNote>
+                <StatusNote>{tests[row.id] ?? row.lastTest ?? "Not tested yet"}</StatusNote>
                 <Button
                   size="sm"
                   onClick={async () => {
                     setTests((t) => ({ ...t, [row.id]: "Testing…" }));
-                    const note = await testConnection({ url: row.baseUrl });
+                    const note = await testConnection({ kind: "provider", url: row.baseUrl, id: row.id, newKey: row.newKey });
                     setTests((t) => ({ ...t, [row.id]: note }));
                   }}
                 >

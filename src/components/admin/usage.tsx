@@ -154,8 +154,13 @@ function SpendCard({ initial }: { initial: SpendSettings }) {
 
   async function save() {
     setSaving(true);
-    await mutate(keys.spend, saveSpendSettings(form), { revalidate: false });
-    setSaving(false);
+    try {
+      await mutate(keys.spend, saveSpendSettings(form), { revalidate: false });
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -169,7 +174,7 @@ function SpendCard({ initial }: { initial: SpendSettings }) {
             inputMode="decimal"
             value={form.monthlyLimit}
             onChange={(e) => setForm({ ...form, monthlyLimit: e.target.value })}
-            placeholder="[AMOUNT]"
+            placeholder="e.g. 50"
           />
         </Field>
         <Field label="Alert me at this share of the limit (%)">

@@ -66,20 +66,30 @@ export function PromptsScreen() {
 
   async function save() {
     setBusy(true);
-    await savePromptVersion(block, text);
-    await mutate(keys.promptVersions);
-    clearDraft();
-    setBusy(false);
-    setNote("Saved. Students get this version from their next message.");
+    try {
+      await savePromptVersion(block, text);
+      await mutate(keys.promptVersions);
+      clearDraft();
+      setNote("Saved. Students get this version from their next message.");
+    } catch {
+      setNote("Couldn't save. Try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function restore(id: string) {
     setBusy(true);
-    await restorePromptVersion(id);
-    await mutate(keys.promptVersions);
-    clearDraft();
-    setBusy(false);
-    setNote("Restored as a new version.");
+    try {
+      await restorePromptVersion(id);
+      await mutate(keys.promptVersions);
+      clearDraft();
+      setNote("Restored as a new version.");
+    } catch {
+      setNote("Couldn't restore. Try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (

@@ -17,14 +17,15 @@ import {
   PageHeader,
   Section,
   StatusNote,
+  Tag,
 } from "@/components/ui/core";
 import { Field, Select } from "@/components/ui/form";
 import { addSyllabusDoc, getMe, keys, listSyllabus, removeSyllabusDoc } from "@/lib/api";
-import { MAX_SYLLABUS_DOCS, SUBJECTS, SYLLABUS_FILE_TYPES } from "@/lib/config";
+import { MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, SUBJECTS, SYLLABUS_FILE_TYPES } from "@/lib/config";
 import { LevelPicker } from "@/components/ui/level-picker";
 import { cn } from "@/lib/cn";
 
-const MAX_MB = 20;
+const MAX_MB = MAX_UPLOAD_MB;
 
 export function SyllabusScreen() {
   const { data: docs, error, isLoading } = useSWR(keys.syllabus, listSyllabus);
@@ -47,10 +48,19 @@ export function SyllabusScreen() {
     if (file.size > MAX_MB * 1024 * 1024) return setStatus({ text: `Files must be ${MAX_MB} MB or smaller.`, bad: true });
     setUploading(true);
     setStatus({ text: "" });
-    await addSyllabusDoc({ file, subject, level });
-    await mutate(keys.syllabus);
-    setUploading(false);
-    setStatus({ text: `Saved ${file.name}` });
+    try {
+      const doc = await addSyllabusDoc({ file, subject, level });
+      await mutate(keys.syllabus);
+      setStatus(
+        doc.readable
+          ? { text: `Saved ${file.name}` }
+          : { text: `Saved ${file.name}, but no text could be read from it (is it a scan?), so the AI can't use it.`, bad: true }
+      );
+    } catch (e) {
+      setStatus({ text: e instanceof Error ? e.message : "Couldn't save that file.", bad: true });
+    } finally {
+      setUploading(false);
+    }
     if (fileRef.current) fileRef.current.value = "";
   }
 
@@ -93,7 +103,7 @@ export function SyllabusScreen() {
         >
           <Upload size={24} className="text-muted" aria-hidden="true" />
           <span>Drop your syllabus file here, or choose one</span>
-          <span className="text-[13px] text-muted">PDF, Word or text, up to {MAX_MB} MB each</span>
+          <span className="text-[13px] text-muted">PDF, Word (.docx) or text, up to {MAX_MB} MB each</span>
           <Button variant="primary" onClick={() => fileRef.current?.click()} disabled={uploading || full}>
             {uploading ? "Uploading…" : "Choose a file"}
           </Button>
@@ -122,6 +132,7 @@ export function SyllabusScreen() {
                 title={doc.name}
                 meta={`${doc.subject} · ${doc.level} · ${doc.sizeLabel} · Added ${doc.addedOn}`}
               >
+                {!doc.readable && <Tag tone="warn">No readable text</Tag>}
                 {doc.url && (
                   <a href={doc.url} target="_blank" rel="noreferrer" className={buttonClass("ghost")}>
                     Open

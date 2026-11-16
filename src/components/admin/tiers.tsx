@@ -3,6 +3,7 @@
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, ErrorNote, LoadingRows, Page, PageHeader, StatusNote } from "@/components/ui/core";
+import { COST_CURRENCY } from "@/lib/config";
 import { Field, Input, Segmented, Switch, SwitchRow } from "@/components/ui/form";
 import { getPlans, getTierSettings, keys, savePlans, saveTierSettings } from "@/lib/api";
 import type { Plan, Tier, TierId, TierSettings } from "@/lib/types";
@@ -48,11 +49,16 @@ function TiersForm({ initial, initialPlans }: { initial: TierSettings; initialPl
 
   async function save() {
     setSaving(true);
-    await Promise.all([
-      mutate(keys.tiers, saveTierSettings(settings), { revalidate: false }),
-      mutate(keys.plans, savePlans(plans), { revalidate: false }),
-    ]);
-    setSaving(false);
+    try {
+      await Promise.all([
+        mutate(keys.tiers, saveTierSettings(settings), { revalidate: false }),
+        mutate(keys.plans, savePlans(plans), { revalidate: false }),
+      ]);
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setSaving(false);
+    }
   }
 
   const tierOptions = settings.tiers.map((t) => ({ value: t.id, label: t.name }));
@@ -93,20 +99,20 @@ function TiersForm({ initial, initialPlans }: { initial: TierSettings; initialPl
                 placeholder="e.g. 1000"
               />
             </Field>
-            <Field label="Input price per 1M tokens" hint="Used to estimate cost">
+            <Field label="Input price per 1M tokens" hint={`In ${COST_CURRENCY}, from your provider. Used to estimate cost`}>
               <Input
                 inputMode="decimal"
                 value={tier.inputPricePerM}
                 onChange={(e) => updateTier(tier.id, { inputPricePerM: e.target.value })}
-                placeholder="[PRICE]"
+                placeholder="e.g. 3.00"
               />
             </Field>
-            <Field label="Output price per 1M tokens" hint="Used to estimate cost">
+            <Field label="Output price per 1M tokens" hint={`In ${COST_CURRENCY}, from your provider. Used to estimate cost`}>
               <Input
                 inputMode="decimal"
                 value={tier.outputPricePerM}
                 onChange={(e) => updateTier(tier.id, { outputPricePerM: e.target.value })}
-                placeholder="[PRICE]"
+                placeholder="e.g. 3.00"
               />
             </Field>
           </div>

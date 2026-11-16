@@ -60,9 +60,14 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
 
   async function save() {
     setSaving(true);
-    await mutate(keys.plans, savePlans(plans), { revalidate: false });
-    await mutate(keys.myUsage);
-    setSaving(false);
+    try {
+      await mutate(keys.plans, savePlans(plans), { revalidate: false });
+      await mutate(keys.myUsage);
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -131,17 +136,27 @@ function PromoCodes() {
     if (!(uses > 0)) return setProblem("Uses allowed must be at least 1.");
     setProblem("");
     setBusy(true);
-    await addPromoCode({ code, discountPercent: discount, usesAllowed: uses, expires: form.expires.trim() || "No expiry" });
-    await mutate(keys.promoCodes);
-    setForm({ code: "", discount: "", uses: "", expires: "" });
-    setBusy(false);
+    try {
+      await addPromoCode({ code, discountPercent: discount, usesAllowed: uses, expires: form.expires.trim() || "No expiry" });
+      await mutate(keys.promoCodes);
+      setForm({ code: "", discount: "", uses: "", expires: "" });
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : "Couldn't add that code.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function act(action: () => Promise<void>) {
     setBusy(true);
-    await action();
-    await mutate(keys.promoCodes);
-    setBusy(false);
+    try {
+      await action();
+      await mutate(keys.promoCodes);
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (

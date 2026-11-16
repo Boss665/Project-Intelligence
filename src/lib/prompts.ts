@@ -2,22 +2,23 @@
  * The AI's system prompt.
  *
  * Every message the AI receives starts with one system prompt, built from
- * four parts in this order:
+ * these parts in this order:
  *   1. the shared rules (every tier)
  *   2. the block for the tier the student picked (Lite, Standard or Pro)
- *   3. the session details: mode, subject and level
- *   4. the student's saved syllabus text, trimmed to SYLLABUS_WORD_LIMIT words
+ *   3. the session details: mode, subject, level, effort and the student's
+ *      saved syllabus text, trimmed to SYLLABUS_WORD_LIMIT words
+ *   4. any output instructions for this request (e.g. "reply with JSON")
  *
- * DEFAULT_PROMPTS is the text the app ships with. The admin can edit each
- * block on the System prompts screen; the server should use the admin's
- * current saved version of each block and fall back to these defaults.
- * buildSystemPrompt() does the joining, so the server and the admin
- * preview always produce the same text.
+ * DEFAULT_PROMPTS is the text the app ships with. The server copies it into
+ * the database the first time it starts; after that the admin edits each
+ * block on the System prompts screen. buildSystemPrompt() does the joining,
+ * for the server (src/server/ai.ts) and the admin preview alike, so the
+ * preview always shows what the AI really gets.
  */
-import type { Mode, PromptBlock, TierId } from "./types";
+import type { Effort, Mode, PromptBlock, TierId } from "./types";
 
 /** Longest syllabus excerpt sent with each message, in words. */
-export const SYLLABUS_WORD_LIMIT = 1500;
+export const SYLLABUS_WORD_LIMIT = 1000;
 
 export const DEFAULT_PROMPTS: Record<PromptBlock, string> = {
   shared: `You are the study assistant in Nightfall Study, for students in Singapore at primary school, secondary school and junior college (JC). Students may be under 18, so keep everything suitable for school.
@@ -72,7 +73,15 @@ SAFETY
 /** The session line added after the tier block. The app fills in each {{value}}. */
 export const SESSION_TEMPLATE = `SESSION
 Mode: {{mode}} | Subject: {{subject}} | Level: {{level}}
+{{effort}}
 Syllabus: {{syllabus_text}}`;
+
+/** What each effort setting from the chat's Effort picker tells the AI. */
+export const EFFORT_LINE: Record<Effort, string> = {
+  quick: "Effort: quick. Be brief and direct.",
+  balanced: "Effort: balanced.",
+  deep: "Effort: deep. Take extra care, check the working and explain more fully.",
+};
 
 /** Values the app swaps in, shown on the admin screen. */
 export const PROMPT_VALUES = ["{{mode}}", "{{subject}}", "{{level}}", "{{syllabus_text}}"] as const;
@@ -84,8 +93,12 @@ export interface PromptSession {
   subject?: string;
   /** e.g. "Secondary 3", from the student's profile. */
   level: string;
+  /** From the chat's Effort picker; balanced when left out. */
+  effort?: Effort;
   /** The student's saved syllabus text for this subject and level, if any. */
   syllabusText?: string;
+  /** Output instructions for this request, added at the very end. */
+  instructions?: string;
 }
 
 /** Cuts text to at most `limit` words, marking the cut. */
@@ -115,6 +128,7 @@ export function buildSystemPrompt(session: PromptSession, blocks: Partial<Record
   };
   const fill = (text: string) =>
     PROMPT_VALUES.reduce((out, key) => out.split(key).join(values[key]), text);
+  const sessionText = fill(SESSION_TEMPLATE).replace("{{effort}}", EFFORT_LINE[session.effort ?? "balanced"]);
 
-  return [shared, tier, SESSION_TEMPLATE].map(fill).join("\n\n");
+  return [fill(shared), fill(tier), sessionText, session.instructions?.trim() ?? ""].filter(Boolean).join("\n\n");
 }

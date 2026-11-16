@@ -5,8 +5,9 @@ import { Segmented } from "./form";
 
 /**
  * Pick a school stage (Primary, Secondary, JC), then a level in it.
- * Choosing a stage shows its levels and selects the first one, so the
- * value is always a real level such as "Secondary 3".
+ * Choosing a stage shows its levels and selects the first one. With an
+ * empty value nothing is chosen yet and no levels show until a stage is
+ * tapped (used on the sign-up page).
  */
 export function LevelPicker({
   label = "Level",
@@ -18,7 +19,7 @@ export function LevelPicker({
   onChange: (level: string) => void;
 }) {
   const stageId = stageOfLevel(value);
-  const stage = SCHOOL_STAGES.find((s) => s.id === stageId) ?? SCHOOL_STAGES[0];
+  const stage = SCHOOL_STAGES.find((s) => s.id === stageId);
 
   return (
     <div role="group" aria-label={label} className="flex flex-col items-start gap-2">
@@ -27,23 +28,30 @@ export function LevelPicker({
         label="School stage"
         hideLabel
         options={SCHOOL_STAGES.map((s) => ({ value: s.id, label: s.label }))}
-        value={stageId}
+        value={stageId ?? ("" as SchoolStageId)}
         onChange={(id) => {
           if (id === stageId) return;
           const next = SCHOOL_STAGES.find((s) => s.id === id);
           if (next) onChange(next.levels[0].name);
         }}
       />
-      <div key={stage.id} className="reveal-down w-full max-w-[400px]">
-        <Segmented
-          equal
-          label={`${stage.label} level`}
-          hideLabel
-          options={stage.levels.map((l) => ({ value: l.name, label: l.short }))}
-          value={value}
-          onChange={onChange}
-        />
-      </div>
+      {stage && (
+        <div
+          key={stage.id}
+          className="reveal-down w-full"
+          // About 72px per level, so two JC levels don't stretch as wide as six Primary ones.
+          style={{ maxWidth: Math.min(400, stage.levels.length * 72 + 10) }}
+        >
+          <Segmented
+            equal
+            label={`${stage.label} level`}
+            hideLabel
+            options={stage.levels.map((l) => ({ value: l.name, label: l.short }))}
+            value={value}
+            onChange={onChange}
+          />
+        </div>
+      )}
     </div>
   );
 }

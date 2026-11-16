@@ -9,8 +9,14 @@ export const COST_CURRENCY = "US$";
 /** Most syllabus documents one student can save. */
 export const MAX_SYLLABUS_DOCS = 10;
 
+/** Largest syllabus or notes file a student can upload, in MB. */
+export const MAX_UPLOAD_MB = 20;
+
+/** How much saved syllabus text is sent to the AI with each message, in characters. */
+export const MAX_SYLLABUS_PROMPT_CHARS = 6000;
+
 /** File types accepted on the Syllabus screen. */
-export const SYLLABUS_FILE_TYPES = ".pdf,.doc,.docx,.txt";
+export const SYLLABUS_FILE_TYPES = ".pdf,.docx,.txt";
 
 export const SUBJECTS = ["Mathematics", "Science", "English", "[Your subject]"];
 /** Regions students can pick. Singapore only for now. */
@@ -44,7 +50,7 @@ export type SchoolStageId = (typeof SCHOOL_STAGES)[number]["id"];
 /** Every level, in order: Primary 1 … JC 2. */
 export const LEVELS: string[] = SCHOOL_STAGES.flatMap((stage) => stage.levels.map((level) => level.name));
 
-/** The stage a level belongs to, e.g. "Secondary 3" → secondary. */
-export function stageOfLevel(level: string): SchoolStageId {
-  return SCHOOL_STAGES.find((stage) => stage.levels.some((l) => l.name === level))?.id ?? "secondary";
+/** The stage a level belongs to, e.g. "Secondary 3" → secondary; null if it isn't a known level. */
+export function stageOfLevel(level: string): SchoolStageId | null {
+  return SCHOOL_STAGES.find((stage) => stage.levels.some((l) => l.name === level))?.id ?? null;
 }
