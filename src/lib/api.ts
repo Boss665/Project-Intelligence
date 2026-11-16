@@ -12,7 +12,8 @@
  * API keys never pass through here in plain text after saving: the server
  * stores them and sends back only their last 4 characters.
  */
-import { createSampleDb, PROMPT_TEXT, USAGE_SCALE } from "./sample-data";
+import { DEFAULT_PROMPTS } from "./prompts";
+import { createSampleDb, USAGE_SCALE } from "./sample-data";
 import type {
   Card,
   ChatMessage,
@@ -98,9 +99,11 @@ export async function getMe(): Promise<CurrentUser> {
   return copy(db.me);
 }
 
-export async function setRegion(region: string): Promise<CurrentUser> {
+/** Saves the student's region and school level. */
+export async function saveRegionAndLevel(input: { region: string; level: string }): Promise<CurrentUser> {
   await wait();
-  db.me.region = region;
+  db.me.region = input.region;
+  db.me.level = input.level;
   return copy(db.me);
 }
 
@@ -452,7 +455,7 @@ export async function restorePromptVersion(id: string): Promise<PromptVersion> {
 
 /** The text the app ships with, for a "reset to default" button. */
 export function defaultPromptText(block: PromptBlock) {
-  return PROMPT_TEXT[block];
+  return DEFAULT_PROMPTS[block];
 }
 
 /* ---------- admin: plans and promo codes ---------- */

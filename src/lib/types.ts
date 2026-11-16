@@ -50,6 +50,8 @@ export interface CurrentUser {
   email: string;
   planId: PlanId;
   region: string;
+  /** School level, e.g. "Secondary 3". Sent to the AI with every message. */
+  level: string;
 }
 
 export interface MyUsage {

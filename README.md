@@ -62,7 +62,8 @@ src/
     api.ts              The only place screens get data from (see below)
     types.ts            The shape of every piece of data
     sample-data.ts      The made-up data used for now
-    config.ts           App name, subjects, levels, regions, limits
+    config.ts           App name, subjects, school levels, region, limits
+    prompts.ts          The AI's system prompt and how it's assembled
 ```
 
 To rename the app, change `APP_NAME` in `src/lib/config.ts`. To change colours, edit the tokens at the top of `src/app/globals.css`. [DESIGN.md](DESIGN.md) explains the look (midnight black, silver and one green signal) and when to use each colour.
@@ -77,6 +78,19 @@ Every screen reads and writes data only through the functions in `src/lib/api.ts
 
 The screens don't need to change.
 
+### The AI's system prompt
+
+The prompt lives in `src/lib/prompts.ts`, not in the sample data, so it stays when you delete `sample-data.ts`. For each message the server should call:
+
+```ts
+buildSystemPrompt(
+  { tier, mode, subject, level: student.level, syllabusText },
+  currentPromptBlocks, // the admin's saved version of each block from the database
+);
+```
+
+It joins the shared rules, the tier block (Lite, Standard or Pro) and a session line with the mode, subject, level and the student's syllabus (trimmed to 1,500 words). Any block the database doesn't have yet falls back to `DEFAULT_PROMPTS`. The admin System prompts screen uses the same function for its preview, so what you see there is what the AI gets.
+
 ### Before anyone else uses it
 
 - **Protect `/admin`.** There is no sign-in yet, so anyone with the address can open the admin panel. Add an admin login (ideally with a second step such as an authenticator code) before the app is on the internet.
@@ -85,8 +99,8 @@ The screens don't need to change.
 
 ## Placeholders to fill in
 
-Bracketed values such as `[Your app name]`, `[PRICE]`, `[Level 1]` and `[Private provider 1]` are placeholders. Most are in `src/lib/config.ts` and `src/lib/sample-data.ts`; prices and model IDs are entered in the admin panel.
+Bracketed values such as `[Level 1]` and `[Private provider 1]` are placeholders. Most are in `src/lib/config.ts` and `src/lib/sample-data.ts`; AI tier prices and model IDs are entered in the admin panel. The app name is set in `APP_NAME` and the plan prices (S$5 and S$10 a month before GST) in `src/lib/sample-data.ts` until the backend stores them.
 
 ## Built with
 
-[Next.js](https://nextjs.org/) 16, React 19, Tailwind CSS 4, [SWR](https://swr.vercel.app/) for data loading, [Lucide](https://lucide.dev/) icons, and the Inter and Space Grotesk fonts (self-hosted through Fontsource).
+[Next.js](https://nextjs.org/) 16, React 19, Tailwind CSS 4, [SWR](https://swr.vercel.app/) for data loading, [Lucide](https://lucide.dev/) icons, and the Inter and Archivo fonts (self-hosted through Fontsource).

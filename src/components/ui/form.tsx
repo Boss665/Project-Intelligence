@@ -54,17 +54,25 @@ export function Segmented<T extends string>({
   value,
   onChange,
   hideLabel = false,
+  equal = false,
 }: {
   label: string;
   options: ReadonlyArray<{ value: T; label: string }>;
   value: T;
   onChange: (value: T) => void;
   hideLabel?: boolean;
+  /** Equal-width options on one line that fill the row, instead of wrapping. */
+  equal?: boolean;
 }) {
   return (
-    <div className="flex flex-col items-start gap-1.5" role="group" aria-label={label}>
+    <div className={cn("flex flex-col items-start gap-1.5", equal && "w-full")} role="group" aria-label={label}>
       {!hideLabel && <span className="text-[13px] text-muted">{label}</span>}
-      <div className="inline-flex flex-wrap gap-1 rounded-xl border border-line bg-canvas p-1">
+      <div
+        className={cn(
+          "gap-1 rounded-xl border border-line bg-canvas p-1",
+          equal ? "grid w-full auto-cols-fr grid-flow-col" : "inline-flex flex-wrap"
+        )}
+      >
         {options.map((option) => {
           const on = option.value === value;
           return (
@@ -74,7 +82,8 @@ export function Segmented<T extends string>({
               aria-pressed={on}
               onClick={() => onChange(option.value)}
               className={cn(
-                "min-h-11 rounded-lg px-3.5 text-sm font-medium transition-colors duration-150",
+                "min-h-11 rounded-lg text-sm font-medium whitespace-nowrap transition-colors duration-150",
+                equal ? "px-1" : "px-3.5",
                 on ? "bg-selected text-ink shadow-[inset_0_1px_0_oklch(1_0_0/0.06)]" : "text-muted hover:bg-hover hover:text-ink"
               )}
             >

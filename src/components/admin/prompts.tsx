@@ -16,9 +16,12 @@ import {
   StatusNote,
   Tag,
 } from "@/components/ui/core";
-import { Segmented } from "@/components/ui/form";
+import { Field, Segmented, Select } from "@/components/ui/form";
+import { LevelPicker } from "@/components/ui/level-picker";
 import { defaultPromptText, keys, listPromptVersions, restorePromptVersion, savePromptVersion } from "@/lib/api";
-import type { PromptBlock } from "@/lib/types";
+import { SUBJECTS } from "@/lib/config";
+import { buildSystemPrompt, PROMPT_VALUES, SYLLABUS_WORD_LIMIT } from "@/lib/prompts";
+import type { Mode, PromptBlock, TierId } from "@/lib/types";
 
 const BLOCKS = [
   { value: "shared", label: "Shared rules" },
@@ -34,7 +37,6 @@ const NOTES: Record<PromptBlock, string> = {
   pro: "Sent after the shared rules when a student picks Pro.",
 };
 
-const VALUES = ["{{mode}}", "{{subject}}", "{{level}}", "{{syllabus_text}}"];
 
 export function PromptsScreen() {
   const { data: versions, error, isLoading } = useSWR(keys.promptVersions, listPromptVersions);
@@ -138,18 +140,17 @@ export function PromptsScreen() {
         </Card>
       )}
 
-      <Card>
-        <CardTitle description="Keep these exactly as written. The app swaps in the real value for each conversation.">
-          Values the app fills in
-        </CardTitle>
-        <ul className="flex flex-wrap gap-2">
-          {VALUES.map((v) => (
-            <li key={v} className="rounded-lg border border-line bg-canvas px-2.5 py-1.5 font-mono text-[13px]">
-              {v}
-            </li>
-          ))}
-        </ul>
-      </Card>
+      {versions && (
+        <PromptPreview
+          blocks={Object.fromEntries(
+            BLOCKS.map((b) => [
+              b.value,
+              drafts[b.value] ?? versions.find((v) => v.block === b.value && v.current)?.text ?? "",
+            ])
+          )}
+          hasDrafts={unsavedBlocks.length > 0}
+        />
+      )}
 
       <Section title="Version history" count={history.length}>
         <List>
@@ -167,5 +168,68 @@ export function PromptsScreen() {
         </List>
       </Section>
     </Page>
+  );
+}
+
+const TIERS: ReadonlyArray<{ value: TierId; label: string }> = [
+  { value: "lite", label: "Lite" },
+  { value: "standard", label: "Standard" },
+  { value: "pro", label: "Pro" },
+];
+
+const MODES: ReadonlyArray<{ value: Mode; label: string }> = [
+  { value: "chat", label: "Chat" },
+  { value: "study", label: "Study" },
+  { value: "worksheets", label: "Worksheets" },
+  { value: "tutoring", label: "Tutoring" },
+];
+
+/** Shows the full system prompt the AI gets, built the same way the server builds it. */
+function PromptPreview({ blocks, hasDrafts }: { blocks: Partial<Record<PromptBlock, string>>; hasDrafts: boolean }) {
+  const [tier, setTier] = useState<TierId>("standard");
+  const [mode, setMode] = useState<Mode>("chat");
+  const [subject, setSubject] = useState(SUBJECTS[0]);
+  const [level, setLevel] = useState("Secondary 3");
+  const text = buildSystemPrompt({ tier, mode, subject, level }, blocks);
+  const words = text.split(/\s+/).filter(Boolean).length;
+
+  return (
+    <Card>
+      <CardTitle
+        description={
+          <>
+            The shared rules, then the tier block, then a session line where the app fills in{" "}
+            {PROMPT_VALUES.map((v, i) => (
+              <span key={v}>
+                <code className="font-mono text-[13px] text-silver">{v}</code>
+                {i < PROMPT_VALUES.length - 2 ? ", " : i === PROMPT_VALUES.length - 2 ? " and " : ""}
+              </span>
+            ))}
+            . The student&apos;s saved syllabus is trimmed to {SYLLABUS_WORD_LIMIT.toLocaleString()} words.
+            {hasDrafts && " This preview includes your unsaved changes."}
+          </>
+        }
+      >
+        What the AI receives
+      </CardTitle>
+      <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
+        <Segmented label="Tier" options={TIERS} value={tier} onChange={setTier} />
+        <Segmented label="Mode" options={MODES} value={mode} onChange={setMode} />
+        <Field label="Subject" className="w-[220px]">
+          <Select options={SUBJECTS} value={subject} onChange={(e) => setSubject(e.target.value)} />
+        </Field>
+      </div>
+      <LevelPicker value={level} onChange={setLevel} />
+      <pre
+        aria-label="Assembled system prompt"
+        tabIndex={0}
+        className="max-h-[420px] overflow-auto rounded-[10px] border border-line bg-canvas p-3.5 font-mono text-[13px] leading-relaxed whitespace-pre-wrap text-silver"
+      >
+        {text}
+      </pre>
+      <p className="text-[13px] text-muted tabular-nums">
+        {words.toLocaleString()} words · {text.length.toLocaleString()} characters
+      </p>
+    </Card>
   );
 }
