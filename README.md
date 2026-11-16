@@ -85,8 +85,8 @@ The screens don't need to change.
 
 ## Placeholders to fill in
 
-Bracketed values such as `[Your app name]`, `[PRICE]`, `[Level 1]` and `[Private provider 1]` are placeholders. Most are in `src/lib/config.ts` and `src/lib/sample-data.ts`; prices and model IDs are entered in the admin panel.
+Bracketed values such as `[Level 1]` and `[Private provider 1]` are placeholders. Most are in `src/lib/config.ts` and `src/lib/sample-data.ts`; AI tier prices and model IDs are entered in the admin panel. The app name is set in `APP_NAME` and the plan prices (S$5 and S$10 a month before GST) in `src/lib/sample-data.ts` until the backend stores them.
 
 ## Built with
 
-[Next.js](https://nextjs.org/) 16, React 19, Tailwind CSS 4, [SWR](https://swr.vercel.app/) for data loading, [Lucide](https://lucide.dev/) icons, and the Inter and Space Grotesk fonts (self-hosted through Fontsource).
+[Next.js](https://nextjs.org/) 16, React 19, Tailwind CSS 4, [SWR](https://swr.vercel.app/) for data loading, [Lucide](https://lucide.dev/) icons, and the Inter and Archivo fonts (self-hosted through Fontsource).

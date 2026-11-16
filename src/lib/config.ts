@@ -1,7 +1,7 @@
 /**
  * App-wide settings. Replace the bracketed placeholders before launch.
  */
-export const APP_NAME = "[Your app name]";
+export const APP_NAME = "Nightfall Study";
 
 /** Currency used for provider costs on the admin Usage screen. */
 export const COST_CURRENCY = "US$";

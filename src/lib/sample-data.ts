@@ -23,7 +23,7 @@ import type {
 } from "./types";
 
 export const PROMPT_TEXT: Record<PromptVersion["block"], string> = {
-  shared: `You are the study assistant in [APP NAME], for students in [REGION] at [LEVELS]. Students may be under 18, so keep everything suitable for school.
+  shared: `You are the study assistant in Nightfall Study, for students in [REGION] at [LEVELS]. Students may be under 18, so keep everything suitable for school.
 
 HOW TO HELP
 - Teach, don't just answer: explain the idea, show the working, check they followed.
@@ -135,8 +135,8 @@ export function createSampleDb(): SampleDb {
       ],
     },
     plans: [
-      { id: "basic", name: "Basic", price: "", dailyMessages: 40, tiers: ["lite", "standard"] },
-      { id: "pro", name: "Pro", price: "", dailyMessages: 120, tiers: ["lite", "standard", "pro"] },
+      { id: "basic", name: "Basic", price: "S$5", dailyMessages: 40, tiers: ["lite", "standard"] },
+      { id: "pro", name: "Pro", price: "S$10", dailyMessages: 120, tiers: ["lite", "standard", "pro"] },
     ],
     studySets: [
       {

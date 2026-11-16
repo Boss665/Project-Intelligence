@@ -37,7 +37,7 @@ export function PlansScreen() {
                 <h2 className="font-display text-lg font-semibold">{plan.name}</h2>
                 <p className="flex items-baseline gap-1.5">
                   <span className="font-display text-[32px] font-semibold tabular-nums">{plan.price || "[PRICE]"}</span>
-                  <span className="text-muted">per month</span>
+                  <span className="text-muted">per month, before GST</span>
                 </p>
                 <ul className="flex flex-col gap-2.5">
                   {features.map((f) => (

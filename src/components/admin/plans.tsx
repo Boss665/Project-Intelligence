@@ -75,8 +75,8 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
               <Input value={plan.name} onChange={(e) => update(plan.id, { name: e.target.value })} />
             </Field>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4">
-              <Field label="Price per month">
-                <Input value={plan.price} onChange={(e) => update(plan.id, { price: e.target.value })} placeholder="[PRICE]" />
+              <Field label="Price per month" hint="Before GST, e.g. S$5">
+                <Input value={plan.price} onChange={(e) => update(plan.id, { price: e.target.value })} placeholder="S$0" />
               </Field>
               <Field label="Messages per day">
                 <Input
