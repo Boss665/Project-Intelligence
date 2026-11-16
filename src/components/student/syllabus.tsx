@@ -17,6 +17,7 @@ import {
   PageHeader,
   Section,
   StatusNote,
+  Tag,
 } from "@/components/ui/core";
 import { Field, Select } from "@/components/ui/form";
 import { addSyllabusDoc, getMe, keys, listSyllabus, removeSyllabusDoc } from "@/lib/api";
@@ -48,9 +49,13 @@ export function SyllabusScreen() {
     setUploading(true);
     setStatus({ text: "" });
     try {
-      await addSyllabusDoc({ file, subject, level });
+      const doc = await addSyllabusDoc({ file, subject, level });
       await mutate(keys.syllabus);
-      setStatus({ text: `Saved ${file.name}` });
+      setStatus(
+        doc.readable
+          ? { text: `Saved ${file.name}` }
+          : { text: `Saved ${file.name}, but no text could be read from it (is it a scan?), so the AI can't use it.`, bad: true }
+      );
     } catch (e) {
       setStatus({ text: e instanceof Error ? e.message : "Couldn't save that file.", bad: true });
     } finally {
@@ -98,7 +103,7 @@ export function SyllabusScreen() {
         >
           <Upload size={24} className="text-muted" aria-hidden="true" />
           <span>Drop your syllabus file here, or choose one</span>
-          <span className="text-[13px] text-muted">PDF, Word or text, up to {MAX_MB} MB each</span>
+          <span className="text-[13px] text-muted">PDF, Word (.docx) or text, up to {MAX_MB} MB each</span>
           <Button variant="primary" onClick={() => fileRef.current?.click()} disabled={uploading || full}>
             {uploading ? "Uploading…" : "Choose a file"}
           </Button>
@@ -127,6 +132,7 @@ export function SyllabusScreen() {
                 title={doc.name}
                 meta={`${doc.subject} · ${doc.level} · ${doc.sizeLabel} · Added ${doc.addedOn}`}
               >
+                {!doc.readable && <Tag tone="warn">No readable text</Tag>}
                 {doc.url && (
                   <a href={doc.url} target="_blank" rel="noreferrer" className={buttonClass("ghost")}>
                     Open

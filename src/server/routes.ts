@@ -231,7 +231,7 @@ async function upload(form: FormData, field = "file") {
   if (!(file instanceof File) || file.size === 0) return null;
   if (file.size > MAX_UPLOAD_MB * 1024 * 1024) throw new HttpError(413, `Files must be ${MAX_UPLOAD_MB} MB or smaller.`);
   const ext = file.name.toLowerCase().split(".").pop() ?? "";
-  if (!["pdf", "doc", "docx", "txt"].includes(ext)) throw new HttpError(400, "Use a PDF, Word or text file.");
+  if (!["pdf", "docx", "txt"].includes(ext)) throw new HttpError(400, "Use a PDF, Word (.docx) or text file.");
   return { name: file.name.slice(0, 200), bytes: new Uint8Array(await file.arrayBuffer()), size: file.size };
 }
 
@@ -389,6 +389,7 @@ interface DocRow {
   subject: string;
   level: string;
   size: number;
+  text?: string;
   created_at: number;
 }
 
@@ -400,6 +401,7 @@ function toDoc(row: DocRow): SyllabusDoc {
     level: row.level,
     addedOn: formatDate(row.created_at),
     sizeLabel: sizeLabel(row.size),
+    readable: Boolean(row.text?.trim()),
     url: `/api/syllabus/${row.id}/file`,
   };
 }
@@ -426,7 +428,7 @@ const addSyllabus: Handler = async ({ request, user }) => {
   db()
     .prepare("INSERT INTO syllabus_docs (id, user_id, name, subject, level, size, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run(row.id, user.id, row.name, row.subject, row.level, row.size, extracted, row.created_at);
-  return toDoc(row);
+  return toDoc({ ...row, text: extracted });
 };
 
 async function removeDocFiles(ids: string[]) {

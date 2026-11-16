@@ -36,7 +36,7 @@ export function PlansScreen() {
               <Card key={plan.id} className={cn(!current && "border-line-strong/70")}>
                 <h2 className="font-display text-lg font-semibold">{plan.name}</h2>
                 <p className="flex items-baseline gap-1.5">
-                  <span className="font-display text-[32px] font-semibold tabular-nums">{plan.price || "[PRICE]"}</span>
+                  <span className="font-display text-[32px] font-semibold tabular-nums">{plan.price || "Price coming soon"}</span>
                   <span className="text-muted">per month, before GST</span>
                 </p>
                 <ul className="flex flex-col gap-2.5">

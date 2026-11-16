@@ -36,7 +36,12 @@ export function LevelPicker({
         }}
       />
       {stage && (
-        <div key={stage.id} className="reveal-down w-full max-w-[400px]">
+        <div
+          key={stage.id}
+          className="reveal-down w-full"
+          // About 72px per level, so two JC levels don't stretch as wide as six Primary ones.
+          style={{ maxWidth: Math.min(400, stage.levels.length * 72 + 10) }}
+        >
           <Segmented
             equal
             label={`${stage.label} level`}

@@ -16,7 +16,7 @@ export const MAX_UPLOAD_MB = 20;
 export const MAX_SYLLABUS_PROMPT_CHARS = 6000;
 
 /** File types accepted on the Syllabus screen. */
-export const SYLLABUS_FILE_TYPES = ".pdf,.doc,.docx,.txt";
+export const SYLLABUS_FILE_TYPES = ".pdf,.docx,.txt";
 
 export const SUBJECTS = ["Mathematics", "Science", "English", "[Your subject]"];
 /** Regions students can pick. Singapore only for now. */

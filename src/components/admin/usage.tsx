@@ -174,7 +174,7 @@ function SpendCard({ initial }: { initial: SpendSettings }) {
             inputMode="decimal"
             value={form.monthlyLimit}
             onChange={(e) => setForm({ ...form, monthlyLimit: e.target.value })}
-            placeholder="[AMOUNT]"
+            placeholder="e.g. 50"
           />
         </Field>
         <Field label="Alert me at this share of the limit (%)">

@@ -101,6 +101,8 @@ export interface SyllabusDoc {
   level: string;
   addedOn: string;
   sizeLabel: string;
+  /** False when no text could be read from the file (e.g. a scanned PDF), so the AI can't use it. */
+  readable: boolean;
   /** Where the saved file opens from. */
   url?: string;
 }
