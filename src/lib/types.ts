@@ -10,6 +10,7 @@ export type LimitWindow = "fiveHour" | "daily" | "weekly";
 export type Effort = "quick" | "balanced" | "deep";
 export type Mode = "chat" | "study" | "worksheets" | "tutoring";
 export type HelpLevel = "hints" | "steps" | "walkthrough";
+export type Role = "student" | "admin" | "parent";
 
 /* ---------- Shared ---------- */
 
@@ -59,8 +60,79 @@ export interface CurrentUser {
   region: string;
   /** School level, e.g. "Secondary 3". Sent to the AI with every message. */
   level: string;
-  role: "student" | "admin";
+  role: Role;
   profile: StudentProfile;
+  /** Whether a student can use the AI right now: on a free trial, paid up, or ended. */
+  access: AccessInfo;
+  /** Code a parent enters to link this student to their parent account. Students only. */
+  linkCode: string;
+  /** The linked parent's name, or "" if no parent is linked. */
+  parentName: string;
+}
+
+/**
+ * A student's access to the AI. "trial" and "paid" run until `until`
+ * (epoch ms); "ended" means a parent needs to pay; "staff" is for admins and
+ * parents, who aren't billed.
+ */
+export interface AccessInfo {
+  kind: "trial" | "paid" | "ended" | "staff";
+  until: number | null;
+}
+
+/* ---------- Parents and payments ---------- */
+
+export type PaymentStatus = "waiting" | "confirmed" | "rejected" | "cancelled";
+
+/** A parent's payment for one child's plan, paid by PayNow and confirmed by an admin. */
+export interface Payment {
+  id: string;
+  /** Short code the parent puts in the PayNow reference, e.g. "NS-7KQ2MX". */
+  reference: string;
+  childId: string;
+  childName: string;
+  parentName: string;
+  parentEmail: string;
+  planId: PlanId;
+  planName: string;
+  /** e.g. "S$5", copied from the plan's price when the parent asked. */
+  amount: string;
+  status: PaymentStatus;
+  createdOn: string;
+  decidedOn: string | null;
+}
+
+/** One child on the parent's Family page. */
+export interface FamilyChild {
+  id: string;
+  name: string;
+  email: string;
+  level: string;
+  planId: PlanId;
+  status: "waiting" | "active" | "suspended";
+  access: AccessInfo;
+  windows: UsageWindow[];
+  /** A payment the parent has marked as paid that an admin hasn't confirmed yet. */
+  waitingPayment: Payment | null;
+}
+
+/** How parents pay and how long trials are, set on the admin Payments screen. */
+export interface BillingSettings {
+  trialDays: number;
+  /** The plan a student is on during the free trial. */
+  trialPlan: PlanId;
+  /** Days of access each confirmed payment adds. */
+  paidDays: number;
+  payNowName: string;
+  /** PayNow UEN or mobile number. */
+  payNowNumber: string;
+  /** Extra line shown to parents, e.g. "We confirm payments within a day." */
+  note: string;
+}
+
+export interface FamilyOverview {
+  children: FamilyChild[];
+  billing: BillingSettings;
 }
 
 /** Course within a stage: Standard/Foundation in Primary (P5–P6), G1–G3 in Secondary. Empty if not set. */
@@ -168,8 +240,9 @@ export interface PendingRequest {
   id: string;
   name: string;
   email: string;
-  /** School level the student picked when signing up. */
+  /** School level the student picked when signing up; empty for parents. */
   level: string;
+  role: "student" | "parent";
   requestedOn: string;
 }
 
@@ -181,6 +254,19 @@ export interface Student {
   level: string;
   status: "active" | "suspended";
   joinedOn: string;
+  access: AccessInfo;
+  /** The linked parent's email, or "" if none. */
+  parentEmail: string;
+}
+
+export interface ParentAccount {
+  id: string;
+  name: string;
+  email: string;
+  status: "active" | "suspended";
+  joinedOn: string;
+  /** Names of linked children. */
+  children: string[];
 }
 
 export interface GatewaySettings {

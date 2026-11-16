@@ -16,11 +16,13 @@ import {
   Tag,
 } from "@/components/ui/core";
 import { Input } from "@/components/ui/form";
+import { accessLabel, accessTone } from "@/lib/access";
 import {
   approveRequest,
   declineRequest,
   getPlans,
   keys,
+  listParents,
   listPending,
   listStudents,
   removeStudent,
@@ -31,6 +33,7 @@ import type { PlanId } from "@/lib/types";
 export function UsersScreen() {
   const pending = useSWR(keys.pending, listPending);
   const students = useSWR(keys.students, listStudents);
+  const parents = useSWR(keys.parents, listParents);
   const { data: plans } = useSWR(keys.plans, getPlans);
   const { mutate } = useSWRConfig();
   const [query, setQuery] = useState("");
@@ -55,7 +58,10 @@ export function UsersScreen() {
 
   return (
     <Page wide>
-      <PageHeader title="Users & access" description="Students sign up, then wait here until you approve them." />
+      <PageHeader
+        title="Users & access"
+        description="Students and parents sign up, then wait here until you approve them. Approving a student starts their free trial."
+      />
 
       <Section title="Waiting for approval" count={pending.data?.length}>
         {pending.error && <ErrorNote>Couldn&apos;t load requests.</ErrorNote>}
@@ -64,11 +70,20 @@ export function UsersScreen() {
         {pending.data && pending.data.length > 0 && (
           <List>
             {pending.data.map((r) => (
-              <ListRow key={r.id} title={r.name} meta={`${r.email} · ${r.level || "Level not set"} · Requested ${r.requestedOn}`}>
+              <ListRow
+                key={r.id}
+                title={
+                  <span className="flex items-center gap-2">
+                    {r.name}
+                    {r.role === "parent" && <Tag tone="info">Parent</Tag>}
+                  </span>
+                }
+                meta={`${r.email}${r.role === "student" ? ` · ${r.level || "Level not set"}` : ""} · Requested ${r.requestedOn}`}
+              >
                 <Button
                   variant="primary"
                   disabled={busyId === r.id}
-                  onClick={() => run(r.id, () => approveRequest(r.id), [keys.pending, keys.students])}
+                  onClick={() => run(r.id, () => approveRequest(r.id), [keys.pending, keys.students, keys.parents])}
                 >
                   Approve
                 </Button>
@@ -103,13 +118,14 @@ export function UsersScreen() {
         {shown && shown.length === 0 && <EmptyState>{q ? "No students match that search." : "No students yet."}</EmptyState>}
         {shown && shown.length > 0 && (
           <div className="relative overflow-x-auto rounded-xl border border-line bg-panel">
-            <table className="stack-table w-full border-collapse text-left text-sm md:min-w-[860px]">
+            <table className="stack-table w-full border-collapse text-left text-sm md:min-w-[960px]">
               <thead>
                 <tr className="text-xs text-muted">
                   <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Name</th>
                   <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Email</th>
                   <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Level</th>
                   <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Plan</th>
+                  <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Access</th>
                   <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Status</th>
                   <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Joined</th>
                   <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">
@@ -123,7 +139,10 @@ export function UsersScreen() {
                   return (
                     <tr key={s.id} className="border-b border-hover last:border-b-0">
                       <td className="stack-title px-4 py-2 font-medium whitespace-nowrap">{s.name}</td>
-                      <td data-label="Email" className="min-w-0 px-4 py-2 break-all text-muted">{s.email}</td>
+                      <td data-label="Email" className="min-w-0 px-4 py-2 break-all text-muted">
+                        {s.email}
+                        {s.parentEmail && <span className="block text-xs">Parent: {s.parentEmail}</span>}
+                      </td>
                       <td data-label="Level" className="px-4 py-2 whitespace-nowrap">{s.level || "Not set"}</td>
                       <td data-label="Plan" className="px-4 py-2">
                         <select
@@ -141,6 +160,19 @@ export function UsersScreen() {
                             </option>
                           ))}
                         </select>
+                      </td>
+                      <td data-label="Access" className="px-4 py-2">
+                        <div className="flex flex-col items-start gap-1">
+                          <Tag tone={accessTone(s.access)}>{s.access.kind === "ended" ? "Ended" : accessLabel(s.access)}</Tag>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => run(s.id, () => updateStudent(s.id, { addDays: 30 }), [keys.students])}
+                            className="text-xs text-muted underline underline-offset-2 hover:text-ink disabled:opacity-50"
+                          >
+                            Add 30 days
+                          </button>
+                        </div>
                       </td>
                       <td data-label="Status" className="px-4 py-2">
                         <Tag tone={s.status === "active" ? "good" : "warn"}>
@@ -192,6 +224,57 @@ export function UsersScreen() {
               </tbody>
             </table>
           </div>
+        )}
+      </Section>
+
+      <Section title="Parents" count={parents.data?.length}>
+        {parents.error && <ErrorNote>Couldn&apos;t load parents.</ErrorNote>}
+        {parents.isLoading && <LoadingRows count={2} />}
+        {parents.data && parents.data.length === 0 && <EmptyState>No parent accounts yet.</EmptyState>}
+        {parents.data && parents.data.length > 0 && (
+          <List>
+            {parents.data.map((p) => (
+              <ListRow
+                key={p.id}
+                title={
+                  <span className="flex items-center gap-2">
+                    {p.name}
+                    {p.status === "suspended" && <Tag tone="warn">Suspended</Tag>}
+                  </span>
+                }
+                meta={`${p.email} · ${p.children.length ? `Children: ${p.children.join(", ")}` : "No children linked"} · Joined ${p.joinedOn}`}
+              >
+                <Button
+                  size="sm"
+                  disabled={busyId === p.id}
+                  onClick={() =>
+                    run(p.id, () => updateStudent(p.id, { status: p.status === "active" ? "suspended" : "active" }), [keys.parents])
+                  }
+                >
+                  {p.status === "active" ? "Suspend" : "Restore"}
+                </Button>
+                {confirmId === p.id ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      disabled={busyId === p.id}
+                      onClick={() => run(p.id, () => removeStudent(p.id), [keys.parents, keys.students]).then(() => setConfirmId(null))}
+                    >
+                      Confirm remove
+                    </Button>
+                    <Button size="sm" variant="quiet" onClick={() => setConfirmId(null)}>
+                      Cancel
+                    </Button>
+                  </>
+                ) : (
+                  <Button size="sm" onClick={() => setConfirmId(p.id)}>
+                    Remove
+                  </Button>
+                )}
+              </ListRow>
+            ))}
+          </List>
         )}
       </Section>
     </Page>

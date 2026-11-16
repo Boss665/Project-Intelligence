@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, ChartColumn, CreditCard, KeyRound, Layers, LogOut, ScrollText, User, Users, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ChartColumn, CreditCard, KeyRound, Layers, LogOut, ScrollText, User, Users, Wallet, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
@@ -15,6 +15,7 @@ const NAV: Array<{ href: string; label: string; icon: LucideIcon }> = [
   { href: "/admin/tiers", label: "AI tiers", icon: Layers },
   { href: "/admin/prompts", label: "System prompts", icon: ScrollText },
   { href: "/admin/plans", label: "Plans & limits", icon: CreditCard },
+  { href: "/admin/payments", label: "Payments", icon: Wallet },
   { href: "/admin/usage", label: "Usage", icon: ChartColumn },
 ];
 

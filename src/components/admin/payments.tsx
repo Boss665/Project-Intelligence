@@ -1,0 +1,180 @@
+"use client";
+
+import { useState } from "react";
+import useSWR, { useSWRConfig } from "swr";
+import {
+  Button,
+  Card,
+  CardTitle,
+  EmptyState,
+  ErrorNote,
+  List,
+  ListRow,
+  LoadingRows,
+  Page,
+  PageHeader,
+  Section,
+  StatusNote,
+  Tag,
+} from "@/components/ui/core";
+import { Field, Input, Select } from "@/components/ui/form";
+import { confirmPayment, getBillingSettings, getPlans, keys, listAdminPayments, rejectPayment, saveBillingSettings } from "@/lib/api";
+import type { BillingSettings, Payment, Plan } from "@/lib/types";
+
+const STATUS_TAG: Record<Payment["status"], { label: string; tone: "good" | "warn" | "neutral" | "info" }> = {
+  waiting: { label: "Waiting", tone: "info" },
+  confirmed: { label: "Confirmed", tone: "good" },
+  rejected: { label: "Rejected", tone: "warn" },
+  cancelled: { label: "Cancelled", tone: "neutral" },
+};
+
+export function PaymentsScreen() {
+  const { data, error, isLoading } = useSWR(keys.payments, listAdminPayments);
+  const { data: settings } = useSWR(keys.billing, getBillingSettings);
+  const { data: plans } = useSWR(keys.plans, getPlans);
+  const { mutate } = useSWRConfig();
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  async function decide(id: string, action: (id: string) => Promise<void>) {
+    setBusyId(id);
+    try {
+      await action(id);
+      await Promise.all([mutate(keys.payments), mutate(keys.students)]);
+    } catch {
+      /* ErrorToast shows the message */
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <Page wide>
+      <PageHeader
+        title="Payments"
+        description="Parents pay by PayNow with a reference code. Check it arrived in your bank app, then confirm it here to give the child their paid time."
+      />
+
+      <Section title="Waiting to confirm" count={data?.waiting.length}>
+        {error && <ErrorNote>Couldn&apos;t load payments.</ErrorNote>}
+        {isLoading && <LoadingRows count={2} />}
+        {data && data.waiting.length === 0 && <EmptyState>No payments waiting.</EmptyState>}
+        {data && data.waiting.length > 0 && (
+          <List>
+            {data.waiting.map((p) => (
+              <ListRow
+                key={p.id}
+                title={
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono">{p.reference}</span>
+                    <span>
+                      {p.amount} · {p.planName}
+                    </span>
+                  </span>
+                }
+                meta={`For ${p.childName} · from ${p.parentName} (${p.parentEmail}) · ${p.createdOn}`}
+              >
+                <Button variant="primary" disabled={busyId === p.id} onClick={() => decide(p.id, confirmPayment)}>
+                  Confirm
+                </Button>
+                <Button disabled={busyId === p.id} onClick={() => decide(p.id, rejectPayment)}>
+                  Reject
+                </Button>
+              </ListRow>
+            ))}
+          </List>
+        )}
+      </Section>
+
+      {settings && plans && <BillingCard key={JSON.stringify(settings)} saved={settings} plans={plans} />}
+
+      <Section title="Last 90 days" count={data?.recent.length}>
+        {data && data.recent.length === 0 && <EmptyState>Nothing yet.</EmptyState>}
+        {data && data.recent.length > 0 && (
+          <List>
+            {data.recent.map((p) => (
+              <ListRow
+                key={p.id}
+                title={
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono">{p.reference}</span>
+                    <span>
+                      {p.amount} · {p.planName}
+                    </span>
+                  </span>
+                }
+                meta={`For ${p.childName} · from ${p.parentName} · asked ${p.createdOn}${p.decidedOn ? ` · decided ${p.decidedOn}` : ""}`}
+              >
+                <Tag tone={STATUS_TAG[p.status].tone}>{STATUS_TAG[p.status].label}</Tag>
+              </ListRow>
+            ))}
+          </List>
+        )}
+      </Section>
+    </Page>
+  );
+}
+
+function BillingCard({ saved, plans }: { saved: BillingSettings; plans: Plan[] }) {
+  const { mutate } = useSWRConfig();
+  const [form, setForm] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const set = <K extends keyof BillingSettings>(key: K, value: BillingSettings[K]) => {
+    setForm((f) => ({ ...f, [key]: value }));
+    setNote("");
+  };
+  const dirty = JSON.stringify(form) !== JSON.stringify(saved);
+
+  async function save() {
+    setBusy(true);
+    try {
+      await mutate(keys.billing, saveBillingSettings(form), { revalidate: false });
+      setNote("Saved.");
+    } catch {
+      setNote("Couldn't save. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardTitle description="Parents see the PayNow details when they choose a plan. Trial changes apply to students approved from now on.">
+        PayNow and free trial
+      </CardTitle>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="PayNow UEN or mobile number">
+          <Input value={form.payNowNumber} maxLength={40} placeholder="e.g. 9123 4567" onChange={(e) => set("payNowNumber", e.target.value)} />
+        </Field>
+        <Field label="Name parents will see in their bank app">
+          <Input value={form.payNowName} maxLength={100} onChange={(e) => set("payNowName", e.target.value)} />
+        </Field>
+        <Field label="Free trial length (days)" hint="0 turns the trial off.">
+          <Input type="number" min={0} max={366} value={form.trialDays} onChange={(e) => set("trialDays", Number(e.target.value))} />
+        </Field>
+        <Field label="Plan during the trial">
+          <Select
+            options={plans.map((p) => p.name)}
+            value={plans.find((p) => p.id === form.trialPlan)?.name ?? ""}
+            onChange={(e) => {
+              const plan = plans.find((p) => p.name === e.target.value);
+              if (plan) set("trialPlan", plan.id);
+            }}
+          />
+        </Field>
+        <Field label="Days each confirmed payment adds">
+          <Input type="number" min={1} max={366} value={form.paidDays} onChange={(e) => set("paidDays", Number(e.target.value))} />
+        </Field>
+        <Field label="Note for parents">
+          <Input value={form.note} maxLength={300} onChange={(e) => set("note", e.target.value)} />
+        </Field>
+      </div>
+      <div className="flex items-center justify-end gap-3">
+        <StatusNote>{note}</StatusNote>
+        <Button variant="primary" onClick={save} disabled={busy || !dirty}>
+          {busy ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </Card>
+  );
+}

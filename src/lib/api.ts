@@ -10,13 +10,17 @@
  */
 import { DEFAULT_PROMPTS } from "./prompts";
 import type {
+  BillingSettings,
   ChatMessage,
   CurrentUser,
   Effort,
+  FamilyOverview,
   GatewaySettings,
   HelpLevel,
   Mode,
   MyUsage,
+  ParentAccount,
+  Payment,
   PendingRequest,
   Plan,
   PromoCode,
@@ -56,6 +60,10 @@ export const keys = {
   providers: "admin/providers",
   promptVersions: "admin/prompt-versions",
   promoCodes: "admin/promo-codes",
+  family: "family",
+  parents: "admin/parents",
+  payments: "admin/payments",
+  billing: "admin/billing",
   spend: "admin/spend",
   usage: (period: UsagePeriod) => ["admin/usage", period] as const,
 };
@@ -77,6 +85,8 @@ function redirectFor(status: number, code?: string) {
   if (status === 401 && path !== "/login" && path !== "/signup") go("/login");
   if (status === 403 && (code === "waiting" || code === "suspended") && path !== "/pending") go("/pending");
   if (status === 403 && code === "not-admin") go("/");
+  if (status === 403 && code === "not-student" && path !== "/family") go("/family");
+  if (status === 403 && code === "not-parent" && path === "/family") go("/");
 }
 
 /** Screens listen for this to show a message when a change fails (see ErrorToast). */
@@ -108,7 +118,7 @@ const get = <T,>(path: string) => call<T>("GET", path);
 
 export interface SessionInfo {
   signedIn: boolean;
-  role?: "student" | "admin";
+  role?: "student" | "admin" | "parent";
   status?: "waiting" | "active" | "suspended";
   name?: string;
 }
@@ -117,13 +127,23 @@ export const getSession = () => get<SessionInfo>("/auth/session");
 
 export const signIn = (input: { email: string; password: string }) => call<SessionInfo>("POST", "/auth/login", input, true);
 
-export const signUp = (input: { name: string; email: string; password: string; level: string }) =>
+export const signUp = (input: { name: string; email: string; password: string; level: string; accountType: "student" | "parent" }) =>
   call<SessionInfo>("POST", "/auth/signup", input, true);
 
 export async function signOut() {
   await call("POST", "/auth/logout").catch(() => undefined);
   go("/login");
 }
+
+/* ---------- parents ---------- */
+
+export const getFamily = () => get<FamilyOverview>("/family");
+export const addChild = (input: { name: string; email: string; password: string; level: string }) =>
+  call<void>("POST", "/family/children", input, true);
+export const linkChild = (code: string) => call<void>("POST", "/family/link", { code }, true);
+/** Records that the parent is paying for a plan; returns the PayNow reference to use. */
+export const requestPayment = (childId: string, planId: string) => call<Payment>("POST", "/family/payments", { childId, planId });
+export const cancelPayment = (id: string) => call<void>("DELETE", `/family/payments/${id}`);
 
 /* ---------- student: account ---------- */
 
@@ -207,8 +227,16 @@ export const approveRequest = (id: string) => call<void>("POST", `/admin/pending
 export const declineRequest = (id: string) => call<void>("POST", `/admin/pending/${id}/decline`);
 export const listStudents = () => get<Student[]>("/admin/students");
 
-export const updateStudent = (id: string, changes: Partial<Pick<Student, "planId" | "status">>) =>
+export const updateStudent = (id: string, changes: Partial<Pick<Student, "planId" | "status">> & { addDays?: number }) =>
   call<void>("PATCH", `/admin/students/${id}`, changes);
+
+export const listParents = () => get<ParentAccount[]>("/admin/parents");
+
+export const listAdminPayments = () => get<{ waiting: Payment[]; recent: Payment[] }>("/admin/payments");
+export const confirmPayment = (id: string) => call<void>("POST", `/admin/payments/${id}/confirm`);
+export const rejectPayment = (id: string) => call<void>("POST", `/admin/payments/${id}/reject`);
+export const getBillingSettings = () => get<BillingSettings>("/admin/billing");
+export const saveBillingSettings = (settings: BillingSettings) => call<BillingSettings>("PUT", "/admin/billing", settings);
 
 export const removeStudent = (id: string) => call<void>("DELETE", `/admin/students/${id}`);
 

@@ -8,6 +8,7 @@ import { multiplierOf } from "@/lib/limits";
 import { buildSystemPrompt, stageBlockFor } from "@/lib/prompts";
 import type { ChatMessage, Effort, Mode, Plan, PromptBlock, SpendSettings, Tier, TierId, TierSettings } from "@/lib/types";
 import { HttpError, readProfile, type UserRow } from "./auth";
+import { checkAccess } from "./billing";
 import { decrypt } from "./crypto";
 import { db, getSetting, type StoredGateway } from "./db";
 import { checkLimits } from "./limits";
@@ -169,6 +170,7 @@ function pickTier(user: UserRow, wanted?: TierId): Tier {
 }
 
 export async function generate(user: UserRow, input: GenerateInput): Promise<string> {
+  checkAccess(user);
   const tier = pickTier(user, input.tier);
   if (!tier.modelId.trim()) throw new HttpError(503, `${tier.name} isn't set up yet. Ask your admin to choose its model.`);
 

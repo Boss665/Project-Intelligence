@@ -9,12 +9,16 @@ import { LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS } from "@/lib/config"
 import { PROMPT_BLOCKS } from "@/lib/prompts";
 import { cleanProfile } from "@/lib/profile";
 import type {
+  BillingSettings,
   Card,
   ChatMessage,
   CurrentUser,
   Effort,
+  FamilyChild,
+  FamilyOverview,
   GatewaySettings,
   HelpLevel,
+  ParentAccount,
   PendingRequest,
   Plan,
   PlanId,
@@ -36,6 +40,19 @@ import type {
   Worksheet,
 } from "@/lib/types";
 import { apiBase, generate, parseJsonReply, planOf, testEndpoint } from "./ai";
+import {
+  accessOf,
+  addPaidDays,
+  billing,
+  DEFAULT_BILLING,
+  linkCodeFor,
+  listPayments,
+  newReference,
+  discounted,
+  type PaymentRow,
+  startTrial,
+  unusedPromo,
+} from "./billing";
 import { usageWindows } from "./limits";
 import {
   type Access,
@@ -121,6 +138,12 @@ function sizeLabel(bytes: number) {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+function parentNameOf(user: UserRow) {
+  if (!user.parent_id) return "";
+  const parent = db().prepare("SELECT name FROM users WHERE id = ? AND role = 'parent'").get(user.parent_id) as { name: string } | undefined;
+  return parent?.name ?? "";
+}
+
 function toCurrentUser(user: UserRow): CurrentUser {
   return {
     id: user.id,
@@ -131,6 +154,9 @@ function toCurrentUser(user: UserRow): CurrentUser {
     level: user.level,
     role: user.role,
     profile: readProfile(user),
+    access: accessOf(user),
+    linkCode: linkCodeFor(user),
+    parentName: parentNameOf(user),
   };
 }
 
@@ -151,8 +177,9 @@ const signUp: Handler = async ({ request }) => {
   if (!name) throw new HttpError(400, "Enter your name.");
   if (!EMAIL.test(email)) throw new HttpError(400, "Enter a valid email address.");
   if (password.length < 8 || password.length > 200) throw new HttpError(400, "Use a password of at least 8 characters.");
-  const level = text(input.level, 60);
-  if (!LEVELS.includes(level)) throw new HttpError(400, "Pick your school level.");
+  const role = input.accountType === "parent" ? "parent" : "student";
+  const level = role === "parent" ? "" : text(input.level, 60);
+  if (role === "student" && !LEVELS.includes(level)) throw new HttpError(400, "Pick your school level.");
 
   const ipKey = `signup:${clientIp(request)}`;
   if (tooManyAttempts(ipKey, 5)) throw new HttpError(429, "Too many sign-ups from here. Try again in an hour.");
@@ -166,10 +193,10 @@ const signUp: Handler = async ({ request }) => {
   const id = newId("u");
   db()
     .prepare(
-      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, 'student', 'waiting', 'basic', ?, ?, ?)"
+      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, 'waiting', 'basic', ?, ?, ?)"
     )
-    .run(id, name, email, hashPassword(password), REGIONS[0], level, Date.now());
-  return withCookie({ role: "student", status: "waiting" }, startSession(id));
+    .run(id, name, email, hashPassword(password), role, REGIONS[0], level, Date.now());
+  return withCookie({ role, status: "waiting" }, startSession(id));
 };
 
 const signIn: Handler = async ({ request }) => {
@@ -533,17 +560,40 @@ const applyPromo: Handler = async ({ request, user }) => {
 /* ---------- admin: users ---------- */
 
 const listPending: Handler = () =>
-  (db().prepare("SELECT * FROM users WHERE role = 'student' AND status = 'waiting' ORDER BY created_at").all() as unknown as UserRow[]).map(
-    (u): PendingRequest => ({ id: u.id, name: u.name, email: u.email, level: u.level, requestedOn: formatDate(u.created_at) })
+  (
+    db().prepare("SELECT * FROM users WHERE role IN ('student', 'parent') AND status = 'waiting' ORDER BY created_at").all() as unknown as UserRow[]
+  ).map(
+    (u): PendingRequest => ({
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      level: u.level,
+      role: u.role === "parent" ? "parent" : "student",
+      requestedOn: formatDate(u.created_at),
+    })
   );
 
 const approve: Handler = ({ params }) => {
-  db().prepare("UPDATE users SET status = 'active' WHERE id = ? AND role = 'student' AND status = 'waiting'").run(params.id);
+  const result = db()
+    .prepare("UPDATE users SET status = 'active' WHERE id = ? AND role IN ('student', 'parent') AND status = 'waiting'")
+    .run(params.id);
+  if (result.changes > 0) startTrial(params.id);
 };
 
 async function deleteStudent(id: string) {
-  const user = db().prepare("SELECT id FROM users WHERE id = ? AND role = 'student'").get(id);
+  const user = db().prepare("SELECT id, role FROM users WHERE id = ? AND role IN ('student', 'parent')").get(id) as
+    | { id: string; role: string }
+    | undefined;
   if (!user) return;
+  if (user.role === "parent") {
+    // Children keep their accounts; they're just no longer linked. Payment records stay for the admin's history.
+    db().prepare("UPDATE users SET parent_id = '' WHERE parent_id = ?").run(id);
+    db().prepare("UPDATE payments SET status = 'cancelled' WHERE parent_id = ? AND status = 'waiting'").run(id);
+    db().prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+    db().prepare("DELETE FROM users WHERE id = ?").run(id);
+    return;
+  }
+  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(id);
   const docs = db().prepare("SELECT id FROM syllabus_docs WHERE user_id = ?").all(id) as Array<{ id: string }>;
   for (const table of ["sessions", "items", "syllabus_docs", "promo_redemptions"]) {
     db().prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
@@ -554,8 +604,11 @@ async function deleteStudent(id: string) {
 
 const decline: Handler = ({ params }) => deleteStudent(params.id);
 
-const listStudents: Handler = () =>
-  (
+const listStudents: Handler = () => {
+  const parentEmails = new Map(
+    (db().prepare("SELECT id, email FROM users WHERE role = 'parent'").all() as Array<{ id: string; email: string }>).map((p) => [p.id, p.email])
+  );
+  return (
     db().prepare("SELECT * FROM users WHERE role = 'student' AND status != 'waiting' ORDER BY created_at").all() as unknown as UserRow[]
   ).map(
     (u): Student => ({
@@ -566,8 +619,31 @@ const listStudents: Handler = () =>
       level: u.level,
       status: u.status === "suspended" ? "suspended" : "active",
       joinedOn: formatDate(u.created_at),
+      access: accessOf(u),
+      parentEmail: parentEmails.get(u.parent_id) ?? "",
     })
   );
+};
+
+const listParents: Handler = () => {
+  const parents = db()
+    .prepare("SELECT * FROM users WHERE role = 'parent' AND status != 'waiting' ORDER BY created_at")
+    .all() as unknown as UserRow[];
+  const children = db().prepare("SELECT name, parent_id FROM users WHERE role = 'student' AND parent_id != ''").all() as Array<{
+    name: string;
+    parent_id: string;
+  }>;
+  return parents.map(
+    (u): ParentAccount => ({
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      status: u.status === "suspended" ? "suspended" : "active",
+      joinedOn: formatDate(u.created_at),
+      children: children.filter((c) => c.parent_id === u.id).map((c) => c.name),
+    })
+  );
+};
 
 const patchStudent: Handler = async ({ request, params }) => {
   const input = await body(request);
@@ -578,8 +654,15 @@ const patchStudent: Handler = async ({ request, params }) => {
   }
   if (input.status !== undefined) {
     const status = oneOf(input.status, ["active", "suspended"] as const, "Unknown status.");
-    db().prepare("UPDATE users SET status = ? WHERE id = ? AND role = 'student' AND status != 'waiting'").run(status, params.id);
+    db()
+      .prepare("UPDATE users SET status = ? WHERE id = ? AND role IN ('student', 'parent') AND status != 'waiting'")
+      .run(status, params.id);
     if (status === "suspended") endAllSessions(params.id);
+  }
+  if (input.addDays !== undefined) {
+    const days = Math.round(Number(input.addDays));
+    if (!Number.isFinite(days) || days < 1 || days > 366) throw new HttpError(400, "Add between 1 and 366 days.");
+    addPaidDays(params.id, days);
   }
 };
 
@@ -924,6 +1007,165 @@ const putSpend: Handler = async ({ request }) => {
   return settings;
 };
 
+/* ---------- parents: the Family page ---------- */
+
+function childrenOf(parentId: string) {
+  return db().prepare("SELECT * FROM users WHERE role = 'student' AND parent_id = ? ORDER BY created_at").all(parentId) as unknown as UserRow[];
+}
+
+function ownChild(parent: UserRow, childId: string) {
+  const child = db().prepare("SELECT * FROM users WHERE id = ? AND role = 'student' AND parent_id = ?").get(childId, parent.id) as
+    | UserRow
+    | undefined;
+  if (!child) throw new HttpError(404, "That child isn't linked to your account.");
+  return child;
+}
+
+const getFamily: Handler = ({ user }): FamilyOverview => {
+  const waiting = listPayments("p.parent_id = ? AND p.status = 'waiting'", user.id);
+  return {
+    children: childrenOf(user.id).map(
+      (c): FamilyChild => ({
+        id: c.id,
+        name: c.name,
+        email: c.email,
+        level: c.level,
+        planId: c.plan_id,
+        status: c.status,
+        access: accessOf(c),
+        windows: usageWindows(c.id, planOf(c)),
+        waitingPayment: waiting.find((p) => p.childId === c.id) ?? null,
+      })
+    ),
+    billing: billing(),
+  };
+};
+
+const MAX_CHILDREN = 6;
+
+function checkRoom(parentId: string) {
+  const n = db().prepare("SELECT COUNT(*) AS n FROM users WHERE parent_id = ?").get(parentId) as { n: number };
+  if (n.n >= MAX_CHILDREN) throw new HttpError(400, `A parent account can have up to ${MAX_CHILDREN} children.`);
+}
+
+/** The parent makes a login for their child. It's ready to use at once (the parent is already approved) and the trial starts now. */
+const addChild: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const name = text(input.name, 80);
+  const email = text(input.email, 200).toLowerCase();
+  const password = typeof input.password === "string" ? input.password : "";
+  const level = text(input.level, 60);
+  if (!name) throw new HttpError(400, "Enter your child's name.");
+  if (!EMAIL.test(email)) throw new HttpError(400, "Enter a valid email address for your child's login.");
+  if (password.length < 8 || password.length > 200) throw new HttpError(400, "Use a password of at least 8 characters.");
+  if (!LEVELS.includes(level)) throw new HttpError(400, "Pick your child's school level.");
+  checkRoom(user.id);
+  if (db().prepare("SELECT 1 FROM users WHERE email = ?").get(email)) {
+    throw new HttpError(409, "That email already has an account. If it's your child's, link it with their code instead.");
+  }
+  const id = newId("u");
+  db()
+    .prepare(
+      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, parent_id, created_at) VALUES (?, ?, ?, ?, 'student', 'active', 'basic', ?, ?, ?, ?)"
+    )
+    .run(id, name, email, hashPassword(password), REGIONS[0], level, user.id, Date.now());
+  startTrial(id);
+  return { ok: true };
+};
+
+/** Links an existing student, using the code shown on their Plans page. */
+const linkChild: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const code = text(input.code, 20).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const key = `link:${user.id}`;
+  if (tooManyAttempts(key, 10)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  const child = code
+    ? (db().prepare("SELECT id, parent_id FROM users WHERE link_code = ? AND role = 'student'").get(code) as
+        | { id: string; parent_id: string }
+        | undefined)
+    : undefined;
+  if (!child) {
+    recordAttempt(key, WINDOW);
+    throw new HttpError(404, "That code doesn't match a student. Check it on your child's Plans page.");
+  }
+  if (child.parent_id === user.id) return { ok: true };
+  if (child.parent_id) throw new HttpError(409, "That student is already linked to another parent account.");
+  checkRoom(user.id);
+  db().prepare("UPDATE users SET parent_id = ? WHERE id = ?").run(user.id, child.id);
+  return { ok: true };
+};
+
+const requestPayment: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const child = ownChild(user, text(input.childId, 60));
+  const plan = getSetting<Plan[]>("plans").find((p) => p.id === input.planId);
+  if (!plan) throw new HttpError(400, "Pick a plan.");
+  if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please ask the admin.");
+  // One waiting payment per child: a new choice replaces the old one.
+  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(child.id);
+  // A promo code the child entered on their Plans page comes off this payment.
+  const promo = unusedPromo(child.id);
+  const amount = promo ? `${discounted(plan.price, promo.discount_percent)} (${promo.discount_percent}% off with ${promo.code})` : plan.price;
+  const id = newId("pay");
+  db()
+    .prepare(
+      "INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, promo_code_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?)"
+    )
+    .run(id, user.id, child.id, plan.id, amount, newReference(), promo?.id ?? "", Date.now());
+  return listPayments("p.id = ?", id)[0];
+};
+
+const cancelPayment: Handler = ({ user, params }) => {
+  db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ? AND parent_id = ? AND status = 'waiting'").run(params.id, user.id);
+};
+
+/* ---------- admin: payments and trials ---------- */
+
+const adminPayments: Handler = () => ({
+  waiting: listPayments("p.status = 'waiting'"),
+  recent: listPayments("p.status != 'waiting' AND p.created_at >= ?", Date.now() - 90 * 86_400_000).slice(0, 100),
+});
+
+function waitingPayment(id: string) {
+  const row = db().prepare("SELECT * FROM payments WHERE id = ? AND status = 'waiting'").get(id) as PaymentRow | undefined;
+  if (!row) throw new HttpError(404, "That payment isn't waiting any more.");
+  return row;
+}
+
+const confirmPayment: Handler = ({ params, user }) => {
+  const row = waitingPayment(params.id);
+  addPaidDays(row.child_id, billing().paidDays, row.plan_id);
+  if (row.promo_code_id) {
+    db().prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(row.id, row.promo_code_id, row.child_id);
+  }
+  db().prepare("UPDATE payments SET status = 'confirmed', decided_at = ?, decided_by = ? WHERE id = ?").run(Date.now(), user.name, row.id);
+};
+
+const rejectPayment: Handler = ({ params, user }) => {
+  const row = waitingPayment(params.id);
+  db().prepare("UPDATE payments SET status = 'rejected', decided_at = ?, decided_by = ? WHERE id = ?").run(Date.now(), user.name, row.id);
+};
+
+const getBilling: Handler = () => billing();
+
+const putBilling: Handler = async ({ request }) => {
+  const input = await body(request);
+  const days = (value: unknown, fallback: number) => {
+    const n = Math.round(Number(value));
+    return Number.isFinite(n) && n >= 0 && n <= 366 ? n : fallback;
+  };
+  const settings: BillingSettings = {
+    trialDays: days(input.trialDays, DEFAULT_BILLING.trialDays),
+    trialPlan: oneOf(input.trialPlan, PLAN_IDS, "Unknown trial plan."),
+    paidDays: Math.max(1, days(input.paidDays, DEFAULT_BILLING.paidDays)),
+    payNowName: text(input.payNowName, 100),
+    payNowNumber: text(input.payNowNumber, 40),
+    note: text(input.note, 300),
+  };
+  setSetting("billing", settings);
+  return settings;
+};
+
 /* ---------- the table ---------- */
 
 const ROUTES: Array<[method: string, pattern: string, access: Access, handler: Handler]> = [
@@ -935,30 +1177,42 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
 
   ["GET", "/me", "active", getMe],
   ["PATCH", "/me", "active", patchMe],
-  ["GET", "/me/usage", "active", myUsage],
+  ["GET", "/me/usage", "student", myUsage],
   ["GET", "/tiers", "active", getTiers],
   ["GET", "/plans", "active", getPlans],
-  ["POST", "/chat", "active", chat],
-  ["GET", "/study-sets", "active", listStudy],
-  ["POST", "/study-sets", "active", createStudy],
-  ["DELETE", "/study-sets/:id", "active", deleteStudy],
-  ["GET", "/worksheets", "active", listSheets],
-  ["POST", "/worksheets", "active", createSheet],
-  ["GET", "/tutoring", "active", listTutoring],
-  ["POST", "/tutoring", "active", startTutoring],
-  ["POST", "/tutoring/:id/reply", "active", replyTutoring],
-  ["GET", "/syllabus", "active", listSyllabus],
-  ["POST", "/syllabus", "active", addSyllabus],
-  ["DELETE", "/syllabus/:id", "active", removeSyllabus],
-  ["GET", "/syllabus/:id/file", "active", openSyllabus],
-  ["GET", "/projects", "active", listProjects],
-  ["POST", "/projects", "active", createProject],
-  ["POST", "/promo", "active", applyPromo],
+  ["POST", "/chat", "student", chat],
+  ["GET", "/study-sets", "student", listStudy],
+  ["POST", "/study-sets", "student", createStudy],
+  ["DELETE", "/study-sets/:id", "student", deleteStudy],
+  ["GET", "/worksheets", "student", listSheets],
+  ["POST", "/worksheets", "student", createSheet],
+  ["GET", "/tutoring", "student", listTutoring],
+  ["POST", "/tutoring", "student", startTutoring],
+  ["POST", "/tutoring/:id/reply", "student", replyTutoring],
+  ["GET", "/syllabus", "student", listSyllabus],
+  ["POST", "/syllabus", "student", addSyllabus],
+  ["DELETE", "/syllabus/:id", "student", removeSyllabus],
+  ["GET", "/syllabus/:id/file", "student", openSyllabus],
+  ["GET", "/projects", "student", listProjects],
+  ["POST", "/projects", "student", createProject],
+  ["POST", "/promo", "student", applyPromo],
+
+  ["GET", "/family", "parent", getFamily],
+  ["POST", "/family/children", "parent", addChild],
+  ["POST", "/family/link", "parent", linkChild],
+  ["POST", "/family/payments", "parent", requestPayment],
+  ["DELETE", "/family/payments/:id", "parent", cancelPayment],
 
   ["GET", "/admin/pending", "admin", listPending],
   ["POST", "/admin/pending/:id/approve", "admin", approve],
   ["POST", "/admin/pending/:id/decline", "admin", decline],
   ["GET", "/admin/students", "admin", listStudents],
+  ["GET", "/admin/parents", "admin", listParents],
+  ["GET", "/admin/payments", "admin", adminPayments],
+  ["POST", "/admin/payments/:id/confirm", "admin", confirmPayment],
+  ["POST", "/admin/payments/:id/reject", "admin", rejectPayment],
+  ["GET", "/admin/billing", "admin", getBilling],
+  ["PUT", "/admin/billing", "admin", putBilling],
   ["PATCH", "/admin/students/:id", "admin", patchStudent],
   ["DELETE", "/admin/students/:id", "admin", removeStudent],
   ["GET", "/admin/gateway", "admin", getGateway],

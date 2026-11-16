@@ -4,13 +4,14 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import useSWR from "swr";
 import { Button, Card, ErrorNote } from "@/components/ui/core";
-import { Field, Input } from "@/components/ui/form";
+import { Field, Input, Segmented } from "@/components/ui/form";
 import { LevelPicker } from "@/components/ui/level-picker";
 import { getSession, go, signIn, signOut, signUp, type SessionInfo } from "@/lib/api";
 
 /** Where someone belongs once the server knows who they are. */
 function homeFor(session: SessionInfo) {
   if (session.status !== "active") return "/pending";
+  if (session.role === "parent") return "/family";
   return session.role === "admin" ? "/admin" : "/";
 }
 
@@ -60,6 +61,7 @@ export function SignInForm() {
 }
 
 export function SignUpForm() {
+  const [accountType, setAccountType] = useState<"student" | "parent">("student");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -69,14 +71,14 @@ export function SignUpForm() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!level) {
+    if (accountType === "student" && !level) {
       setProblem("Pick your school level: tap Primary, Secondary or JC, then your year.");
       return;
     }
     setBusy(true);
     setProblem("");
     try {
-      go(homeFor(await signUp({ name, email, password, level })));
+      go(homeFor(await signUp({ name, email, password, level, accountType })));
     } catch (e) {
       setProblem(e instanceof Error ? e.message : "Couldn't sign up. Try again.");
       setBusy(false);
@@ -90,13 +92,30 @@ export function SignUpForm() {
         <p className="text-[14px] text-muted">An admin approves each sign-up before you can start.</p>
       </div>
       <form onSubmit={submit} className="flex flex-col gap-4">
+        <Segmented
+          label="I'm a"
+          options={[
+            { value: "student", label: "Student" },
+            { value: "parent", label: "Parent" },
+          ]}
+          value={accountType}
+          onChange={(v) => {
+            setAccountType(v);
+            setProblem("");
+          }}
+        />
+        {accountType === "parent" && (
+          <p className="text-[14px] text-muted">
+            Once you&apos;re approved you can add your children, start their free trial and choose their plans.
+          </p>
+        )}
         <Field label="Your name">
           <Input autoComplete="name" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field label="Email">
           <Input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
-        <LevelPicker label="Your school level" value={level} onChange={setLevel} />
+        {accountType === "student" && <LevelPicker label="Your school level" value={level} onChange={setLevel} />}
         <Field label="Password" hint="At least 8 characters">
           <Input
             type="password"

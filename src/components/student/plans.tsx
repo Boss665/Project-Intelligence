@@ -5,9 +5,10 @@ import { useState, type FormEvent } from "react";
 import useSWR from "swr";
 import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, StatusNote, Tag } from "@/components/ui/core";
 import { Input } from "@/components/ui/form";
+import { accessLabel } from "@/lib/access";
 import { applyPromoCode, getMe, getPlans, getTierSettings, keys } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type { Plan, PromoResult } from "@/lib/types";
+import type { CurrentUser, Plan, PromoResult } from "@/lib/types";
 
 /** "3x the usage of Basic", compared on the weekly limit with the plan before it. */
 function usageLine(plan: Plan, previous?: Plan) {
@@ -23,13 +24,14 @@ export function PlansScreen() {
   const { data: plans, error } = useSWR(keys.plans, getPlans);
   const { data: me } = useSWR(keys.me, getMe);
   const { data: tierSettings } = useSWR(keys.tiers, getTierSettings);
-  const [upgradeNote, setUpgradeNote] = useState("");
 
   const tierName = (id: string) => tierSettings?.tiers.find((t) => t.id === id)?.name ?? id;
 
   return (
     <Page>
-      <PageHeader title="Plans" description="Pick the plan that fits how you study." />
+      <PageHeader title="Plans" description="A parent chooses and pays for your plan from their parent account." />
+
+      {me && me.role === "student" && <AccessCard me={me} />}
 
       {error && <ErrorNote>Couldn&apos;t load plans.</ErrorNote>}
       {!plans && !error && <LoadingRows count={3} />}
@@ -57,24 +59,53 @@ export function PlansScreen() {
                     </li>
                   ))}
                 </ul>
-                <div className="mt-auto pt-1">
-                  {current ? (
-                    <Tag className="min-h-11 px-3.5">Your current plan</Tag>
-                  ) : (
-                    <Button variant="primary" onClick={() => setUpgradeNote("Online payment isn't set up yet. Ask your admin to switch your plan.")}>
-                      Switch to {plan.name}
-                    </Button>
-                  )}
-                </div>
+                {current && (
+                  <div className="mt-auto pt-1">
+                    <Tag className="min-h-11 px-3.5">{me?.access.kind === "trial" ? "Your free trial plan" : "Your current plan"}</Tag>
+                  </div>
+                )}
               </Card>
             );
           })}
         </div>
       )}
-      {upgradeNote && <StatusNote>{upgradeNote}</StatusNote>}
 
       <PromoCard />
     </Page>
+  );
+}
+
+/** Trial or paid status, and the code a parent uses to link this account. */
+function AccessCard({ me }: { me: CurrentUser }) {
+  const ended = me.access.kind === "ended";
+  return (
+    <Card className={cn(ended && "border-warn-ink/40")}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <CardTitle
+          description={
+            ended
+              ? "Your study tools are paused until a parent chooses a plan for you."
+              : me.access.kind === "trial"
+                ? "Enjoy everything on your plan. A parent can choose a plan before the trial ends."
+                : "Thanks! Your plan is paid for."
+          }
+        >
+          {ended ? "Your trial or plan has ended" : accessLabel(me.access)}
+        </CardTitle>
+      </div>
+      {me.parentName ? (
+        <p className="text-[14px] text-muted">
+          Linked to <span className="text-ink">{me.parentName}</span>&apos;s parent account.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-2 rounded-[10px] border border-line bg-canvas p-3.5">
+          <p className="text-[14px] text-muted">
+            Ask a parent to sign up as a <span className="text-ink">Parent</span>, then tap Add a child and enter this code:
+          </p>
+          <p className="font-mono text-2xl font-semibold tracking-[0.2em] text-ink">{me.linkCode}</p>
+        </div>
+      )}
+    </Card>
   );
 }
 
