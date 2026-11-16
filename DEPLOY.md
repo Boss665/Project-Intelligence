@@ -24,9 +24,9 @@ ssh -i "$HOME/.ssh/oracle_vps.key" opc@213.35.114.162
 
 ## Upgrading from the sample-data version
 
-The sample-data version has nothing worth keeping, so the upgrade is: get the new code, give the app an admin sign-in and somewhere to keep its data, then rebuild. Your Caddyfile stays as it is.
+The sample-data version has nothing worth keeping, so the upgrade is: get the new code, give the app an admin sign-in and somewhere to keep its data, then rebuild. Your Caddyfile stays as it is. Every command you need is in this section.
 
-### 1. Get the new code
+### Step 1: Get the new code
 
 First merge the pull request on GitHub so the code is on `main`. Then:
 
@@ -35,24 +35,52 @@ cd /opt/routing-stack/web && git pull
 git log --oneline -1
 ```
 
-The last line should mention the backend, for example *"Close gaps found while testing the real backend"*. If `git pull` says `Already up to date`, the pull request isn't merged yet.
+The last line should mention the backend or a merged pull request. If `git pull` says `Already up to date`, the pull request isn't merged yet.
 
-### 2. Choose the admin sign-in
+### Step 2: Choose the admin sign-in
 
-Follow [Choose the admin sign-in](#2-choose-the-admin-sign-in) below, then come back here.
+The admin account isn't created by signing up on the website. It comes from a small settings file, `web.env`, that only the server reads. This asks for the admin email and password (the password doesn't show as you type). Use a long password (12 characters or more) without a `'` in it.
 
-### 3. Give the app its settings and a data volume
+```bash
+cd /opt/routing-stack
+read -p "Admin email: " AE
+read -s -p "Admin password: " AP; echo
+printf "ADMIN_EMAIL=%s\nADMIN_PASSWORD='%s'\nADMIN_NAME=Admin\n" "$AE" "$AP" > web.env
+chmod 600 web.env; unset AP
+cat web.env | sed 's/PASSWORD=.*/PASSWORD=(hidden)/'
+```
 
-This rewrites `docker-compose.override.yml` with two new lines: `env_file` (the admin sign-in) and `volumes` (where data is kept). It saves the old file as `docker-compose.override.yml.bak` first.
+The last line shows the file with the password hidden: your email and `ADMIN_PASSWORD=(hidden)`.
+
+### Step 3: Give the app its settings and a data volume
+
+This keeps a copy of the current `docker-compose.override.yml` as `docker-compose.override.yml.bak`, then rewrites it with two new parts: `env_file` (the admin sign-in from step 2) and `volumes` (where the app keeps its data).
 
 ```bash
 cd /opt/routing-stack
 cp docker-compose.override.yml docker-compose.override.yml.bak
+NETS=$(docker inspect routing-stack-caddy-1 --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' | sed 's/routing-stack_//g')
+echo "Caddy's networks: $NETS"
+{
+  echo "services:"
+  echo "  web:"
+  echo "    build: ./web"
+  echo "    restart: unless-stopped"
+  echo "    env_file: ./web.env"
+  echo "    volumes:"
+  echo "      - web-data:/data"
+  echo "    networks:"
+  for n in $NETS; do echo "      - $n"; done
+  echo "volumes:"
+  echo "  web-data:"
+} > docker-compose.override.yml
+cat docker-compose.override.yml
+docker compose config --services
 ```
 
-Then run the commands in [Add the app to the stack](#3-add-the-app-to-the-stack) below.
+The file it prints should include `env_file: ./web.env` and `- web-data:/data`, and the list at the end should include `web`.
 
-### 4. Rebuild and check
+### Step 4: Rebuild and check
 
 ```bash
 cd /opt/routing-stack
@@ -61,9 +89,9 @@ docker compose ps web
 docker compose exec caddy wget -qO- http://web:3000/api/health
 ```
 
-The build takes a few minutes. `docker compose ps web` should say **(healthy)** after about 30 seconds, and the last command should print `{"ok":true}`.
+The build takes a few minutes. `docker compose ps web` should say **(healthy)** after about 30 seconds (run it again if it says "starting"), and the last command should print `{"ok":true}`.
 
-### 5. Sign in
+### Step 5: Sign in
 
 Open https://app.nightfall-lightspeedai.xyz. You'll now see a **Sign in** page instead of the app. Sign in with the admin email and password from step 2, then carry on with [SETUP.md](SETUP.md).
 
