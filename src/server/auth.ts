@@ -1,4 +1,5 @@
 /** Sign-in sessions: a random token in a cookie, stored hashed in the database. */
+import type { PlanId } from "@/lib/types";
 import { db } from "./db";
 import { newToken, sha256 } from "./crypto";
 
@@ -22,7 +23,7 @@ export interface UserRow {
   password_hash: string;
   role: "student" | "admin";
   status: "waiting" | "active" | "suspended";
-  plan_id: "basic" | "pro";
+  plan_id: PlanId;
   region: string;
   level: string;
   created_at: number;

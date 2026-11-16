@@ -7,7 +7,17 @@ import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, Stat
 import { Input } from "@/components/ui/form";
 import { applyPromoCode, getMe, getPlans, getTierSettings, keys } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type { PromoResult } from "@/lib/types";
+import type { Plan, PromoResult } from "@/lib/types";
+
+/** "3x the usage of Basic", compared on the weekly limit with the plan before it. */
+function usageLine(plan: Plan, previous?: Plan) {
+  const mine = plan.limits.weekly;
+  const theirs = previous?.limits.weekly ?? 0;
+  if (!mine) return "No weekly usage limit";
+  if (!previous || !theirs) return "Usage limits that reset every 5 hours, daily and weekly";
+  const ratio = Math.round((mine / theirs) * 10) / 10;
+  return ratio === 1 ? `Same usage as ${previous.name}` : `${ratio}x the usage of ${previous.name}`;
+}
 
 export function PlansScreen() {
   const { data: plans, error } = useSWR(keys.plans, getPlans);
@@ -22,14 +32,14 @@ export function PlansScreen() {
       <PageHeader title="Plans" description="Pick the plan that fits how you study." />
 
       {error && <ErrorNote>Couldn&apos;t load plans.</ErrorNote>}
-      {!plans && !error && <LoadingRows count={2} />}
+      {!plans && !error && <LoadingRows count={3} />}
       {plans && (
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-4">
-          {plans.map((plan) => {
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-4">
+          {plans.map((plan, i) => {
             const current = plan.id === me?.planId;
             const features = [
               `${plan.tiers.map(tierName).join(", ")} AI`,
-              `${plan.dailyMessages} messages a day`,
+              usageLine(plan, plans[i - 1]),
               "Study, Worksheets, Tutoring and Syllabus",
             ];
             return (

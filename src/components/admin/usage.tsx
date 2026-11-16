@@ -17,6 +17,7 @@ import {
 import { Field, Input, Segmented, SwitchRow } from "@/components/ui/form";
 import { getSpendSettings, getUsage, keys, saveSpendSettings } from "@/lib/api";
 import { COST_CURRENCY } from "@/lib/config";
+import { formatUnits } from "@/lib/limits";
 import type { SpendSettings, UsagePeriod } from "@/lib/types";
 
 const PERIODS = [
@@ -48,7 +49,7 @@ export function UsageScreen() {
           <Stat label="Messages" value={num(data.messages)} />
           <Stat label="Active students" value={num(data.activeStudents)} />
           <Stat label="Estimated cost" value={money(data.estimatedCost)} />
-          <Stat label="Students at their cap today" value={num(data.atCap)} />
+          <Stat label="Students at a limit now" value={num(data.atCap)} />
         </div>
       )}
 
@@ -58,8 +59,8 @@ export function UsageScreen() {
         <>
           <TableCard
             title="By AI tier"
-            head={["Tier", "Messages", "Tokens in", "Tokens out", "Estimated cost"]}
-            rows={data.byTier.map((r) => [r.name, num(r.messages), num(r.tokensIn), num(r.tokensOut), money(r.cost)])}
+            head={["Tier", "Messages", "Tokens in", "Tokens out", "Counted against limits", "Estimated cost"]}
+            rows={data.byTier.map((r) => [r.name, num(r.messages), num(r.tokensIn), num(r.tokensOut), num(r.units), money(r.cost)])}
           />
           <TableCard
             title="By provider"
@@ -73,21 +74,27 @@ export function UsageScreen() {
           />
           <TableCard
             title="By plan"
-            head={["Plan", "Students", "Messages", "Estimated cost"]}
-            rows={data.byPlan.map((r) => [r.name, num(r.students), num(r.messages), money(r.cost)])}
+            head={["Plan", "Students", "Messages", "Counted against limits", "Estimated cost"]}
+            rows={data.byPlan.map((r) => [r.name, num(r.students), num(r.messages), num(r.units), money(r.cost)])}
           />
           <Card>
-            <CardTitle description="Messages used today against each student's daily cap.">By student</CardTitle>
+            <CardTitle description="Each student's usage right now against their plan's 5-hour, daily and weekly limits, in tokens times the tier multiplier.">
+              By student
+            </CardTitle>
             <ul className="flex flex-col">
               {data.byStudent.map((s) => (
                 <li key={s.id} className="flex flex-wrap items-center gap-3 border-t border-line py-3">
-                  <span className="min-w-0 flex-[1_1_180px] font-medium">{s.name}</span>
+                  <span className="min-w-0 flex-[1_1_160px] font-medium">{s.name}</span>
                   <Tag>{s.plan}</Tag>
-                  <span className="w-[140px] text-[13px] text-muted tabular-nums">
-                    {s.used} of {s.limit} messages
-                  </span>
-                  <div className="min-w-[160px] flex-1">
-                    <ProgressBar value={(s.used / Math.max(1, s.limit)) * 100} label={`${s.name}'s messages used today`} />
+                  <div className="grid min-w-[260px] flex-[2_1_420px] grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-3">
+                    {s.windows.map((w) => (
+                      <div key={w.window} className="flex flex-col gap-1">
+                        <span className="text-xs text-muted tabular-nums">
+                          {w.label}: {formatUnits(w.used)} {w.limit ? `of ${formatUnits(w.limit)}` : "(no limit)"}
+                        </span>
+                        <ProgressBar value={w.limit ? (w.used / w.limit) * 100 : 0} label={`${s.name}'s ${w.label} usage`} />
+                      </div>
+                    ))}
                   </div>
                 </li>
               ))}

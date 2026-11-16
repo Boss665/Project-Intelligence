@@ -52,7 +52,7 @@ Other commands:
 | `/admin/providers` | Gateway address and key; providers, their order and API keys |
 | `/admin/tiers` | Model, reply length, prices and plan access for each AI tier |
 | `/admin/prompts` | Edit the shared rules and each tier's prompt, with version history |
-| `/admin/plans` | Plan prices, daily caps and included tiers; promo codes |
+| `/admin/plans` | Plan prices, 5-hour/daily/weekly usage limits and included tiers; promo codes |
 | `/admin/usage` | Usage and estimated cost by tier, provider, plan and student; spend limit |
 
 ## Where things live
@@ -88,7 +88,7 @@ To rename the app, change `APP_NAME` in `src/lib/config.ts`. To change colours, 
 ## How the server works
 
 - **Accounts.** Students sign up and wait; an admin approves them under Users & access. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
-- **Every message is checked on the server** before anything is sent to a provider: signed in, approved, plan includes the tier, under the daily cap, under the monthly spend limit.
+- **Every message is checked on the server** before anything is sent to a provider: signed in, approved, plan includes the tier, under the plan's 5-hour, daily and weekly usage limits (tokens x tier multiplier), under the monthly spend limit.
 - **Where requests go.** The gateway first, then each switched-on provider that has a key, in list order. Turning off "Switch providers automatically" uses only the first.
 - **Keys.** Gateway and provider keys are stored encrypted and never sent back to the browser. The encryption secret is `APP_SECRET` if set, otherwise a file in the data folder.
 - **Usage.** Each AI reply writes one record (student, tier, model, provider, tokens, estimated cost). The Usage screen and the limits read those records.
@@ -102,7 +102,7 @@ Settings the server reads:
 | `ADMIN_NAME` | Name shown for the admin (default "Admin") |
 | `DATA_DIR` | Where the database and files are kept |
 | `APP_SECRET` | Secret used to encrypt saved API keys (optional) |
-| `APP_TIMEZONE` | Time zone for "today" and the daily cap (default `Asia/Singapore`) |
+| `APP_TIMEZONE` | Time zone for "today", the daily and weekly limits (default `Asia/Singapore`) |
 
 ### The AI's system prompt
 

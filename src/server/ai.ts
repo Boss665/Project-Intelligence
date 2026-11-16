@@ -1,14 +1,16 @@
 /**
  * Everything between "a student asked something" and "the AI answered":
- * the access, tier and limit checks, the system prompt, the call to the
+ * the access, tier and limit checks (see ./limits.ts), the system prompt, the call to the
  * gateway (or a provider), and the usage record.
  */
 import { MAX_SYLLABUS_PROMPT_CHARS } from "@/lib/config";
+import { multiplierOf } from "@/lib/limits";
 import { buildSystemPrompt } from "@/lib/prompts";
 import type { ChatMessage, Effort, Mode, Plan, PromptBlock, SpendSettings, Tier, TierId, TierSettings } from "@/lib/types";
 import { HttpError, type UserRow } from "./auth";
 import { decrypt } from "./crypto";
 import { db, getSetting, type StoredGateway } from "./db";
+import { checkLimits } from "./limits";
 import { startOf } from "./time";
 
 export function planOf(user: UserRow): Plan {
@@ -16,13 +18,6 @@ export function planOf(user: UserRow): Plan {
   const plan = plans.find((p) => p.id === user.plan_id) ?? plans[0];
   // Admins can try every tier, so they can test before students do.
   return user.role === "admin" ? { ...plan, tiers: ["lite", "standard", "pro"] } : plan;
-}
-
-export function usedToday(userId: string) {
-  const row = db()
-    .prepare("SELECT COUNT(*) AS n FROM usage WHERE user_id = ? AND ok = 1 AND created_at >= ?")
-    .get(userId, startOf("today")) as { n: number };
-  return row.n;
 }
 
 function monthCost() {
@@ -175,10 +170,7 @@ export async function generate(user: UserRow, input: GenerateInput): Promise<str
   const tier = pickTier(user, input.tier);
   if (!tier.modelId.trim()) throw new HttpError(503, `${tier.name} isn't set up yet. Ask your admin to choose its model.`);
 
-  const plan = planOf(user);
-  if (usedToday(user.id) >= plan.dailyMessages) {
-    throw new HttpError(429, "You've reached today's message limit. It resets at midnight.");
-  }
+  checkLimits(user.id, planOf(user));
   const spend = getSetting<SpendSettings>("spend");
   const monthlyLimit = Number(spend.monthlyLimit);
   if (spend.blockAtLimit && monthlyLimit > 0 && monthCost() >= monthlyLimit) {
@@ -194,19 +186,25 @@ export async function generate(user: UserRow, input: GenerateInput): Promise<str
   ];
   const maxTokens = Number.parseInt(tier.maxReplyTokens, 10);
   const record = db().prepare(
-    "INSERT INTO usage (user_id, mode, tier, model, provider, tokens_in, tokens_out, cost, ok, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO usage (user_id, mode, tier, model, provider, tokens_in, tokens_out, cost, units, ok, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
+  const multiplier = multiplierOf(tier.usageMultiplier);
 
   for (const endpoint of chain) {
     try {
       const reply = await complete(endpoint, tier.modelId.trim(), messages, maxTokens > 0 ? maxTokens : undefined);
       const cost =
         (reply.tokensIn * (Number(tier.inputPricePerM) || 0) + reply.tokensOut * (Number(tier.outputPricePerM) || 0)) / 1_000_000;
-      record.run(user.id, input.mode, tier.id, tier.modelId.trim(), endpoint.name, reply.tokensIn, reply.tokensOut, cost, 1, Date.now());
+      // Some providers don't report tokens; estimate about 4 characters a token so usage still counts.
+      const tokens =
+        reply.tokensIn + reply.tokensOut ||
+        Math.ceil((messages.reduce((n, m) => n + m.content.length, 0) + reply.text.length) / 4);
+      const units = tokens * multiplier;
+      record.run(user.id, input.mode, tier.id, tier.modelId.trim(), endpoint.name, reply.tokensIn, reply.tokensOut, cost, units, 1, Date.now());
       return reply.text;
     } catch (error) {
       console.error(`[ai] ${endpoint.name} failed:`, error instanceof Error ? error.message : error);
-      record.run(user.id, input.mode, tier.id, tier.modelId.trim(), endpoint.name, 0, 0, 0, 0, Date.now());
+      record.run(user.id, input.mode, tier.id, tier.modelId.trim(), endpoint.name, 0, 0, 0, 0, 0, Date.now());
     }
   }
   throw new HttpError(502, "The AI couldn't answer just now. Please try again in a moment.");

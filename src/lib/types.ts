@@ -4,7 +4,9 @@
  */
 
 export type TierId = "lite" | "standard" | "pro";
-export type PlanId = "basic" | "pro";
+export type PlanId = "basic" | "pro" | "max";
+/** The three usage limits each plan has. */
+export type LimitWindow = "fiveHour" | "daily" | "weekly";
 export type Effort = "quick" | "balanced" | "deep";
 export type Mode = "chat" | "study" | "worksheets" | "tutoring";
 export type HelpLevel = "hints" | "steps" | "walkthrough";
@@ -20,6 +22,8 @@ export interface Tier {
   maxReplyTokens: string;
   inputPricePerM: string;
   outputPricePerM: string;
+  /** How much each token on this tier counts against plan limits, e.g. "2" for Standard. */
+  usageMultiplier: string;
 }
 
 export interface TierSettings {
@@ -31,7 +35,11 @@ export interface Plan {
   id: PlanId;
   name: string;
   price: string;
-  dailyMessages: number;
+  /**
+   * Usage limits, in usage units: each token (in + out) times its tier's
+   * usage multiplier. 0 means no limit for that window.
+   */
+  limits: Record<LimitWindow, number>;
   tiers: TierId[];
 }
 
@@ -54,9 +62,20 @@ export interface CurrentUser {
   role: "student" | "admin";
 }
 
-export interface MyUsage {
+/** One usage limit and how much of it has been used. */
+export interface UsageWindow {
+  window: LimitWindow;
+  /** e.g. "5-hour", "Today", "This week". */
+  label: string;
   used: number;
+  /** 0 means no limit. */
   limit: number;
+  /** When usage in this window next drops (epoch ms), or null if nothing is used. */
+  resetsAt: number | null;
+}
+
+export interface MyUsage {
+  windows: UsageWindow[];
 }
 
 export interface Card {
@@ -187,6 +206,8 @@ export type UsagePeriod = "today" | "week" | "month";
 export interface UsageRow {
   name: string;
   messages: number;
+  /** Tokens weighted by the tier's usage multiplier. */
+  units: number;
   tokensIn: number;
   tokensOut: number;
   cost: number;
@@ -203,6 +224,7 @@ export interface PlanUsageRow {
   name: string;
   students: number;
   messages: number;
+  units: number;
   cost: number;
 }
 
@@ -210,8 +232,7 @@ export interface StudentUsageRow {
   id: string;
   name: string;
   plan: string;
-  used: number;
-  limit: number;
+  windows: UsageWindow[];
 }
 
 export interface UsageSummary {

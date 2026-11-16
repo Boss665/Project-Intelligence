@@ -33,7 +33,8 @@ import type {
   UsageSummary,
   Worksheet,
 } from "@/lib/types";
-import { apiBase, generate, parseJsonReply, planOf, testEndpoint, usedToday } from "./ai";
+import { apiBase, generate, parseJsonReply, planOf, testEndpoint } from "./ai";
+import { usageWindows } from "./limits";
 import {
   type Access,
   clientIp,
@@ -60,7 +61,7 @@ interface Ctx {
 type Handler = (ctx: Ctx) => unknown | Promise<unknown>;
 
 const TIER_IDS: TierId[] = ["lite", "standard", "pro"];
-const PLAN_IDS: PlanId[] = ["basic", "pro"];
+const PLAN_IDS: PlanId[] = ["basic", "pro", "max"];
 const BLOCKS: PromptBlock[] = ["shared", "lite", "standard", "pro"];
 
 /* ---------- small helpers ---------- */
@@ -77,6 +78,19 @@ async function body(request: Request): Promise<Record<string, unknown>> {
 
 function text(value: unknown, max = 500) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+/** A plan usage limit: a whole number of usage units, 0 for no limit. */
+function limit(value: unknown) {
+  return Math.max(0, Math.min(1_000_000_000_000, Math.round(Number(value) || 0)));
+}
+
+/** A tier's usage multiplier, kept as text like the prices. */
+function multiplier(value: unknown, fallback: string) {
+  const n = Number(typeof value === "string" ? value.trim() : value);
+  if (value === "" || value === undefined) return fallback || "1";
+  if (!Number.isFinite(n) || n <= 0 || n > 1000) throw new HttpError(400, "Usage multipliers must be a number above 0, like 1, 2 or 3.5.");
+  return String(n);
 }
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], message: string): T {
@@ -188,7 +202,7 @@ const patchMe: Handler = async ({ request, user }) => {
   return toCurrentUser({ ...user, region, level });
 };
 
-const myUsage: Handler = ({ user }) => ({ used: usedToday(user.id), limit: planOf(user).dailyMessages });
+const myUsage: Handler = ({ user }) => ({ windows: usageWindows(user.id, planOf(user)) });
 
 const getTiers: Handler = ({ user }) => {
   const settings = getSetting<TierSettings>("tiers");
@@ -698,6 +712,7 @@ const putTiers: Handler = async ({ request }) => {
       maxReplyTokens: text(next.maxReplyTokens, 12),
       inputPricePerM: text(next.inputPricePerM, 12),
       outputPricePerM: text(next.outputPricePerM, 12),
+      usageMultiplier: multiplier(next.usageMultiplier, old.usageMultiplier),
     };
   });
   const settings: TierSettings = { tiers, defaultTier: oneOf(input.defaultTier, TIER_IDS, "Unknown default tier.") };
@@ -752,7 +767,11 @@ const putPlans: Handler = async ({ request }) => {
       id: old.id,
       name: text(next.name, 40) || old.name,
       price: text(next.price, 40),
-      dailyMessages: Math.max(0, Math.min(100_000, Math.round(Number(next.dailyMessages) || 0))),
+      limits: {
+        fiveHour: limit(next.limits?.fiveHour),
+        daily: limit(next.limits?.daily),
+        weekly: limit(next.limits?.weekly),
+      },
       tiers: TIER_IDS.filter((id) => Array.isArray(next.tiers) && next.tiers.includes(id)),
     };
   });
@@ -818,12 +837,19 @@ const getUsage: Handler = ({ url }) => {
 
   const tierRows = conn
     .prepare(
-      "SELECT tier, SUM(ok) AS messages, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out, SUM(cost) AS cost FROM usage WHERE created_at >= ? GROUP BY tier"
+      "SELECT tier, SUM(ok) AS messages, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out, SUM(units) AS units, SUM(cost) AS cost FROM usage WHERE created_at >= ? GROUP BY tier"
     )
-    .all(since) as Array<{ tier: string; messages: number; tokens_in: number; tokens_out: number; cost: number }>;
+    .all(since) as Array<{ tier: string; messages: number; tokens_in: number; tokens_out: number; units: number; cost: number }>;
   const byTier = tiers.map((tier) => {
     const row = tierRows.find((r) => r.tier === tier.id);
-    return { name: tier.name, messages: row?.messages ?? 0, tokensIn: row?.tokens_in ?? 0, tokensOut: row?.tokens_out ?? 0, cost: row?.cost ?? 0 };
+    return {
+      name: tier.name,
+      messages: row?.messages ?? 0,
+      tokensIn: row?.tokens_in ?? 0,
+      tokensOut: row?.tokens_out ?? 0,
+      units: Math.round(row?.units ?? 0),
+      cost: row?.cost ?? 0,
+    };
   });
 
   const byProvider = (
@@ -842,31 +868,24 @@ const getUsage: Handler = ({ url }) => {
   }>;
   const planRows = conn
     .prepare(
-      "SELECT u.plan_id AS plan, SUM(g.ok) AS messages, SUM(g.cost) AS cost FROM usage g JOIN users u ON u.id = g.user_id WHERE g.created_at >= ? GROUP BY u.plan_id"
+      "SELECT u.plan_id AS plan, SUM(g.ok) AS messages, SUM(g.units) AS units, SUM(g.cost) AS cost FROM usage g JOIN users u ON u.id = g.user_id WHERE g.created_at >= ? GROUP BY u.plan_id"
     )
-    .all(since) as Array<{ plan: string; messages: number; cost: number }>;
+    .all(since) as Array<{ plan: string; messages: number; units: number; cost: number }>;
   const byPlan = plans.map((plan) => {
     const row = planRows.find((r) => r.plan === plan.id);
     return {
       name: plan.name,
       students: students.filter((s) => s.plan_id === plan.id).length,
       messages: row?.messages ?? 0,
+      units: Math.round(row?.units ?? 0),
       cost: row?.cost ?? 0,
     };
   });
 
-  const todayRows = conn
-    .prepare("SELECT user_id, COUNT(*) AS n FROM usage WHERE ok = 1 AND created_at >= ? GROUP BY user_id")
-    .all(startOf("today")) as Array<{ user_id: string; n: number }>;
+  // Each student's usage right now against their plan's 5-hour, daily and weekly limits.
   const byStudent = students.map((s) => {
-    const plan = plans.find((p) => p.id === s.plan_id);
-    return {
-      id: s.id,
-      name: s.name,
-      plan: plan?.name ?? s.plan_id,
-      used: todayRows.find((r) => r.user_id === s.id)?.n ?? 0,
-      limit: plan?.dailyMessages ?? 0,
-    };
+    const plan = plans.find((p) => p.id === s.plan_id) ?? plans[0];
+    return { id: s.id, name: s.name, plan: plan?.name ?? s.plan_id, windows: usageWindows(s.id, plan) };
   });
 
   return {
@@ -874,7 +893,7 @@ const getUsage: Handler = ({ url }) => {
     messages: byTier.reduce((sum, r) => sum + r.messages, 0),
     activeStudents: students.filter((s) => s.status === "active").length,
     estimatedCost: byTier.reduce((sum, r) => sum + r.cost, 0),
-    atCap: byStudent.filter((s) => s.limit > 0 && s.used >= s.limit).length,
+    atCap: byStudent.filter((s) => s.windows.some((w) => w.limit > 0 && w.used >= w.limit)).length,
     byTier,
     byProvider,
     byPlan,

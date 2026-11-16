@@ -27,6 +27,7 @@ import useSWR from "swr";
 import { Brand } from "@/components/brand";
 import { ProgressBar } from "@/components/ui/core";
 import { getMe, getMyUsage, getPlans, keys, signOut } from "@/lib/api";
+import { formatReset } from "@/lib/limits";
 import { chatStore } from "@/lib/chat-store";
 import { cn } from "@/lib/cn";
 import { RegionDialog } from "./region-dialog";
@@ -230,15 +231,27 @@ function RailLink({ item, active }: { item: NavItem; active: boolean }) {
 }
 
 function UsageMeter() {
-  const { data } = useSWR(keys.myUsage, getMyUsage);
-  const pct = data ? (data.used / Math.max(1, data.limit)) * 100 : 0;
+  const { data } = useSWR(keys.myUsage, getMyUsage, { refreshInterval: 60_000 });
+  const windows = data?.windows.filter((w) => w.limit > 0) ?? [];
   return (
-    <div className="mt-2 flex flex-col gap-2 border-t border-line p-3">
-      <div className="flex justify-between gap-2 text-[13px] text-muted">
-        <span>Today&apos;s messages</span>
-        <span className="tabular-nums">{data ? `${data.used} of ${data.limit}` : "…"}</span>
-      </div>
-      <ProgressBar value={pct} label="Messages used today" />
+    <div className="mt-2 flex flex-col gap-2.5 border-t border-line p-3">
+      {!data && <span className="text-[13px] text-muted">Usage …</span>}
+      {data && windows.length === 0 && <span className="text-[13px] text-muted">No usage limits on your plan</span>}
+      {windows.map((w) => {
+        const pct = (w.used / w.limit) * 100;
+        const full = w.used >= w.limit;
+        return (
+          <div key={w.window} className="flex flex-col gap-1">
+            <div className="flex justify-between gap-2 text-[13px] text-muted">
+              <span>{w.label}</span>
+              <span className="tabular-nums" title={`${w.used.toLocaleString("en-SG")} of ${w.limit.toLocaleString("en-SG")} tokens`}>
+                {full && w.resetsAt ? `Resets ${formatReset(w.resetsAt)}` : `${Math.min(100, Math.round(pct))}% used`}
+              </span>
+            </div>
+            <ProgressBar value={pct} label={`${w.label} usage`} />
+          </div>
+        );
+      })}
     </div>
   );
 }
