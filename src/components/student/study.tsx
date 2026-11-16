@@ -101,7 +101,7 @@ export function StudyScreen() {
               <ListRow
                 key={set.id}
                 title={set.title}
-                meta={`${set.subject} · ${set.cards.length} ${set.kind === "quiz" ? "questions" : "cards"}`}
+                meta={`${set.subject} · ${set.cards.length} ${set.kind === "quiz" ? (set.cards.length === 1 ? "question" : "questions") : set.cards.length === 1 ? "card" : "cards"}`}
                 below={openId === set.id ? <SetViewer set={set} /> : undefined}
               >
                 <Tag>{set.kind === "quiz" ? "Quiz" : "Flashcards"}</Tag>

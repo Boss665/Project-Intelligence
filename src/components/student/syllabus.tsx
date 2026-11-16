@@ -5,6 +5,7 @@ import { useRef, useState, type DragEvent } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import {
   Button,
+  buttonClass,
   Card,
   CardTitle,
   EmptyState,
@@ -88,7 +89,7 @@ export function SyllabusScreen() {
           onDrop={onDrop}
           className={cn(
             "flex flex-col items-center gap-3 rounded-xl border border-dashed bg-canvas px-4 py-7 text-center transition-colors",
-            dragging ? "border-accent" : "border-line-focus"
+            dragging ? "border-accent bg-accent-soft/30" : "border-line-strong"
           )}
         >
           <Upload size={24} className="text-muted" aria-hidden="true" />
@@ -123,7 +124,7 @@ export function SyllabusScreen() {
                 meta={`${doc.subject} · ${doc.level} · ${doc.sizeLabel} · Added ${doc.addedOn}`}
               >
                 {doc.url && (
-                  <a href={doc.url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded-[10px] border border-line-strong px-4 hover:bg-hover">
+                  <a href={doc.url} target="_blank" rel="noreferrer" className={buttonClass("ghost")}>
                     Open
                   </a>
                 )}

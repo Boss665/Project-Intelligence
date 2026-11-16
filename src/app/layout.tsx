@@ -1,6 +1,6 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/inter";
-import "@fontsource-variable/space-grotesk";
+import "@fontsource-variable/archivo/wdth.css";
 import "./globals.css";
 import { APP_NAME } from "@/lib/config";
 
@@ -10,6 +10,12 @@ export const metadata: Metadata = {
     template: `%s · ${APP_NAME}`,
   },
   description: "AI study help: chat, flashcards, worksheets and step-by-step tutoring.",
+};
+
+/** Colours the phone browser's address bar to match the midnight canvas. */
+export const viewport: Viewport = {
+  themeColor: "#080a10",
+  colorScheme: "dark",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

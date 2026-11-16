@@ -170,7 +170,7 @@ function PromoCodes() {
       {codes && codes.length === 0 && <EmptyState>No promo codes yet.</EmptyState>}
       {codes && codes.length > 0 && (
         <div className="relative overflow-x-auto">
-          <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+          <table className="stack-table w-full border-collapse text-left text-sm md:min-w-[640px]">
             <thead>
               <tr className="text-xs text-muted">
                 {["Code", "Discount", "Used", "Expires", "Status"].map((h) => (
@@ -188,16 +188,16 @@ function PromoCodes() {
                 const usedUp = c.used >= c.usesAllowed;
                 return (
                   <tr key={c.id} className="border-b border-line last:border-b-0">
-                    <td className="px-3 py-2 font-mono font-medium">{c.code}</td>
-                    <td className="px-3 py-2">{c.discountPercent}% off</td>
-                    <td className="px-3 py-2">
+                    <td className="stack-title px-3 py-2 font-mono font-medium">{c.code}</td>
+                    <td data-label="Discount" className="px-3 py-2">{c.discountPercent}% off</td>
+                    <td data-label="Used" className="px-3 py-2 tabular-nums">
                       {c.used} of {c.usesAllowed}
                     </td>
-                    <td className="px-3 py-2 text-muted">{c.expires}</td>
-                    <td className="px-3 py-2">
-                      <Tag tone={c.active && !usedUp ? "info" : "warn"}>{usedUp ? "Used up" : c.active ? "Active" : "Off"}</Tag>
+                    <td data-label="Expires" className="px-3 py-2 text-muted">{c.expires}</td>
+                    <td data-label="Status" className="px-3 py-2">
+                      <Tag tone={c.active && !usedUp ? "good" : "warn"}>{usedUp ? "Used up" : c.active ? "Active" : "Off"}</Tag>
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="stack-actions px-3 py-2">
                       <div className="flex justify-end gap-2">
                         <Button size="sm" disabled={busy} onClick={() => act(() => setPromoActive(c.id, !c.active))}>
                           {c.active ? "Turn off" : "Turn on"}

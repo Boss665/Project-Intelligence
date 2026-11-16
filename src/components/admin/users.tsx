@@ -98,7 +98,7 @@ export function UsersScreen() {
         {shown && shown.length === 0 && <EmptyState>{q ? "No students match that search." : "No students yet."}</EmptyState>}
         {shown && shown.length > 0 && (
           <div className="relative overflow-x-auto rounded-xl border border-line bg-panel">
-            <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+            <table className="stack-table w-full border-collapse text-left text-sm md:min-w-[760px]">
               <thead>
                 <tr className="text-xs text-muted">
                   <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Name</th>
@@ -116,9 +116,9 @@ export function UsersScreen() {
                   const busy = busyId === s.id;
                   return (
                     <tr key={s.id} className="border-b border-hover last:border-b-0">
-                      <td className="px-4 py-2 font-medium whitespace-nowrap">{s.name}</td>
-                      <td className="px-4 py-2 text-muted">{s.email}</td>
-                      <td className="px-4 py-2">
+                      <td className="stack-title px-4 py-2 font-medium whitespace-nowrap">{s.name}</td>
+                      <td data-label="Email" className="min-w-0 px-4 py-2 break-all text-muted">{s.email}</td>
+                      <td data-label="Plan" className="px-4 py-2">
                         <select
                           aria-label={`Plan for ${s.name}`}
                           value={s.planId}
@@ -126,7 +126,7 @@ export function UsersScreen() {
                           onChange={(e) =>
                             run(s.id, () => updateStudent(s.id, { planId: e.target.value as PlanId }), [keys.students])
                           }
-                          className="min-h-11 rounded-[10px] border border-line-strong bg-canvas px-2.5 text-sm hover:border-line-focus"
+                          className="min-h-11 rounded-[10px] border border-line-strong bg-canvas px-2.5 text-sm transition-colors duration-150 hover:border-silver-dim focus:border-line-focus disabled:opacity-50"
                         >
                           {plans?.map((plan) => (
                             <option key={plan.id} value={plan.id}>
@@ -135,14 +135,15 @@ export function UsersScreen() {
                           ))}
                         </select>
                       </td>
-                      <td className="px-4 py-2">
-                        <Tag tone={s.status === "active" ? "info" : "warn"}>
+                      <td data-label="Status" className="px-4 py-2">
+                        <Tag tone={s.status === "active" ? "good" : "warn"}>
                           {s.status === "active" ? "Active" : "Suspended"}
                         </Tag>
                       </td>
-                      <td className="px-4 py-2 whitespace-nowrap text-muted">{s.joinedOn}</td>
-                      <td className="px-4 py-2">
-                        <div className="flex justify-end gap-2">
+                      <td data-label="Joined" className="px-4 py-2 whitespace-nowrap text-muted">{s.joinedOn}</td>
+                      <td className="stack-actions px-4 py-2">
+                        <div className="flex justify-end gap-2 whitespace-nowrap">
+                          {confirmId !== s.id && (
                           <Button
                             size="sm"
                             disabled={busy}
@@ -156,6 +157,7 @@ export function UsersScreen() {
                           >
                             {s.status === "active" ? "Suspend" : "Restore"}
                           </Button>
+                          )}
                           {confirmId === s.id ? (
                             <>
                               <Button

@@ -48,7 +48,7 @@ export function ChatHome() {
       <div className="flex flex-1 flex-col items-center justify-center px-5 py-12 sm:px-6">
         <div className="flex w-full max-w-[720px] flex-col gap-7">
           <div className="flex flex-col items-center gap-2 text-center">
-            <h1 className="font-display text-[clamp(28px,5vw,40px)] leading-tight font-semibold tracking-tight">
+            <h1 className="font-display text-[clamp(28px,5vw,40px)] leading-tight font-semibold text-balance">
               Welcome back{me ? `, ${me.name}` : ""}
             </h1>
             <p className="text-base text-muted">What are we working on today?</p>

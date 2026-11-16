@@ -45,14 +45,14 @@ export function Composer({
           </button>
         </div>
       )}
-      <div className="flex items-end gap-2 rounded-[28px] border border-line bg-raised p-2 transition-colors focus-within:border-line-focus">
+      <div className="flex items-end gap-2 rounded-[28px] border border-line-strong/60 bg-raised p-2 shadow-[0_8px_28px_oklch(0_0_0/0.35)] transition-colors duration-150 focus-within:border-line-focus">
         {allowFiles && (
           <>
             <button
               type="button"
               aria-label="Add a file"
               onClick={() => fileRef.current?.click()}
-              className="flex size-11 shrink-0 items-center justify-center rounded-full border border-line-strong hover:bg-hover"
+              className="flex size-11 shrink-0 items-center justify-center rounded-full border border-line-strong text-silver transition-colors duration-150 hover:border-silver-dim hover:bg-hover hover:text-ink"
             >
               <Plus size={18} aria-hidden="true" />
             </button>
@@ -83,7 +83,7 @@ export function Composer({
           type="submit"
           aria-label="Send"
           disabled={!canSend}
-          className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-[background-color,transform] duration-150 enabled:hover:bg-accent-hover enabled:active:scale-95 disabled:cursor-not-allowed disabled:bg-hover disabled:text-muted"
         >
           <ArrowUp size={20} strokeWidth={2.25} aria-hidden="true" />
         </button>

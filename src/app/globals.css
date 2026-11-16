@@ -1,38 +1,61 @@
 @import "tailwindcss";
 
 /*
-  Design tokens, taken from the Claude Design mockups.
+  Design tokens: midnight black, silver, and one green signal.
   Change a colour here and it changes everywhere.
+
+  Rules of thumb
+  - Black steps (canvas → panel → raised → hover → selected) build depth.
+  - Silver carries structure: borders on controls, the brand mark, ruler ticks.
+  - Green is rare on purpose. Use it only for the main action, the current
+    page, things that are switched on, meters and "the AI is working".
 */
 @theme {
-  --color-canvas: #0e1116;
-  --color-panel: #141821;
-  --color-raised: #1a1f2a;
-  --color-hover: #222837;
-  --color-selected: #2f3850;
-  --color-line: #2a3142;
-  --color-line-strong: #3a4359;
-  --color-line-focus: #5a6480;
-  --color-ink: #eceef3;
-  --color-muted: #a3abbb;
-  --color-accent: #f2b544;
-  --color-accent-hover: #ffd27a;
-  --color-on-accent: #15110a;
-  --color-info-bg: #23405c;
-  --color-info-ink: #d6ecff;
-  --color-warn-bg: #5a3a12;
-  --color-warn-ink: #ffd9a0;
-  --color-danger-bg: #5c2328;
-  --color-danger-ink: #ffd6d9;
+  /* Midnight black, from deepest to lightest */
+  --color-canvas: oklch(0.145 0.014 268);
+  --color-panel: oklch(0.172 0.015 268);
+  --color-raised: oklch(0.205 0.016 268);
+  --color-hover: oklch(0.245 0.016 268);
+  --color-selected: oklch(0.29 0.018 268);
+
+  /* Lines and silver */
+  --color-line: oklch(0.265 0.014 268);
+  --color-line-strong: oklch(0.5 0.012 262);
+  --color-line-focus: oklch(0.68 0.012 258);
+  --color-silver: oklch(0.84 0.012 255);
+  --color-silver-dim: oklch(0.56 0.012 258);
+
+  /* Text */
+  --color-ink: oklch(0.955 0.004 260);
+  --color-muted: oklch(0.72 0.014 260);
+
+  /* The green signal */
+  --color-accent: oklch(0.82 0.185 152);
+  --color-accent-hover: oklch(0.88 0.16 152);
+  --color-on-accent: oklch(0.17 0.03 160);
+  --color-accent-soft: oklch(0.32 0.065 155);
+  --color-accent-ink: oklch(0.9 0.11 152);
+
+  /* Status */
+  --color-info-bg: oklch(0.31 0.045 250);
+  --color-info-ink: oklch(0.92 0.035 250);
+  --color-warn-bg: oklch(0.34 0.07 70);
+  --color-warn-ink: oklch(0.92 0.08 80);
+  --color-danger-bg: oklch(0.33 0.09 22);
+  --color-danger-ink: oklch(0.91 0.05 20);
+  --color-danger: oklch(0.74 0.14 24);
 
   --font-sans: "Inter Variable", system-ui, sans-serif;
-  --font-display: "Space Grotesk Variable", "Inter Variable", system-ui, sans-serif;
+  --font-display: "Archivo Variable", "Inter Variable", system-ui, sans-serif;
   --font-mono: ui-monospace, Menlo, Consolas, monospace;
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @layer base {
   html {
     color-scheme: dark;
+    scrollbar-color: var(--color-line-strong) transparent;
   }
 
   body {
@@ -41,6 +64,19 @@
     font-family: var(--font-sans);
     font-size: 15px;
     line-height: 1.45;
+    font-feature-settings: "cv11", "ss01";
+    caret-color: var(--color-accent);
+  }
+
+  /* Headings set wide, like the stamped numbers on a steel ruler. */
+  .font-display {
+    font-stretch: 118%;
+    letter-spacing: -0.015em;
+  }
+
+  ::selection {
+    background: oklch(0.82 0.185 152 / 0.28);
+    color: var(--color-ink);
   }
 
   :focus-visible {
@@ -53,17 +89,133 @@
     opacity: 1;
   }
 
+  a {
+    text-underline-offset: 3px;
+  }
+
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]) {
     cursor: pointer;
   }
 
   dialog::backdrop {
-    background: rgb(0 0 0 / 0.6);
+    background: oklch(0.1 0.01 268 / 0.72);
+  }
+
+  table,
+  input[type="number"] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-line-strong);
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-silver-dim);
   }
 }
 
 /* Lets a textarea grow with its text, in browsers that support it. */
 .auto-grow {
   field-sizing: content;
+}
+
+/* The silver brand mark: a small brushed-metal tile with one green spark. */
+.brand-mark {
+  background:
+    radial-gradient(circle at 72% 28%, var(--color-accent) 0 3.5px, oklch(0.82 0.185 152 / 0.35) 4px, transparent 5.5px),
+    linear-gradient(140deg, oklch(0.93 0.006 255) 0%, oklch(0.72 0.012 258) 48%, oklch(0.88 0.008 255) 100%);
+  box-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 0.5),
+    inset 0 -1px 0 oklch(0 0 0 / 0.25),
+    0 2px 6px oklch(0 0 0 / 0.4);
+}
+
+/* The steel-ruler meter: silver ticks every tenth, a longer one at the middle. */
+.ruler-ticks {
+  background-image:
+    linear-gradient(var(--color-silver-dim), var(--color-silver-dim)),
+    repeating-linear-gradient(to right, var(--color-line-strong) 0 1px, transparent 1px 10%);
+  background-size: 1px 100%, 100% 55%;
+  background-position: 50% 0, 0 0;
+  background-repeat: no-repeat;
+  border-right: 1px solid var(--color-line-strong);
+}
+
+/*
+  Tables that turn into stacked rows on phones, so every value and button
+  stays in view without sideways scrolling. Put .stack-table on the <table>,
+  a data-label on each value cell, .stack-title on the row's name cell and
+  .stack-actions on the buttons cell.
+*/
+@media (max-width: 767px) {
+  .stack-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .stack-table tr {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 14px 16px;
+  }
+  .stack-table td,
+  .stack-table tbody th {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 !important;
+    text-align: left !important;
+  }
+  .stack-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--color-muted);
+    font-size: 13px;
+    font-weight: 400;
+  }
+  .stack-table .stack-title {
+    font-weight: 600;
+    font-size: 15px;
+  }
+  .stack-table td.stack-actions {
+    padding-top: 6px !important;
+  }
+  .stack-table td.stack-actions > div {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+}
+
+/* "The AI is writing": three green dots that rise in turn. */
+@keyframes typing {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+  30% { transform: translateY(-3px); opacity: 1; }
+}
+.typing-dot {
+  animation: typing 1.1s var(--ease-out-expo) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-dot {
+    animation: none;
+    opacity: 0.8;
+  }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+  }
 }

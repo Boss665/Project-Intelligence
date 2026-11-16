@@ -46,9 +46,9 @@ const MAIN_NAV: NavItem[] = [
 const PLANS_ITEM: NavItem = { href: "/plans", label: "Plans", icon: CreditCard };
 
 const rowClass =
-  "flex min-h-11 w-full items-center gap-3 rounded-[10px] px-3 text-left text-ink transition-colors hover:bg-hover";
+  "flex min-h-11 w-full items-center gap-3 rounded-[10px] px-3 text-left text-ink transition-colors duration-150 hover:bg-hover";
 const iconButton =
-  "flex size-11 shrink-0 items-center justify-center rounded-[10px] text-muted transition-colors hover:bg-hover hover:text-ink";
+  "flex size-11 shrink-0 items-center justify-center rounded-[10px] text-muted transition-colors duration-150 hover:bg-hover hover:text-ink";
 
 export function StudentSidebar() {
   const pathname = usePathname();
@@ -69,7 +69,7 @@ export function StudentSidebar() {
       <Link
         href="/"
         onClick={newChat}
-        className={cn(rowClass, "mb-2 justify-between border border-line bg-raised font-medium")}
+        className={cn(rowClass, "mb-2 justify-between border border-line-strong/60 bg-raised font-medium hover:border-silver-dim")}
       >
         <span>New chat</span>
         <SquarePen size={18} aria-hidden="true" />
@@ -153,7 +153,7 @@ export function StudentSidebar() {
             href="/"
             onClick={newChat}
             aria-label="New chat"
-            className={cn(iconButton, "border border-line bg-raised text-ink")}
+            className={cn(iconButton, "border border-line-strong/60 bg-raised text-ink")}
           >
             <SquarePen size={18} aria-hidden="true" />
           </Link>
@@ -173,7 +173,7 @@ export function StudentSidebar() {
           >
             <SlidersHorizontal size={18} aria-hidden="true" />
           </button>
-          <span aria-hidden="true" className="flex size-11 items-center justify-center rounded-full bg-line">
+          <span aria-hidden="true" className="flex size-11 items-center justify-center rounded-full bg-selected text-silver ring-1 ring-line-strong/60">
             <User size={18} />
           </span>
         </nav>
@@ -204,9 +204,9 @@ function NavLink({ item, active, onNavigate }: { item: NavItem; active: boolean;
       href={item.href}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
-      className={cn(rowClass, active && "bg-hover font-semibold")}
+      className={cn(rowClass, active && "bg-selected font-semibold")}
     >
-      <Icon size={18} className={active ? "text-ink" : "text-muted"} aria-hidden="true" />
+      <Icon size={18} className={active ? "text-accent" : "text-muted"} aria-hidden="true" />
       <span>{item.label}</span>
     </Link>
   );
@@ -219,7 +219,7 @@ function RailLink({ item, active }: { item: NavItem; active: boolean }) {
       href={item.href}
       aria-label={item.label}
       aria-current={active ? "page" : undefined}
-      className={cn(iconButton, active && "bg-hover text-ink")}
+      className={cn(iconButton, active && "bg-selected text-accent")}
     >
       <Icon size={18} aria-hidden="true" />
     </Link>
@@ -233,7 +233,7 @@ function UsageMeter() {
     <div className="mt-2 flex flex-col gap-2 border-t border-line p-3">
       <div className="flex justify-between gap-2 text-[13px] text-muted">
         <span>Today&apos;s messages</span>
-        <span>{data ? `${data.used} of ${data.limit}` : "…"}</span>
+        <span className="tabular-nums">{data ? `${data.used} of ${data.limit}` : "…"}</span>
       </div>
       <ProgressBar value={pct} label="Messages used today" />
     </div>
@@ -246,7 +246,7 @@ function UserRow() {
   const plan = plans?.find((p) => p.id === me?.planId);
   return (
     <div className="flex min-h-[52px] items-center gap-3 px-2 font-medium">
-      <span aria-hidden="true" className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-line">
+      <span aria-hidden="true" className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-selected text-silver ring-1 ring-line-strong/60">
         <User size={18} />
       </span>
       <span className="flex min-w-0 flex-col">
