@@ -31,6 +31,7 @@ If green starts appearing in more places, it stops meaning anything.
 | `accent` | `oklch(0.82 0.185 152)` | The green signal; text on it is `on-accent` (11.7:1) |
 | `accent-soft` / `accent-ink` | | "Good" tags, the syllabus drop zone while dragging |
 | `info`, `warn`, `danger` | `-bg` and `-ink` pairs | Status only; all pairs 9:1 or better |
+| `danger` | `oklch(0.74 0.14 24)` | Red text for short error notes ("That code has expired"), 7.8:1 |
 
 A meter turns amber (`warn-ink`) once it passes 90%.
 
@@ -45,6 +46,12 @@ A meter turns amber (`warn-ink`) once it passes 90%.
 - **Steel-ruler meters.** `ProgressBar` draws a green bar over a silver ruler scale: a tick every tenth and a longer one at the middle (`.ruler-ticks`).
 - **Silver brand mark.** A small brushed-metal tile with one green spark (`.brand-mark`). Replace it with a real logo when you have one.
 - **Green caret and text selection**, silver scrollbars, and a midnight address bar on phones (`themeColor`).
+
+## Phones
+
+- The student sidebar becomes a top bar with a slide-in menu; the admin sidebar becomes a row of tabs that scrolls so the current tab is always in view.
+- **Tables stack into rows on phones** so no value or button is hidden off-screen. Add `stack-table` to the `<table>` (and move any `min-w-[…]` behind `md:`), then mark the cells: `stack-title` on the row's name, `data-label="…"` on each value, `stack-actions` on the buttons cell. Used on Users, Promo codes and the Usage tables.
+- Usage stats sit two per row on phones and four per row on wide screens.
 
 ## Shape, depth and motion
 

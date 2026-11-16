@@ -225,7 +225,7 @@ export function StatusNote({ children, tone = "muted" }: { children?: ReactNode;
   return (
     <span
       role="status"
-      className={cn("text-[13px]", tone === "muted" && "text-muted", tone === "good" && "text-accent-ink", tone === "bad" && "text-danger-ink")}
+      className={cn("text-[13px]", tone === "muted" && "text-muted", tone === "good" && "text-accent-ink", tone === "bad" && "text-danger")}
     >
       {children}
     </span>

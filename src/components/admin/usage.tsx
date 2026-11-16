@@ -44,7 +44,7 @@ export function UsageScreen() {
       {error && <ErrorNote>Couldn&apos;t load usage.</ErrorNote>}
       {isLoading && !data && <LoadingRows count={2} />}
       {data && (
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <Stat label="Messages" value={num(data.messages)} />
           <Stat label="Active students" value={num(data.activeStudents)} />
           <Stat label="Estimated cost" value={money(data.estimatedCost)} />
@@ -101,9 +101,9 @@ export function UsageScreen() {
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex flex-col gap-2 rounded-2xl border border-line bg-panel p-5 shadow-[inset_0_1px_0_oklch(1_0_0/0.035)]">
+    <div className="flex flex-col gap-2 rounded-2xl border border-line bg-panel p-4 sm:p-5 shadow-[inset_0_1px_0_oklch(1_0_0/0.035)]">
       <span className="text-[13px] text-muted">{label}</span>
-      <span className="font-display text-[28px] font-semibold tabular-nums">{value}</span>
+      <span className="font-display text-[22px] font-semibold tabular-nums sm:text-[28px]">{value}</span>
     </div>
   );
 }
@@ -113,7 +113,7 @@ function TableCard({ title, head, rows }: { title: string; head: string[]; rows:
     <Card>
       <CardTitle>{title}</CardTitle>
       <div className="relative overflow-x-auto">
-        <table className="w-full min-w-[520px] border-collapse text-left text-sm">
+        <table className="stack-table w-full border-collapse text-left text-sm md:min-w-[520px]">
           <thead>
             <tr className="text-xs text-muted">
               {head.map((h, i) => (
@@ -128,11 +128,11 @@ function TableCard({ title, head, rows }: { title: string; head: string[]; rows:
               <tr key={r} className="border-b border-line last:border-b-0">
                 {cells.map((cell, i) =>
                   i === 0 ? (
-                    <th key={i} scope="row" className="px-3 py-3 font-medium">
+                    <th key={i} scope="row" className="stack-title px-3 py-3 font-medium">
                       {cell}
                     </th>
                   ) : (
-                    <td key={i} className="px-3 py-3 text-right tabular-nums">
+                    <td key={i} data-label={head[i]} className="px-3 py-3 text-right tabular-nums">
                       {cell}
                     </td>
                   )

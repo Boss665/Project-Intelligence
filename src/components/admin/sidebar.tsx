@@ -3,6 +3,7 @@
 import { ArrowLeft, ChartColumn, CreditCard, KeyRound, Layers, ScrollText, User, Users, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef } from "react";
 import { Brand } from "@/components/brand";
 import { cn } from "@/lib/cn";
 
@@ -20,6 +21,12 @@ const rowClass =
 
 export function AdminSidebar() {
   const pathname = usePathname();
+  const activeRef = useRef<HTMLAnchorElement>(null);
+
+  // On phones the tabs scroll sideways; bring the current one into view.
+  useEffect(() => {
+    activeRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [pathname]);
 
   return (
     <nav
@@ -38,6 +45,7 @@ export function AdminSidebar() {
             <Link
               key={item.href}
               href={item.href}
+              ref={active ? activeRef : undefined}
               aria-current={active ? "page" : undefined}
               className={cn(rowClass, active && "bg-selected font-semibold")}
             >

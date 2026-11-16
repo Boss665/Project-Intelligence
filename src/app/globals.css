@@ -43,6 +43,7 @@
   --color-warn-ink: oklch(0.92 0.08 80);
   --color-danger-bg: oklch(0.33 0.09 22);
   --color-danger-ink: oklch(0.91 0.05 20);
+  --color-danger: oklch(0.74 0.14 24);
 
   --font-sans: "Inter Variable", system-ui, sans-serif;
   --font-display: "Archivo Variable", "Inter Variable", system-ui, sans-serif;
@@ -149,6 +150,55 @@
   background-position: 50% 0, 0 0;
   background-repeat: no-repeat;
   border-right: 1px solid var(--color-line-strong);
+}
+
+/*
+  Tables that turn into stacked rows on phones, so every value and button
+  stays in view without sideways scrolling. Put .stack-table on the <table>,
+  a data-label on each value cell, .stack-title on the row's name cell and
+  .stack-actions on the buttons cell.
+*/
+@media (max-width: 767px) {
+  .stack-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .stack-table tr {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 14px 16px;
+  }
+  .stack-table td,
+  .stack-table tbody th {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 !important;
+    text-align: left !important;
+  }
+  .stack-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--color-muted);
+    font-size: 13px;
+    font-weight: 400;
+  }
+  .stack-table .stack-title {
+    font-weight: 600;
+    font-size: 15px;
+  }
+  .stack-table td.stack-actions {
+    padding-top: 6px !important;
+  }
+  .stack-table td.stack-actions > div {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
 }
 
 /* "The AI is writing": three green dots that rise in turn. */
