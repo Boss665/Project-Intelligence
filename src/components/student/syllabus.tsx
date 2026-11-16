@@ -88,7 +88,7 @@ export function SyllabusScreen() {
           onDrop={onDrop}
           className={cn(
             "flex flex-col items-center gap-3 rounded-xl border border-dashed bg-canvas px-4 py-7 text-center transition-colors",
-            dragging ? "border-accent" : "border-line-focus"
+            dragging ? "border-accent bg-accent-soft/30" : "border-line-strong"
           )}
         >
           <Upload size={24} className="text-muted" aria-hidden="true" />

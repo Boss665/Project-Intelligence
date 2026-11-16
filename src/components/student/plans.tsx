@@ -33,16 +33,16 @@ export function PlansScreen() {
               "Study, Worksheets, Tutoring and Syllabus",
             ];
             return (
-              <Card key={plan.id} className={cn(!current && "border-accent!")}>
+              <Card key={plan.id} className={cn(!current && "border-line-strong/70")}>
                 <h2 className="font-display text-lg font-semibold">{plan.name}</h2>
                 <p className="flex items-baseline gap-1.5">
-                  <span className="font-display text-[32px] font-semibold">{plan.price || "[PRICE]"}</span>
+                  <span className="font-display text-[32px] font-semibold tabular-nums">{plan.price || "[PRICE]"}</span>
                   <span className="text-muted">per month</span>
                 </p>
                 <ul className="flex flex-col gap-2.5">
                   {features.map((f) => (
                     <li key={f} className="flex items-start gap-2.5">
-                      <Check size={16} className="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
+                      <Check size={16} className="mt-0.5 shrink-0 text-silver" aria-hidden="true" />
                       <span>{f}</span>
                     </li>
                   ))}

@@ -83,7 +83,7 @@ export function UsageScreen() {
                 <li key={s.id} className="flex flex-wrap items-center gap-3 border-t border-line py-3">
                   <span className="min-w-0 flex-[1_1_180px] font-medium">{s.name}</span>
                   <Tag>{s.plan}</Tag>
-                  <span className="w-[140px] text-[13px] text-muted">
+                  <span className="w-[140px] text-[13px] text-muted tabular-nums">
                     {s.used} of {s.limit} messages
                   </span>
                   <div className="min-w-[160px] flex-1">
@@ -101,9 +101,9 @@ export function UsageScreen() {
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex flex-col gap-2 rounded-2xl border border-line bg-panel p-5">
+    <div className="flex flex-col gap-2 rounded-2xl border border-line bg-panel p-5 shadow-[inset_0_1px_0_oklch(1_0_0/0.035)]">
       <span className="text-[13px] text-muted">{label}</span>
-      <span className="font-display text-[28px] font-semibold">{value}</span>
+      <span className="font-display text-[28px] font-semibold tabular-nums">{value}</span>
     </div>
   );
 }

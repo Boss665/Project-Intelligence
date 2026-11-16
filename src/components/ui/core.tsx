@@ -9,13 +9,15 @@ type Size = "md" | "sm";
 
 export function buttonClass(variant: Variant = "ghost", size: Size = "md") {
   return cn(
-    "inline-flex shrink-0 items-center justify-center gap-2 rounded-[10px] font-medium whitespace-nowrap transition-colors",
-    "disabled:cursor-not-allowed disabled:opacity-50",
+    "inline-flex shrink-0 items-center justify-center gap-2 rounded-[10px] font-medium whitespace-nowrap",
+    "transition-[background-color,border-color,color,transform] duration-150 ease-out active:translate-y-px disabled:active:translate-y-0",
+    "disabled:cursor-not-allowed",
     size === "md" ? "min-h-11 px-4 text-[15px]" : "min-h-11 px-3 text-[13px]",
-    variant === "primary" && "bg-accent font-semibold text-on-accent hover:bg-accent-hover",
-    variant === "ghost" && "border border-line-strong text-ink hover:bg-hover",
-    variant === "quiet" && "text-ink hover:bg-hover",
-    variant === "danger" && "border border-danger-bg bg-danger-bg text-danger-ink hover:brightness-110"
+    variant === "primary" &&
+      "bg-accent font-semibold text-on-accent shadow-[0_1px_0_oklch(1_0_0/0.25)_inset,0_2px_8px_oklch(0_0_0/0.35)] hover:bg-accent-hover disabled:bg-hover disabled:text-muted disabled:shadow-none",
+    variant === "ghost" && "border border-line-strong text-ink hover:border-silver-dim hover:bg-hover disabled:opacity-45 disabled:hover:border-line-strong disabled:hover:bg-transparent",
+    variant === "quiet" && "text-ink hover:bg-hover disabled:opacity-45 disabled:hover:bg-transparent",
+    variant === "danger" && "border border-danger-bg bg-danger-bg text-danger-ink hover:brightness-110 disabled:opacity-45 disabled:hover:brightness-100"
   );
 }
 
@@ -60,7 +62,7 @@ export function PageHeader({
   return (
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-display text-[30px] leading-tight font-semibold tracking-tight">{title}</h1>
+        <h1 className="font-display text-[30px] leading-tight font-semibold text-balance">{title}</h1>
         {description && <p className="text-muted">{description}</p>}
       </div>
       {actions}
@@ -70,7 +72,13 @@ export function PageHeader({
 
 export function Card({ children, className, ...props }: ComponentProps<"section">) {
   return (
-    <section className={cn("flex flex-col gap-4 rounded-2xl border border-line bg-panel p-5", className)} {...props}>
+    <section
+      className={cn(
+        "flex flex-col gap-4 rounded-2xl border border-line bg-panel p-5 shadow-[inset_0_1px_0_oklch(1_0_0/0.035)]",
+        className
+      )}
+      {...props}
+    >
       {children}
     </section>
   );
@@ -142,14 +150,15 @@ export function ListRow({
 
 /* ---------- Small pieces ---------- */
 
-type Tone = "neutral" | "info" | "warn" | "danger" | "accent";
+type Tone = "neutral" | "info" | "warn" | "danger" | "accent" | "good";
 
 export function Tag({ children, tone = "neutral", className }: { children: ReactNode; tone?: Tone; className?: string }) {
   return (
     <span
       className={cn(
         "inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap",
-        tone === "neutral" && "bg-hover text-ink",
+        tone === "neutral" && "bg-hover text-silver",
+        tone === "good" && "bg-accent-soft text-accent-ink",
         tone === "info" && "bg-info-bg text-info-ink",
         tone === "warn" && "bg-warn-bg text-warn-ink",
         tone === "danger" && "bg-danger-bg text-danger-ink",
@@ -171,15 +180,26 @@ export function ProgressBar({ value, label }: { value: number; label: string }) 
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(pct)}
-      className="h-2 overflow-hidden rounded-full bg-line"
+      className="flex flex-col gap-[3px]"
     >
-      <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
+      <div className="h-1.5 overflow-hidden rounded-full bg-line">
+        <div
+          className={cn(
+            "h-full rounded-full transition-[width] duration-500 ease-[var(--ease-out-expo)]",
+            pct >= 90 ? "bg-warn-ink" : "bg-accent"
+          )}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <div aria-hidden="true" className="ruler-ticks h-[7px]" />
     </div>
   );
 }
 
 export function EmptyState({ children }: { children: ReactNode }) {
-  return <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-muted">{children}</p>;
+  return (
+    <p className="rounded-xl border border-dashed border-line-strong/60 px-4 py-7 text-center text-muted">{children}</p>
+  );
 }
 
 export function LoadingRows({ count = 3 }: { count?: number }) {
@@ -205,7 +225,7 @@ export function StatusNote({ children, tone = "muted" }: { children?: ReactNode;
   return (
     <span
       role="status"
-      className={cn("text-[13px]", tone === "muted" && "text-muted", tone === "good" && "text-info-ink", tone === "bad" && "text-danger-ink")}
+      className={cn("text-[13px]", tone === "muted" && "text-muted", tone === "good" && "text-accent-ink", tone === "bad" && "text-danger-ink")}
     >
       {children}
     </span>

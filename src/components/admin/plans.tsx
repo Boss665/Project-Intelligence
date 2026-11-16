@@ -195,7 +195,7 @@ function PromoCodes() {
                     </td>
                     <td className="px-3 py-2 text-muted">{c.expires}</td>
                     <td className="px-3 py-2">
-                      <Tag tone={c.active && !usedUp ? "info" : "warn"}>{usedUp ? "Used up" : c.active ? "Active" : "Off"}</Tag>
+                      <Tag tone={c.active && !usedUp ? "good" : "warn"}>{usedUp ? "Used up" : c.active ? "Active" : "Off"}</Tag>
                     </td>
                     <td className="px-3 py-2">
                       <div className="flex justify-end gap-2">

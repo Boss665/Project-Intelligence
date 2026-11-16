@@ -16,7 +16,7 @@ const NAV: Array<{ href: string; label: string; icon: LucideIcon }> = [
 ];
 
 const rowClass =
-  "flex min-h-11 items-center gap-3 rounded-[10px] px-3 text-ink whitespace-nowrap transition-colors hover:bg-hover";
+  "flex min-h-11 items-center gap-3 rounded-[10px] px-3 text-ink whitespace-nowrap transition-colors duration-150 hover:bg-hover";
 
 export function AdminSidebar() {
   const pathname = usePathname();
@@ -39,9 +39,9 @@ export function AdminSidebar() {
               key={item.href}
               href={item.href}
               aria-current={active ? "page" : undefined}
-              className={cn(rowClass, active && "bg-hover font-semibold")}
+              className={cn(rowClass, active && "bg-selected font-semibold")}
             >
-              <Icon size={18} className={active ? "text-ink" : "text-muted"} aria-hidden="true" />
+              <Icon size={18} className={active ? "text-accent" : "text-muted"} aria-hidden="true" />
               <span>{item.label}</span>
             </Link>
           );
@@ -54,7 +54,7 @@ export function AdminSidebar() {
         <span>Back to the app</span>
       </Link>
       <div className="mt-1 hidden min-h-[52px] items-center gap-3 border-t border-line px-2 pt-1 font-medium md:flex">
-        <span aria-hidden="true" className="flex size-[34px] items-center justify-center rounded-full bg-line">
+        <span aria-hidden="true" className="flex size-[34px] items-center justify-center rounded-full bg-selected text-silver ring-1 ring-line-strong/60">
           <User size={18} />
         </span>
         <span>[Admin name]</span>

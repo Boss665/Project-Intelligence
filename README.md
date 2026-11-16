@@ -65,7 +65,7 @@ src/
     config.ts           App name, subjects, levels, regions, limits
 ```
 
-To rename the app, change `APP_NAME` in `src/lib/config.ts`. To change colours, edit the tokens at the top of `src/app/globals.css`.
+To rename the app, change `APP_NAME` in `src/lib/config.ts`. To change colours, edit the tokens at the top of `src/app/globals.css`. [DESIGN.md](DESIGN.md) explains the look (midnight black, silver and one green signal) and when to use each colour.
 
 ## Connecting the real backend
 

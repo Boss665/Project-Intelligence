@@ -35,7 +35,7 @@ export function Dialog({
       onClick={(event) => {
         if (event.target === ref.current) onClose();
       }}
-      className="m-auto w-[min(440px,calc(100vw-32px))] rounded-2xl border border-line bg-panel p-0 text-ink"
+      className="m-auto w-[min(440px,calc(100vw-32px))] rounded-2xl border border-line-strong/50 bg-panel p-0 text-ink shadow-[0_24px_64px_oklch(0_0_0/0.6)]"
     >
       <div className="flex flex-col gap-4 p-5">
         <div className="flex items-center justify-between gap-3">
@@ -109,11 +109,11 @@ export function Picker<T extends string>({
         aria-expanded={open}
         aria-controls={menuId}
         onClick={() => setOpen((o) => !o)}
-        className="flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3.5 text-sm hover:bg-hover"
+        className="flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3.5 text-sm transition-colors duration-150 hover:border-line-strong hover:bg-hover aria-expanded:border-line-strong aria-expanded:bg-hover"
       >
         <span className="text-muted">{label}</span>
         <span>{current?.label}</span>
-        <ChevronDown size={14} className="text-muted" aria-hidden="true" />
+        <ChevronDown size={14} className={cn("text-muted transition-transform duration-150", open && "rotate-180")} aria-hidden="true" />
       </button>
       {open && (
         <div
@@ -121,7 +121,7 @@ export function Picker<T extends string>({
           role="menu"
           aria-label={label}
           className={cn(
-            "absolute right-0 z-20 flex min-w-[240px] flex-col gap-0.5 rounded-[14px] border border-line bg-raised p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.45)]",
+            "absolute right-0 z-20 flex min-w-[240px] flex-col gap-0.5 rounded-[14px] border border-line-strong/50 bg-raised p-1.5 shadow-[0_12px_32px_oklch(0_0_0/0.5)]",
             placement === "down" ? "top-[calc(100%+6px)]" : "bottom-[calc(100%+6px)]"
           )}
         >
@@ -142,8 +142,8 @@ export function Picker<T extends string>({
                 <span className="text-sm font-medium">{option.label}</span>
                 {option.hint && <span className="text-xs text-muted">{option.hint}</span>}
               </span>
-              {option.badge && <span className="rounded-full bg-hover px-2 py-0.5 text-xs">{option.badge}</span>}
-              {option.value === value && <Check size={16} aria-hidden="true" />}
+              {option.badge && <span className="rounded-full bg-hover px-2 py-0.5 text-xs text-silver">{option.badge}</span>}
+              {option.value === value && <Check size={16} className="text-accent" aria-hidden="true" />}
             </button>
           ))}
         </div>

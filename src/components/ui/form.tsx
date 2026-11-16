@@ -4,7 +4,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
 const control =
-  "w-full min-h-11 rounded-[10px] border border-line-strong bg-canvas px-3 text-[15px] text-ink transition-colors hover:border-line-focus focus:border-line-focus";
+  "w-full min-h-11 rounded-[10px] border border-line-strong bg-canvas px-3 text-[15px] text-ink transition-colors duration-150 hover:border-silver-dim focus:border-line-focus disabled:cursor-not-allowed disabled:opacity-50";
 
 export function Field({
   label,
@@ -74,8 +74,8 @@ export function Segmented<T extends string>({
               aria-pressed={on}
               onClick={() => onChange(option.value)}
               className={cn(
-                "min-h-11 rounded-lg px-3.5 text-sm font-medium transition-colors",
-                on ? "bg-selected text-ink" : "text-muted hover:text-ink"
+                "min-h-11 rounded-lg px-3.5 text-sm font-medium transition-colors duration-150",
+                on ? "bg-selected text-ink shadow-[inset_0_1px_0_oklch(1_0_0/0.06)]" : "text-muted hover:bg-hover hover:text-ink"
               )}
             >
               {option.label}
@@ -112,12 +112,12 @@ export function Switch({
     >
       <span
         aria-hidden="true"
-        className={cn("block h-6 w-[42px] rounded-full p-0.5 transition-colors", checked ? "bg-accent" : "bg-line-strong")}
+        className={cn("block h-6 w-[42px] rounded-full p-0.5 transition-colors duration-200", checked ? "bg-accent" : "bg-line-strong")}
       >
         <span
           className={cn(
-            "block size-5 rounded-full transition-transform",
-            checked ? "translate-x-[18px] bg-on-accent" : "translate-x-0 bg-ink"
+            "block size-5 rounded-full shadow-[0_1px_2px_oklch(0_0_0/0.4)] transition-transform duration-200 ease-[var(--ease-out-expo)]",
+            checked ? "translate-x-[18px] bg-on-accent" : "translate-x-0 bg-silver"
           )}
         />
       </span>

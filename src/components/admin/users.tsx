@@ -136,7 +136,7 @@ export function UsersScreen() {
                         </select>
                       </td>
                       <td className="px-4 py-2">
-                        <Tag tone={s.status === "active" ? "info" : "warn"}>
+                        <Tag tone={s.status === "active" ? "good" : "warn"}>
                           {s.status === "active" ? "Active" : "Suspended"}
                         </Tag>
                       </td>
