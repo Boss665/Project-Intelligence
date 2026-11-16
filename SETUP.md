@@ -125,7 +125,7 @@ There are three plans, **Basic**, **Pro** and **Max**. For each:
 | Field | What it does |
 | --- | --- |
 | **Plan name** | Shown to students. |
-| **Price per month** | Shown on the student **Plans** page. Already set to S$5 (Basic), S$10 (Pro) and S$40 (Max), before GST. |
+| **Price per month** | Shown on the student **Plans** page. Already set to S$5 (Basic), S$10 (Pro) and S$40 (Max). This is the full amount parents pay; no GST is added. |
 | **Usage limits, in tokens** | Three limits: **Every 5 hours** (a rolling window over the last 5 hours), **Per day** (resets at midnight) and **Per week** (resets Monday at midnight), Singapore time. Every token a message uses, sent and received, counts once on Lite, twice on Standard and 3.5 times on Pro (the multipliers in **AI tiers**). Leave a limit empty for no limit. |
 | **AI tiers included** | Which tiers the plan can use. A student can see other tiers in the menu, marked with the plan that unlocks them, but can't use them. |
 
