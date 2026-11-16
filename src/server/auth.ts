@@ -1,0 +1,111 @@
+/** Sign-in sessions: a random token in a cookie, stored hashed in the database. */
+import { db } from "./db";
+import { newToken, sha256 } from "./crypto";
+
+export const SESSION_COOKIE = "sid";
+const SESSION_DAYS = 30;
+
+export class HttpError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    public code?: string
+  ) {
+    super(message);
+  }
+}
+
+export interface UserRow {
+  id: string;
+  name: string;
+  email: string;
+  password_hash: string;
+  role: "student" | "admin";
+  status: "waiting" | "active" | "suspended";
+  plan_id: "basic" | "pro";
+  region: string;
+  level: string;
+  created_at: number;
+}
+
+function readCookie(request: Request, name: string) {
+  const header = request.headers.get("cookie") ?? "";
+  for (const part of header.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return null;
+}
+
+function cookieHeader(value: string, maxAgeSeconds: number) {
+  const secure = (process.env.COOKIE_SECURE ?? (process.env.NODE_ENV === "production" ? "true" : "false")) === "true";
+  return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure ? "; Secure" : ""}`;
+}
+
+/** Starts a session and returns the Set-Cookie value. */
+export function startSession(userId: string) {
+  const token = newToken();
+  const expires = Date.now() + SESSION_DAYS * 86_400_000;
+  db().prepare("DELETE FROM sessions WHERE expires_at < ?").run(Date.now());
+  db().prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(sha256(token), userId, expires);
+  return cookieHeader(token, SESSION_DAYS * 86_400);
+}
+
+/** Ends the session and returns a Set-Cookie value that clears the cookie. */
+export function endSession(request: Request) {
+  const token = readCookie(request, SESSION_COOKIE);
+  if (token) db().prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha256(token));
+  return cookieHeader("", 0);
+}
+
+export function endAllSessions(userId: string) {
+  db().prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+}
+
+export function currentUser(request: Request): UserRow | null {
+  const token = readCookie(request, SESSION_COOKIE);
+  if (!token) return null;
+  const row = db()
+    .prepare(
+      "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?"
+    )
+    .get(sha256(token), Date.now()) as UserRow | undefined;
+  return row ?? null;
+}
+
+export type Access = "public" | "signed-in" | "active" | "admin";
+
+/** Checks who is asking. Throws the right error if they aren't allowed. */
+export function requireAccess(request: Request, access: Access): UserRow | null {
+  if (access === "public") return currentUser(request);
+  const user = currentUser(request);
+  if (!user) throw new HttpError(401, "Please sign in.", "signed-out");
+  if (access === "signed-in") return user;
+  if (user.status === "waiting") throw new HttpError(403, "Your account is waiting for approval.", "waiting");
+  if (user.status === "suspended") throw new HttpError(403, "Your account has been suspended.", "suspended");
+  if (access === "admin" && user.role !== "admin") throw new HttpError(403, "This is for admins only.", "not-admin");
+  return user;
+}
+
+/* ---------- slowing down password guessing ---------- */
+
+const attempts = new Map<string, { count: number; resetAt: number }>();
+
+export function tooManyAttempts(key: string, max: number) {
+  const now = Date.now();
+  const entry = attempts.get(key);
+  if (!entry || entry.resetAt < now) return false;
+  return entry.count >= max;
+}
+
+export function recordAttempt(key: string, windowMs: number) {
+  const now = Date.now();
+  const entry = attempts.get(key);
+  if (!entry || entry.resetAt < now) attempts.set(key, { count: 1, resetAt: now + windowMs });
+  else entry.count += 1;
+  if (attempts.size > 5000) for (const [k, v] of attempts) if (v.resetAt < now) attempts.delete(k);
+}
+
+export function clientIp(request: Request) {
+  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+}

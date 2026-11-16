@@ -1,10 +1,12 @@
 "use client";
 
-import { ArrowLeft, ChartColumn, CreditCard, KeyRound, Layers, ScrollText, User, Users, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ChartColumn, CreditCard, KeyRound, Layers, LogOut, ScrollText, User, Users, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
+import useSWR from "swr";
 import { Brand } from "@/components/brand";
+import { getMe, keys, signOut } from "@/lib/api";
 import { cn } from "@/lib/cn";
 
 const NAV: Array<{ href: string; label: string; icon: LucideIcon }> = [
@@ -27,6 +29,7 @@ export function AdminSidebar() {
   useEffect(() => {
     activeRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [pathname]);
+  const { data: me } = useSWR(keys.me, getMe);
 
   return (
     <nav
@@ -35,6 +38,14 @@ export function AdminSidebar() {
     >
       <div className="flex min-h-11 items-center justify-between gap-2 pb-1 pl-2 md:pb-2">
         <Brand tag="Admin" />
+        <button
+          type="button"
+          aria-label="Sign out"
+          onClick={signOut}
+          className="flex size-11 items-center justify-center rounded-[10px] text-muted hover:bg-hover hover:text-ink md:hidden"
+        >
+          <LogOut size={18} aria-hidden="true" />
+        </button>
       </div>
 
       <div className="-mx-3 flex gap-1 overflow-x-auto px-3 pb-1 md:mx-0 md:flex-col md:overflow-visible md:px-0 md:pb-0">
@@ -65,7 +76,16 @@ export function AdminSidebar() {
         <span aria-hidden="true" className="flex size-[34px] items-center justify-center rounded-full bg-selected text-silver ring-1 ring-line-strong/60">
           <User size={18} />
         </span>
-        <span>[Admin name]</span>
+        <span className="min-w-0 flex-1 truncate">{me?.name ?? "…"}</span>
+        <button
+          type="button"
+          aria-label="Sign out"
+          title="Sign out"
+          onClick={signOut}
+          className="flex size-11 shrink-0 items-center justify-center rounded-[10px] text-muted hover:bg-hover hover:text-ink"
+        >
+          <LogOut size={18} aria-hidden="true" />
+        </button>
       </div>
     </nav>
   );

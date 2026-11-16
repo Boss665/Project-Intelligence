@@ -1,0 +1,227 @@
+/**
+ * Everything between "a student asked something" and "the AI answered":
+ * the access, tier and limit checks, the system prompt, the call to the
+ * gateway (or a provider), and the usage record.
+ */
+import { MAX_SYLLABUS_PROMPT_CHARS } from "@/lib/config";
+import { buildSystemPrompt } from "@/lib/prompts";
+import type { ChatMessage, Effort, Mode, Plan, PromptBlock, SpendSettings, Tier, TierId, TierSettings } from "@/lib/types";
+import { HttpError, type UserRow } from "./auth";
+import { decrypt } from "./crypto";
+import { db, getSetting, type StoredGateway } from "./db";
+import { startOf } from "./time";
+
+export function planOf(user: UserRow): Plan {
+  const plans = getSetting<Plan[]>("plans");
+  const plan = plans.find((p) => p.id === user.plan_id) ?? plans[0];
+  // Admins can try every tier, so they can test before students do.
+  return user.role === "admin" ? { ...plan, tiers: ["lite", "standard", "pro"] } : plan;
+}
+
+export function usedToday(userId: string) {
+  const row = db()
+    .prepare("SELECT COUNT(*) AS n FROM usage WHERE user_id = ? AND ok = 1 AND created_at >= ?")
+    .get(userId, startOf("today")) as { n: number };
+  return row.n;
+}
+
+function monthCost() {
+  const row = db()
+    .prepare("SELECT COALESCE(SUM(cost), 0) AS c FROM usage WHERE created_at >= ?")
+    .get(startOf("month")) as { c: number };
+  return row.c;
+}
+
+/* ---------- where requests can be sent ---------- */
+
+export interface Endpoint {
+  name: string;
+  baseUrl: string;
+  key: string;
+}
+
+/** Adds /v1 when an address is given without it, as most gateways expect. */
+export function apiBase(url: string) {
+  const trimmed = url.trim().replace(/\/+$/, "");
+  return /\/v\d+$/.test(trimmed) ? trimmed : `${trimmed}/v1`;
+}
+
+/** The gateway first, then each switched-on provider that has a key, in list order. */
+export function endpoints(): Endpoint[] {
+  const list: Endpoint[] = [];
+  const gateway = getSetting<StoredGateway>("gateway");
+  if (gateway.url && gateway.keyEnc) list.push({ name: "Gateway", baseUrl: apiBase(gateway.url), key: decrypt(gateway.keyEnc) });
+  const rows = db()
+    .prepare("SELECT name, base_url, key_enc FROM providers WHERE enabled = 1 AND key_enc IS NOT NULL AND base_url != '' ORDER BY position")
+    .all() as Array<{ name: string; base_url: string; key_enc: string }>;
+  for (const row of rows) list.push({ name: row.name || "Provider", baseUrl: apiBase(row.base_url), key: decrypt(row.key_enc) });
+  return gateway.autoFailover ? list : list.slice(0, 1);
+}
+
+interface WireMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+interface Completion {
+  text: string;
+  tokensIn: number;
+  tokensOut: number;
+}
+
+async function complete(endpoint: Endpoint, model: string, messages: WireMessage[], maxTokens?: number): Promise<Completion> {
+  const response = await fetch(`${endpoint.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${endpoint.key}` },
+    body: JSON.stringify({ model, messages, ...(maxTokens ? { max_tokens: maxTokens } : {}) }),
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => "")).slice(0, 300);
+    throw new Error(`HTTP ${response.status} ${detail}`);
+  }
+  const data = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
+  };
+  const content = data.choices?.[0]?.message?.content;
+  const text = (Array.isArray(content) ? content.map((part) => part.text ?? "").join("") : (content ?? "")).trim();
+  if (!text) throw new Error("Empty reply");
+  return { text, tokensIn: data.usage?.prompt_tokens ?? 0, tokensOut: data.usage?.completion_tokens ?? 0 };
+}
+
+/** A quick check that an address and key work, for the admin "Test" buttons. */
+export async function testEndpoint(baseUrl: string, key: string) {
+  const response = await fetch(`${apiBase(baseUrl)}/models`, {
+    headers: { authorization: `Bearer ${key}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? "the key was refused" : `it answered with error ${response.status}`);
+}
+
+/* ---------- the system prompt ---------- */
+
+function currentPrompt(block: PromptBlock) {
+  const row = db()
+    .prepare("SELECT text FROM prompt_versions WHERE block = ? AND current = 1 ORDER BY saved_at DESC LIMIT 1")
+    .get(block) as { text: string } | undefined;
+  return row?.text ?? "";
+}
+
+/** The student's saved syllabus text: for this subject, preferring their level; or all of it in open chat. */
+function syllabusText(userId: string, subject?: string, level?: string) {
+  const rows = db()
+    .prepare("SELECT name, subject, level, text FROM syllabus_docs WHERE user_id = ? AND text != '' ORDER BY created_at DESC")
+    .all(userId) as Array<{ name: string; subject: string; level: string; text: string }>;
+  let docs = subject ? rows.filter((r) => r.subject === subject) : rows;
+  if (level && docs.some((d) => d.level === level)) docs = docs.filter((d) => d.level === level);
+  if (docs.length === 0) return undefined;
+  const share = Math.floor(MAX_SYLLABUS_PROMPT_CHARS / docs.length);
+  return docs.map((d) => `[${d.name} · ${d.subject} · ${d.level}]\n${d.text.slice(0, share)}`).join("\n\n");
+}
+
+/** The full system prompt for one request, built by the same function as the admin preview. */
+function systemPrompt(user: UserRow, tier: TierId, input: GenerateInput) {
+  const level = input.level || user.level || "Not set";
+  const blocks: Partial<Record<PromptBlock, string>> = {};
+  for (const block of ["shared", tier] as const) {
+    const text = currentPrompt(block);
+    if (text.trim()) blocks[block] = text;
+  }
+  return buildSystemPrompt(
+    {
+      tier,
+      mode: input.mode,
+      subject: input.subject,
+      level,
+      effort: input.effort,
+      syllabusText: syllabusText(user.id, input.subject, level),
+      instructions: input.instructions,
+    },
+    blocks
+  );
+}
+
+/* ---------- one AI reply, start to finish ---------- */
+
+export interface GenerateInput {
+  mode: Mode;
+  /** Leave out to use the default tier (or the best one the plan allows). */
+  tier?: TierId;
+  effort?: Effort;
+  subject?: string;
+  level?: string;
+  /** Extra instructions for this request, such as the output format. */
+  instructions?: string;
+  messages: Array<Pick<ChatMessage, "role" | "text">>;
+}
+
+function pickTier(user: UserRow, wanted?: TierId): Tier {
+  const settings = getSetting<TierSettings>("tiers");
+  const plan = planOf(user);
+  const usable = settings.tiers.filter((t) => t.enabled && plan.tiers.includes(t.id));
+  if (wanted) {
+    const tier = settings.tiers.find((t) => t.id === wanted);
+    if (!tier || !tier.enabled) throw new HttpError(400, "That AI mode is switched off right now. Pick another one.");
+    if (!plan.tiers.includes(tier.id)) throw new HttpError(403, `Your plan doesn't include ${tier.name}. You can switch plans on the Plans page.`);
+    return tier;
+  }
+  const tier = usable.find((t) => t.id === settings.defaultTier) ?? usable[0];
+  if (!tier) throw new HttpError(403, "Your plan has no AI modes switched on yet. Ask your admin.");
+  return tier;
+}
+
+export async function generate(user: UserRow, input: GenerateInput): Promise<string> {
+  const tier = pickTier(user, input.tier);
+  if (!tier.modelId.trim()) throw new HttpError(503, `${tier.name} isn't set up yet. Ask your admin to choose its model.`);
+
+  const plan = planOf(user);
+  if (usedToday(user.id) >= plan.dailyMessages) {
+    throw new HttpError(429, "You've reached today's message limit. It resets at midnight.");
+  }
+  const spend = getSetting<SpendSettings>("spend");
+  const monthlyLimit = Number(spend.monthlyLimit);
+  if (spend.blockAtLimit && monthlyLimit > 0 && monthCost() >= monthlyLimit) {
+    throw new HttpError(503, "The app has reached its limit for this month. Please try again later or tell your admin.");
+  }
+
+  const chain = endpoints();
+  if (chain.length === 0) throw new HttpError(503, "The AI isn't connected yet. Ask your admin to add a gateway or provider key.");
+
+  const messages: WireMessage[] = [
+    { role: "system", content: systemPrompt(user, tier.id, input) },
+    ...input.messages.slice(-40).map((m) => ({ role: m.role, content: m.text.slice(0, 20_000) })),
+  ];
+  const maxTokens = Number.parseInt(tier.maxReplyTokens, 10);
+  const record = db().prepare(
+    "INSERT INTO usage (user_id, mode, tier, model, provider, tokens_in, tokens_out, cost, ok, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  );
+
+  for (const endpoint of chain) {
+    try {
+      const reply = await complete(endpoint, tier.modelId.trim(), messages, maxTokens > 0 ? maxTokens : undefined);
+      const cost =
+        (reply.tokensIn * (Number(tier.inputPricePerM) || 0) + reply.tokensOut * (Number(tier.outputPricePerM) || 0)) / 1_000_000;
+      record.run(user.id, input.mode, tier.id, tier.modelId.trim(), endpoint.name, reply.tokensIn, reply.tokensOut, cost, 1, Date.now());
+      return reply.text;
+    } catch (error) {
+      console.error(`[ai] ${endpoint.name} failed:`, error instanceof Error ? error.message : error);
+      record.run(user.id, input.mode, tier.id, tier.modelId.trim(), endpoint.name, 0, 0, 0, 0, Date.now());
+    }
+  }
+  throw new HttpError(502, "The AI couldn't answer just now. Please try again in a moment.");
+}
+
+/** Pulls the JSON object out of a reply, even if the model wrapped it in other text. */
+export function parseJsonReply<T>(text: string): T {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try {
+      return JSON.parse(text.slice(start, end + 1)) as T;
+    } catch {
+      /* fall through */
+    }
+  }
+  throw new HttpError(502, "The AI's answer came back in the wrong shape. Please try again.");
+}

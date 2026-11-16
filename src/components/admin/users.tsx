@@ -39,9 +39,14 @@ export function UsersScreen() {
 
   async function run(id: string, action: () => Promise<void>, refresh: string[]) {
     setBusyId(id);
-    await action();
-    await Promise.all(refresh.map((key) => mutate(key)));
-    setBusyId(null);
+    try {
+      await action();
+      await Promise.all(refresh.map((key) => mutate(key)));
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setBusyId(null);
+    }
   }
 
 
@@ -59,7 +64,7 @@ export function UsersScreen() {
         {pending.data && pending.data.length > 0 && (
           <List>
             {pending.data.map((r) => (
-              <ListRow key={r.id} title={r.name} meta={`${r.email} · Requested ${r.requestedOn}`}>
+              <ListRow key={r.id} title={r.name} meta={`${r.email} · ${r.level || "Level not set"} · Requested ${r.requestedOn}`}>
                 <Button
                   variant="primary"
                   disabled={busyId === r.id}
@@ -98,11 +103,12 @@ export function UsersScreen() {
         {shown && shown.length === 0 && <EmptyState>{q ? "No students match that search." : "No students yet."}</EmptyState>}
         {shown && shown.length > 0 && (
           <div className="relative overflow-x-auto rounded-xl border border-line bg-panel">
-            <table className="stack-table w-full border-collapse text-left text-sm md:min-w-[760px]">
+            <table className="stack-table w-full border-collapse text-left text-sm md:min-w-[860px]">
               <thead>
                 <tr className="text-xs text-muted">
                   <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Name</th>
                   <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Email</th>
+                  <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Level</th>
                   <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Plan</th>
                   <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Status</th>
                   <th scope="col" className="border-b border-line px-4 py-2.5 font-medium">Joined</th>
@@ -118,6 +124,7 @@ export function UsersScreen() {
                     <tr key={s.id} className="border-b border-hover last:border-b-0">
                       <td className="stack-title px-4 py-2 font-medium whitespace-nowrap">{s.name}</td>
                       <td data-label="Email" className="min-w-0 px-4 py-2 break-all text-muted">{s.email}</td>
+                      <td data-label="Level" className="px-4 py-2 whitespace-nowrap">{s.level || "Not set"}</td>
                       <td data-label="Plan" className="px-4 py-2">
                         <select
                           aria-label={`Plan for ${s.name}`}

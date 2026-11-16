@@ -29,10 +29,15 @@ export function ProjectsScreen() {
     event.preventDefault();
     if (!name.trim()) return;
     setSaving(true);
-    await createProject(name);
-    await mutate(keys.projects);
-    setName("");
-    setSaving(false);
+    try {
+      await createProject(name);
+      await mutate(keys.projects);
+      setName("");
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (

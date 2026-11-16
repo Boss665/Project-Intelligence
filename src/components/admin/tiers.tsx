@@ -48,11 +48,16 @@ function TiersForm({ initial, initialPlans }: { initial: TierSettings; initialPl
 
   async function save() {
     setSaving(true);
-    await Promise.all([
-      mutate(keys.tiers, saveTierSettings(settings), { revalidate: false }),
-      mutate(keys.plans, savePlans(plans), { revalidate: false }),
-    ]);
-    setSaving(false);
+    try {
+      await Promise.all([
+        mutate(keys.tiers, saveTierSettings(settings), { revalidate: false }),
+        mutate(keys.plans, savePlans(plans), { revalidate: false }),
+      ]);
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setSaving(false);
+    }
   }
 
   const tierOptions = settings.tiers.map((t) => ({ value: t.id, label: t.name }));

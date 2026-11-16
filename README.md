@@ -2,18 +2,24 @@
 
 The front end for a student AI study app: a chat home screen, Study, Worksheets, Tutoring, Syllabus, Projects and Plans for students, and an admin panel for access, providers and API keys, AI tiers, system prompts, plans and usage.
 
-Every screen works now on **sample data held in the browser**, so you can click through the whole app before the backend exists. Changes reset when the page reloads.
+The app has its own server built in: sign-up with admin approval, a database, and the calls to your AI gateway. Nothing is sample data any more.
 
 ## Run it
 
-You need [Node.js](https://nodejs.org/) 20.9 or newer.
+You need [Node.js](https://nodejs.org/) 22.13 or newer.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Then open http://localhost:3000. The admin panel is at http://localhost:3000/admin.
+Set an admin sign-in first, then start it:
+
+```bash
+ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='a-long-password' npm run dev
+```
+
+Then open http://localhost:3000 and sign in. Data is kept in a `data/` folder (ignored by git).
 
 To put it on the VPS, follow [DEPLOY.md](DEPLOY.md).
 
@@ -29,6 +35,8 @@ Other commands:
 
 | Address | Screen |
 | --- | --- |
+| `/login`, `/signup` | Sign in, or ask for an account |
+| `/pending` | Shown until an admin approves the account |
 | `/` | Home: chat with the AI, with Model (Lite, Standard, Pro) and Effort pickers |
 | `/study` | Turn notes into flashcards or quizzes |
 | `/worksheets` | Make practice sheets by subject, level and topic |
@@ -42,8 +50,6 @@ Other commands:
 | `/admin/prompts` | Edit the shared rules and each tier's prompt, with version history |
 | `/admin/plans` | Plan prices, daily caps and included tiers; promo codes |
 | `/admin/usage` | Usage and estimated cost by tier, provider, plan and student; spend limit |
-
-Sample promo codes to try on the Plans page: `SAMPLE10` works, `PILOT50` is used up.
 
 ## Where things live
 
@@ -59,48 +65,58 @@ src/
     student/            Student screens
     admin/              Admin screens
   lib/
-    api.ts              The only place screens get data from (see below)
+    api.ts              The only place screens get data from: calls /api
     types.ts            The shape of every piece of data
-    sample-data.ts      The made-up data used for now
     config.ts           App name, subjects, school levels, region, limits
     prompts.ts          The AI's system prompt and how it's assembled
+  server/               Runs on the server only
+    routes.ts           Every /api address and who may call it
+    ai.ts               Checks, system prompt, gateway call, usage record
+    auth.ts             Sign-in sessions
+    db.ts               The database (SQLite) and its tables
+    crypto.ts           Password hashing and API key encryption
+    extract.ts          Reads text from uploaded PDF, Word and text files
+  proxy.ts              Sends signed-out visitors to /login
 ```
 
 To rename the app, change `APP_NAME` in `src/lib/config.ts`. To change colours, edit the tokens at the top of `src/app/globals.css`. [DESIGN.md](DESIGN.md) explains the look (midnight black, silver and one green signal) and when to use each colour.
 
-## Connecting the real backend
+## How the server works
 
-Every screen reads and writes data only through the functions in `src/lib/api.ts`. Right now they change sample data in the browser. To go live:
+- **Accounts.** Students sign up and wait; an admin approves them under Users & access. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
+- **Every message is checked on the server** before anything is sent to a provider: signed in, approved, plan includes the tier, under the daily cap, under the monthly spend limit.
+- **Where requests go.** The gateway first, then each switched-on provider that has a key, in list order. Turning off "Switch providers automatically" uses only the first.
+- **Keys.** Gateway and provider keys are stored encrypted and never sent back to the browser. The encryption secret is `APP_SECRET` if set, otherwise a file in the data folder.
+- **Usage.** Each AI reply writes one record (student, tier, model, provider, tokens, estimated cost). The Usage screen and the limits read those records.
+- **Data.** One SQLite file plus uploaded files, in `DATA_DIR` (`./data`, or `/data` in Docker). Home-screen chats are not stored; study sets, worksheets, tutoring sessions and syllabus files are.
 
-1. Build the server side: sign-in, the database and the calls to your NewAPI gateway. Next.js route handlers (`src/app/api/.../route.ts`) can hold this in the same project.
-2. Replace the body of each function in `src/lib/api.ts` with a call to that server, returning the same shape as in `src/lib/types.ts`.
-3. Delete `src/lib/sample-data.ts` and the "Sample data" banner in `src/app/admin/layout.tsx`.
+Settings the server reads:
 
-The screens don't need to change.
+| Setting | What it does |
+| --- | --- |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Creates the admin account, and resets its password on each start |
+| `ADMIN_NAME` | Name shown for the admin (default "Admin") |
+| `DATA_DIR` | Where the database and files are kept |
+| `APP_SECRET` | Secret used to encrypt saved API keys (optional) |
+| `APP_TIMEZONE` | Time zone for "today" and the daily cap (default `Asia/Singapore`) |
 
 ### The AI's system prompt
 
-The prompt lives in `src/lib/prompts.ts`, not in the sample data, so it stays when you delete `sample-data.ts`. For each message the server should call:
+The prompt the app ships with is in `src/lib/prompts.ts`. The server fills the database with it the first time it starts; after that the admin edits it on the System prompts screen. For each message the server calls `buildSystemPrompt()`, which joins the shared rules, the tier block (Lite, Standard or Pro) and a session line with the mode, subject, level, effort and the student's syllabus (trimmed to 1,000 words). The admin preview uses the same function, so what you see there is what the AI gets.
 
-```ts
-buildSystemPrompt(
-  { tier, mode, subject, level: student.level, syllabusText },
-  currentPromptBlocks, // the admin's saved version of each block from the database
-);
-```
+### Not built yet
 
-It joins the shared rules, the tier block (Lite, Standard or Pro) and a session line with the mode, subject, level and the student's syllabus (trimmed to 1,500 words). Any block the database doesn't have yet falls back to `DEFAULT_PROMPTS`. The admin System prompts screen uses the same function for its preview, so what you see there is what the AI gets.
-
-### Before anyone else uses it
-
-- **Protect `/admin`.** There is no sign-in yet, so anyone with the address can open the admin panel. Add an admin login (ideally with a second step such as an authenticator code) before the app is on the internet.
-- **Keep API keys on the server.** The admin screens send a new key once and then show only its last 4 characters. The server must store keys securely and never send them back to the browser.
-- **Enforce limits on the server.** The plan, tier and daily-cap checks shown in the app must also run on the server, so they can't be bypassed.
+- **Payments.** Plans are switched by the admin; promo codes are recorded but nothing is billed.
+- **Streaming.** A reply appears when it is complete, not word by word.
+- **Files in chat.** The home chat doesn't take attachments. Study sets and the Syllabus screen do. Old `.doc` files are saved but their text isn't read; PDF, `.docx` and text files are.
+- **A second sign-in step for admins.** Until then, keep the Caddy password on `/admin` (see DEPLOY.md).
+- **Spend alerts.** The monthly limit blocks new messages when reached, but no alert is sent at the alert level.
+- **Password reset for students.** An admin can remove the account so the student signs up again.
 
 ## Placeholders to fill in
 
-Bracketed values such as `[Level 1]` and `[Private provider 1]` are placeholders. Most are in `src/lib/config.ts` and `src/lib/sample-data.ts`; AI tier prices and model IDs are entered in the admin panel. The app name is set in `APP_NAME` and the plan prices (S$5 and S$10 a month before GST) in `src/lib/sample-data.ts` until the backend stores them.
+A few values are still placeholders, such as the subject list in `src/lib/config.ts`. AI model IDs and prices per million tokens are entered in the admin panel.
 
 ## Built with
 
-[Next.js](https://nextjs.org/) 16, React 19, Tailwind CSS 4, [SWR](https://swr.vercel.app/) for data loading, [Lucide](https://lucide.dev/) icons, and the Inter and Archivo fonts (self-hosted through Fontsource).
+[Next.js](https://nextjs.org/) 16, React 19, Tailwind CSS 4, [SWR](https://swr.vercel.app/) for data loading, SQLite (built into Node.js) for storage, [Lucide](https://lucide.dev/) icons, and the Inter and Archivo fonts (self-hosted through Fontsource).

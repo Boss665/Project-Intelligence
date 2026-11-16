@@ -1,0 +1,157 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState, type FormEvent } from "react";
+import useSWR from "swr";
+import { Button, Card, ErrorNote } from "@/components/ui/core";
+import { Field, Input } from "@/components/ui/form";
+import { LevelPicker } from "@/components/ui/level-picker";
+import { getSession, go, signIn, signOut, signUp, type SessionInfo } from "@/lib/api";
+
+/** Where someone belongs once the server knows who they are. */
+function homeFor(session: SessionInfo) {
+  if (session.status !== "active") return "/pending";
+  return session.role === "admin" ? "/admin" : "/";
+}
+
+const linkClass = "font-medium text-ink underline underline-offset-4";
+
+export function SignInForm() {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setProblem("");
+    try {
+      go(homeFor(await signIn({ email, password })));
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : "Couldn't sign in. Try again.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <h1 className="font-display text-2xl font-semibold">Sign in</h1>
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <Field label="Email">
+          <Input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <Field label="Password">
+          <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        </Field>
+        {problem && <ErrorNote>{problem}</ErrorNote>}
+        <Button type="submit" variant="primary" disabled={busy}>
+          {busy ? "Signing in…" : "Sign in"}
+        </Button>
+      </form>
+      <p className="text-[14px] text-muted">
+        New here?{" "}
+        <Link href="/signup" className={linkClass}>
+          Ask for an account
+        </Link>
+      </p>
+    </Card>
+  );
+}
+
+export function SignUpForm() {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [level, setLevel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!level) {
+      setProblem("Pick your school level: tap Primary, Secondary or JC, then your year.");
+      return;
+    }
+    setBusy(true);
+    setProblem("");
+    try {
+      go(homeFor(await signUp({ name, email, password, level })));
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : "Couldn't sign up. Try again.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <div className="flex flex-col gap-1.5">
+        <h1 className="font-display text-2xl font-semibold">Ask for an account</h1>
+        <p className="text-[14px] text-muted">An admin approves each sign-up before you can start.</p>
+      </div>
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <Field label="Your name">
+          <Input autoComplete="name" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field label="Email">
+          <Input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <LevelPicker label="Your school level" value={level} onChange={setLevel} />
+        <Field label="Password" hint="At least 8 characters">
+          <Input
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={8}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </Field>
+        {problem && <ErrorNote>{problem}</ErrorNote>}
+        <Button type="submit" variant="primary" disabled={busy}>
+          {busy ? "Sending…" : "Sign up"}
+        </Button>
+      </form>
+      <p className="text-[14px] text-muted">
+        Already have an account?{" "}
+        <Link href="/login" className={linkClass}>
+          Sign in
+        </Link>
+      </p>
+    </Card>
+  );
+}
+
+export function PendingNotice() {
+  const { data: session, isValidating: checking, mutate } = useSWR("session", getSession);
+
+  useEffect(() => {
+    if (!session) return;
+    if (!session.signedIn) go("/login");
+    else if (session.status === "active") go(homeFor(session));
+  }, [session]);
+
+  const suspended = session?.status === "suspended";
+  return (
+    <Card>
+      <h1 className="font-display text-2xl font-semibold">
+        {!session ? "One moment…" : suspended ? "Your account is paused" : "Waiting for approval"}
+      </h1>
+      {session && (
+        <p className="text-muted">
+          {suspended
+            ? "An admin has paused this account. Get in touch with them if you think that's a mistake."
+            : `Thanks${session.name ? `, ${session.name}` : ""}. An admin needs to approve your account before you can start. Check back soon.`}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-3">
+        {!suspended && (
+          <Button variant="primary" onClick={() => mutate()} disabled={checking}>
+            {checking ? "Checking…" : "Check again"}
+          </Button>
+        )}
+        <Button onClick={signOut}>Sign out</Button>
+      </div>
+    </Card>
+  );
+}
