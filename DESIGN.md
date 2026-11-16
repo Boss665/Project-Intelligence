@@ -53,6 +53,10 @@ A meter turns amber (`warn-ink`) once it passes 90%.
 - **Tables stack into rows on phones** so no value or button is hidden off-screen. Add `stack-table` to the `<table>` (and move any `min-w-[…]` behind `md:`), then mark the cells: `stack-title` on the row's name, `data-label="…"` on each value, `stack-actions` on the buttons cell. Used on Users, Promo codes and the Usage tables.
 - Usage stats sit two per row on phones and four per row on wide screens.
 
+## Picking a school level
+
+Use `LevelPicker` (in `src/components/ui/level-picker.tsx`) wherever a level is chosen. It shows Primary, Secondary and JC; picking one reveals that stage's levels (P1–P6, Sec 1–5, JC 1–2) on one line of equal-width buttons. It starts on the student's saved level.
+
 ## Shape, depth and motion
 
 - Corners: 10px for controls, 12px for rows, 16px for cards, full round for the composer, pickers and tags.

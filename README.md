@@ -62,7 +62,8 @@ src/
     api.ts              The only place screens get data from (see below)
     types.ts            The shape of every piece of data
     sample-data.ts      The made-up data used for now
-    config.ts           App name, subjects, levels, regions, limits
+    config.ts           App name, subjects, school levels, region, limits
+    prompts.ts          The AI's system prompt and how it's assembled
 ```
 
 To rename the app, change `APP_NAME` in `src/lib/config.ts`. To change colours, edit the tokens at the top of `src/app/globals.css`. [DESIGN.md](DESIGN.md) explains the look (midnight black, silver and one green signal) and when to use each colour.
@@ -76,6 +77,19 @@ Every screen reads and writes data only through the functions in `src/lib/api.ts
 3. Delete `src/lib/sample-data.ts` and the "Sample data" banner in `src/app/admin/layout.tsx`.
 
 The screens don't need to change.
+
+### The AI's system prompt
+
+The prompt lives in `src/lib/prompts.ts`, not in the sample data, so it stays when you delete `sample-data.ts`. For each message the server should call:
+
+```ts
+buildSystemPrompt(
+  { tier, mode, subject, level: student.level, syllabusText },
+  currentPromptBlocks, // the admin's saved version of each block from the database
+);
+```
+
+It joins the shared rules, the tier block (Lite, Standard or Pro) and a session line with the mode, subject, level and the student's syllabus (trimmed to 1,500 words). Any block the database doesn't have yet falls back to `DEFAULT_PROMPTS`. The admin System prompts screen uses the same function for its preview, so what you see there is what the AI gets.
 
 ### Before anyone else uses it
 

@@ -19,8 +19,9 @@ import {
   StatusNote,
 } from "@/components/ui/core";
 import { Field, Select } from "@/components/ui/form";
-import { addSyllabusDoc, keys, listSyllabus, removeSyllabusDoc } from "@/lib/api";
-import { LEVELS, MAX_SYLLABUS_DOCS, SUBJECTS, SYLLABUS_FILE_TYPES } from "@/lib/config";
+import { addSyllabusDoc, getMe, keys, listSyllabus, removeSyllabusDoc } from "@/lib/api";
+import { MAX_SYLLABUS_DOCS, SUBJECTS, SYLLABUS_FILE_TYPES } from "@/lib/config";
+import { LevelPicker } from "@/components/ui/level-picker";
 import { cn } from "@/lib/cn";
 
 const MAX_MB = 20;
@@ -29,7 +30,9 @@ export function SyllabusScreen() {
   const { data: docs, error, isLoading } = useSWR(keys.syllabus, listSyllabus);
   const { mutate } = useSWRConfig();
   const [subject, setSubject] = useState(SUBJECTS[0]);
-  const [level, setLevel] = useState(LEVELS[0]);
+  const { data: me } = useSWR(keys.me, getMe);
+  const [pickedLevel, setLevel] = useState<string | null>(null);
+  const level = pickedLevel ?? me?.level ?? "Secondary 1";
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState<{ text: string; bad?: boolean }>({ text: "" });
@@ -72,14 +75,10 @@ export function SyllabusScreen() {
 
       <Card>
         <CardTitle>Add a document</CardTitle>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-4">
-          <Field label="Subject">
-            <Select options={SUBJECTS} value={subject} onChange={(e) => setSubject(e.target.value)} />
-          </Field>
-          <Field label="Level">
-            <Select options={LEVELS} value={level} onChange={(e) => setLevel(e.target.value)} />
-          </Field>
-        </div>
+        <LevelPicker value={level} onChange={setLevel} />
+        <Field label="Subject" className="max-w-[360px]">
+          <Select options={SUBJECTS} value={subject} onChange={(e) => setSubject(e.target.value)} />
+        </Field>
         <div
           onDragOver={(e) => {
             e.preventDefault();

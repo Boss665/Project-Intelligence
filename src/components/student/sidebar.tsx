@@ -103,7 +103,7 @@ export function StudentSidebar() {
           className={cn(rowClass, "pl-[42px] text-sm")}
         >
           <Globe size={16} className="text-muted" aria-hidden="true" />
-          <span className="flex-1">Region selection</span>
+          <span className="flex-1">Region &amp; level</span>
           <ChevronRight size={16} className="text-muted" aria-hidden="true" />
         </button>
       )}
@@ -251,7 +251,11 @@ function UserRow() {
       </span>
       <span className="flex min-w-0 flex-col">
         <span className="truncate">{me?.name ?? "…"}</span>
-        {plan && <span className="text-xs font-normal text-muted">{plan.name} plan</span>}
+        {plan && (
+          <span className="truncate text-xs font-normal text-muted">
+            {plan.name} plan{me?.level ? ` · ${me.level}` : ""}
+          </span>
+        )}
       </span>
     </div>
   );

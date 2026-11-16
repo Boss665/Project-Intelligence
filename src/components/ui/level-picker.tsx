@@ -1,0 +1,49 @@
+"use client";
+
+import { SCHOOL_STAGES, stageOfLevel, type SchoolStageId } from "@/lib/config";
+import { Segmented } from "./form";
+
+/**
+ * Pick a school stage (Primary, Secondary, JC), then a level in it.
+ * Choosing a stage shows its levels and selects the first one, so the
+ * value is always a real level such as "Secondary 3".
+ */
+export function LevelPicker({
+  label = "Level",
+  value,
+  onChange,
+}: {
+  label?: string;
+  value: string;
+  onChange: (level: string) => void;
+}) {
+  const stageId = stageOfLevel(value);
+  const stage = SCHOOL_STAGES.find((s) => s.id === stageId) ?? SCHOOL_STAGES[0];
+
+  return (
+    <div role="group" aria-label={label} className="flex flex-col items-start gap-2">
+      <span className="text-[13px] text-muted">{label}</span>
+      <Segmented<SchoolStageId>
+        label="School stage"
+        hideLabel
+        options={SCHOOL_STAGES.map((s) => ({ value: s.id, label: s.label }))}
+        value={stageId}
+        onChange={(id) => {
+          if (id === stageId) return;
+          const next = SCHOOL_STAGES.find((s) => s.id === id);
+          if (next) onChange(next.levels[0].name);
+        }}
+      />
+      <div key={stage.id} className="reveal-down w-full max-w-[400px]">
+        <Segmented
+          equal
+          label={`${stage.label} level`}
+          hideLabel
+          options={stage.levels.map((l) => ({ value: l.name, label: l.short }))}
+          value={value}
+          onChange={onChange}
+        />
+      </div>
+    </div>
+  );
+}

@@ -17,8 +17,9 @@ import {
   Section,
 } from "@/components/ui/core";
 import { Field, Input, Segmented, Select, SwitchRow } from "@/components/ui/form";
-import { createWorksheet, keys, listWorksheets } from "@/lib/api";
-import { LEVELS, SUBJECTS } from "@/lib/config";
+import { LevelPicker } from "@/components/ui/level-picker";
+import { createWorksheet, getMe, keys, listWorksheets } from "@/lib/api";
+import { SUBJECTS } from "@/lib/config";
 import type { Worksheet } from "@/lib/types";
 
 const COUNTS = [
@@ -47,7 +48,9 @@ export function WorksheetsScreen() {
   const { data: sheets, error, isLoading } = useSWR(keys.worksheets, listWorksheets);
   const { mutate } = useSWRConfig();
   const [subject, setSubject] = useState(SUBJECTS[0]);
-  const [level, setLevel] = useState(LEVELS[0]);
+  const { data: me } = useSWR(keys.me, getMe);
+  const [pickedLevel, setLevel] = useState<string | null>(null);
+  const level = pickedLevel ?? me?.level ?? "Secondary 1";
   const [topic, setTopic] = useState("");
   const [count, setCount] = useState<(typeof COUNTS)[number]["value"]>("10");
   const [answerKey, setAnswerKey] = useState(true);
@@ -69,12 +72,10 @@ export function WorksheetsScreen() {
 
       <Card>
         <CardTitle>New worksheet</CardTitle>
+        <LevelPicker value={level} onChange={setLevel} />
         <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
           <Field label="Subject">
             <Select options={SUBJECTS} value={subject} onChange={(e) => setSubject(e.target.value)} />
-          </Field>
-          <Field label="Level">
-            <Select options={LEVELS} value={level} onChange={(e) => setLevel(e.target.value)} />
           </Field>
           <Field label="Topic">
             <Input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="e.g. Fractions" />

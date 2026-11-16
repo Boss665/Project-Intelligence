@@ -13,5 +13,38 @@ export const MAX_SYLLABUS_DOCS = 10;
 export const SYLLABUS_FILE_TYPES = ".pdf,.doc,.docx,.txt";
 
 export const SUBJECTS = ["Mathematics", "Science", "English", "[Your subject]"];
-export const LEVELS = ["[Level 1]", "[Level 2]", "[Level 3]"];
-export const REGIONS = ["Singapore", "[Region 2]", "[Region 3]"];
+/** Regions students can pick. Singapore only for now. */
+export const REGIONS = ["Singapore"];
+
+/**
+ * School stages and their levels. Students pick a stage, then a level.
+ * `short` is the label on the level buttons; the full name is what's saved
+ * and what the AI sees.
+ */
+export const SCHOOL_STAGES = [
+  {
+    id: "primary",
+    label: "Primary",
+    levels: [1, 2, 3, 4, 5, 6].map((n) => ({ name: `Primary ${n}`, short: `P${n}` })),
+  },
+  {
+    id: "secondary",
+    label: "Secondary",
+    levels: [1, 2, 3, 4, 5].map((n) => ({ name: `Secondary ${n}`, short: `Sec ${n}` })),
+  },
+  {
+    id: "jc",
+    label: "JC",
+    levels: [1, 2].map((n) => ({ name: `JC ${n}`, short: `JC ${n}` })),
+  },
+] as const;
+
+export type SchoolStageId = (typeof SCHOOL_STAGES)[number]["id"];
+
+/** Every level, in order: Primary 1 … JC 2. */
+export const LEVELS: string[] = SCHOOL_STAGES.flatMap((stage) => stage.levels.map((level) => level.name));
+
+/** The stage a level belongs to, e.g. "Secondary 3" → secondary. */
+export function stageOfLevel(level: string): SchoolStageId {
+  return SCHOOL_STAGES.find((stage) => stage.levels.some((l) => l.name === level))?.id ?? "secondary";
+}
