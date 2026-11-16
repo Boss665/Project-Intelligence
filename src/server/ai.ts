@@ -5,9 +5,9 @@
  */
 import { MAX_SYLLABUS_PROMPT_CHARS } from "@/lib/config";
 import { multiplierOf } from "@/lib/limits";
-import { buildSystemPrompt } from "@/lib/prompts";
+import { buildSystemPrompt, stageBlockFor } from "@/lib/prompts";
 import type { ChatMessage, Effort, Mode, Plan, PromptBlock, SpendSettings, Tier, TierId, TierSettings } from "@/lib/types";
-import { HttpError, type UserRow } from "./auth";
+import { HttpError, readProfile, type UserRow } from "./auth";
 import { decrypt } from "./crypto";
 import { db, getSetting, type StoredGateway } from "./db";
 import { checkLimits } from "./limits";
@@ -119,7 +119,8 @@ function syllabusText(userId: string, subject?: string, level?: string) {
 function systemPrompt(user: UserRow, tier: TierId, input: GenerateInput) {
   const level = input.level || user.level || "Not set";
   const blocks: Partial<Record<PromptBlock, string>> = {};
-  for (const block of ["shared", tier] as const) {
+  const stageBlock = stageBlockFor(input.mode, level);
+  for (const block of ["shared", tier, ...(stageBlock ? [stageBlock] : [])] as PromptBlock[]) {
     const text = currentPrompt(block);
     if (text.trim()) blocks[block] = text;
   }
@@ -132,6 +133,7 @@ function systemPrompt(user: UserRow, tier: TierId, input: GenerateInput) {
       effort: input.effort,
       syllabusText: syllabusText(user.id, input.subject, level),
       instructions: input.instructions,
+      profile: readProfile(user),
     },
     blocks
   );

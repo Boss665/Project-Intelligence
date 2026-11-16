@@ -7,7 +7,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DEFAULT_MULTIPLIERS } from "@/lib/limits";
-import { DEFAULT_PROMPTS } from "@/lib/prompts";
+import { DEFAULT_PROMPTS, PROMPT_BLOCKS } from "@/lib/prompts";
 import type { Plan, SpendSettings, TierId, TierSettings } from "@/lib/types";
 import { hashPassword, newId } from "./crypto";
 
@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS users (
   plan_id TEXT NOT NULL DEFAULT 'basic',
   region TEXT NOT NULL DEFAULT 'Singapore',
   level TEXT NOT NULL DEFAULT '',
+  profile TEXT NOT NULL DEFAULT '{}',
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -174,6 +175,9 @@ function upgrade(conn: DatabaseSync) {
   if (!columns.some((c) => c.name === "level")) {
     conn.exec("ALTER TABLE users ADD COLUMN level TEXT NOT NULL DEFAULT ''");
   }
+  if (!columns.some((c) => c.name === "profile")) {
+    conn.exec("ALTER TABLE users ADD COLUMN profile TEXT NOT NULL DEFAULT '{}'");
+  }
   // Singapore is the only region for now.
   conn.exec("UPDATE users SET region = 'Singapore' WHERE region = ''");
 
@@ -203,6 +207,18 @@ function upgrade(conn: DatabaseSync) {
       conn
         .prepare("INSERT INTO prompt_versions (id, block, text, saved_at, saved_by, current) VALUES (?, ?, ?, ?, 'Default', 1)")
         .run(newId("v"), block, DEFAULT_PROMPTS[block], now);
+    }
+  }
+
+  // Add any prompt block that's new in this version (e.g. the primary blocks), with its default text.
+  if (conn.prepare("SELECT 1 FROM prompt_versions LIMIT 1").get()) {
+    for (const block of PROMPT_BLOCKS) {
+      const has = conn.prepare("SELECT 1 FROM prompt_versions WHERE block = ? LIMIT 1").get(block);
+      if (!has) {
+        conn
+          .prepare("INSERT INTO prompt_versions (id, block, text, saved_at, saved_by, current) VALUES (?, ?, ?, ?, 'Default', 1)")
+          .run(newId("v"), block, DEFAULT_PROMPTS[block], now);
+      }
     }
   }
 
@@ -266,7 +282,7 @@ function seed(conn: DatabaseSync) {
     const insert = conn.prepare(
       "INSERT INTO prompt_versions (id, block, text, saved_at, saved_by, current) VALUES (?, ?, ?, ?, 'Default', 1)"
     );
-    for (const block of ["shared", "lite", "standard", "pro"] as const) {
+    for (const block of PROMPT_BLOCKS) {
       insert.run(newId("v"), block, DEFAULT_PROMPTS[block], now);
     }
   }

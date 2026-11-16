@@ -1,5 +1,6 @@
 /** Sign-in sessions: a random token in a cookie, stored hashed in the database. */
-import type { PlanId } from "@/lib/types";
+import { cleanProfile } from "@/lib/profile";
+import type { PlanId, StudentProfile } from "@/lib/types";
 import { db } from "./db";
 import { newToken, sha256 } from "./crypto";
 
@@ -26,7 +27,18 @@ export interface UserRow {
   plan_id: PlanId;
   region: string;
   level: string;
+  /** JSON of the student's StudentProfile. */
+  profile: string;
   created_at: number;
+}
+
+/** The student's saved profile, cleaned; an empty profile if none is saved or it can't be read. */
+export function readProfile(user: Pick<UserRow, "profile">): StudentProfile {
+  try {
+    return cleanProfile(JSON.parse(user.profile || "{}"));
+  } catch {
+    return cleanProfile({});
+  }
 }
 
 function readCookie(request: Request, name: string) {

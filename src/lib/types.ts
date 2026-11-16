@@ -60,6 +60,30 @@ export interface CurrentUser {
   /** School level, e.g. "Secondary 3". Sent to the AI with every message. */
   level: string;
   role: "student" | "admin";
+  profile: StudentProfile;
+}
+
+/** Course within a stage: Standard/Foundation in Primary (P5–P6), G1–G3 in Secondary. Empty if not set. */
+export type PrimaryStream = "Standard" | "Foundation";
+export type SecondaryStream = "G1" | "G2" | "G3";
+export type Stream = PrimaryStream | SecondaryStream | "";
+
+/** How the AI should pitch its explanations to this student. */
+export type ExplainStyle = "simple" | "balanced" | "detailed";
+
+/**
+ * What the student has told the app about themselves, to personalise the AI.
+ * Everything is optional and sent to the AI with each message.
+ */
+export interface StudentProfile {
+  /** What the AI calls the student. */
+  nickname: string;
+  stream: Stream;
+  /** Hobbies the AI can use for examples, e.g. "football, cats". */
+  interests: string;
+  /** What they're working towards, e.g. "PSLE, weak at fractions". */
+  goals: string;
+  style: ExplainStyle;
 }
 
 /** One usage limit and how much of it has been used. */
@@ -180,7 +204,15 @@ export interface ProviderDraft extends Provider {
   newKey?: string;
 }
 
-export type PromptBlock = "shared" | "lite" | "standard" | "pro";
+/** Tier blocks apply to everyone; the primary_* blocks add mode-specific rules for Primary 1–6. */
+export type PromptBlock =
+  | "shared"
+  | "lite"
+  | "standard"
+  | "pro"
+  | "primary_study"
+  | "primary_worksheets"
+  | "primary_tutoring";
 
 export interface PromptVersion {
   id: string;

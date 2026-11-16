@@ -28,13 +28,22 @@ const BLOCKS = [
   { value: "lite", label: "Lite" },
   { value: "standard", label: "Standard" },
   { value: "pro", label: "Pro" },
+  { value: "primary_study", label: "Primary · Study" },
+  { value: "primary_worksheets", label: "Primary · Worksheets" },
+  { value: "primary_tutoring", label: "Primary · Tutoring" },
 ] as const;
+
+const PRIMARY_NOTE = (mode: string) =>
+  `Sent after the tier block when a Primary 1–6 student uses ${mode}. The app then adds the syllabus topics for their level and subject (from src/lib/syllabus-primary.ts).`;
 
 const NOTES: Record<PromptBlock, string> = {
   shared: "Sent first, before every tier block.",
   lite: "Sent after the shared rules when a student picks Lite.",
   standard: "Sent after the shared rules when a student picks Standard.",
   pro: "Sent after the shared rules when a student picks Pro.",
+  primary_study: PRIMARY_NOTE("Study"),
+  primary_worksheets: PRIMARY_NOTE("Worksheets"),
+  primary_tutoring: PRIMARY_NOTE("Tutoring"),
 };
 
 
@@ -208,7 +217,8 @@ function PromptPreview({ blocks, hasDrafts }: { blocks: Partial<Record<PromptBlo
       <CardTitle
         description={
           <>
-            The shared rules, then the tier block, then a session line where the app fills in{" "}
+            The shared rules, then the tier block, then (for Primary in Study, Worksheets or Tutoring) the primary block,
+            then a session line with the level&apos;s syllabus topics, where the app fills in{" "}
             {PROMPT_VALUES.map((v, i) => (
               <span key={v}>
                 <code className="font-mono text-[13px] text-silver">{v}</code>
