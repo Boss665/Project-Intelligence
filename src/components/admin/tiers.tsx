@@ -19,7 +19,7 @@ export function TiersScreen() {
         <TiersForm key={JSON.stringify([settings.data, plans.data])} initial={settings.data} initialPlans={plans.data} />
       ) : (
         <>
-          <PageHeader title="AI tiers" description="Set the model behind Lite, Standard and Pro, and which plans can use each one." />
+          <PageHeader eyebrow="Admin" title="AI tiers" description="Set the model behind Lite, Standard and Pro, and which plans can use each one." />
           <LoadingRows count={3} />
         </>
       )}
@@ -65,7 +65,7 @@ function TiersForm({ initial, initialPlans }: { initial: TierSettings; initialPl
 
   return (
     <>
-      <PageHeader
+      <PageHeader eyebrow="Admin"
         title="AI tiers"
         description="Set the model behind Lite, Standard and Pro, and which plans can use each one."
         actions={

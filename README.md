@@ -39,6 +39,7 @@ Other commands:
 
 | Address | Screen |
 | --- | --- |
+| `/site` | The main website: all Nightfall products. Shown at the root of the main domain |
 | `/login`, `/signup` | Sign in, or ask for an account |
 | `/pending` | Shown until an admin approves the account |
 | `/` | Home: chat with the AI, with Model (Lite, Standard, Pro) and Effort pickers |
@@ -86,10 +87,23 @@ src/
     db.ts               The database (SQLite) and its tables
     crypto.ts           Password hashing and API key encryption
     extract.ts          Reads text from uploaded PDF, Word and text files
-  proxy.ts              Sends signed-out visitors to /login
+  app/site/             The main website (products page)
+  components/site/      The website's starfield and product art
+  proxy.ts              Shows the website on the main domain; sends signed-out visitors to /login
 ```
 
-To rename the app, change `APP_NAME` in `src/lib/config.ts`. To change colours, edit the tokens at the top of `src/app/globals.css`. [DESIGN.md](DESIGN.md) explains the look (midnight black, silver and one green signal) and when to use each colour.
+To rename the app, change `APP_NAME` in `src/lib/config.ts`. To change colours, edit the tokens at the top of `src/app/globals.css`. [DESIGN.md](DESIGN.md) explains the look (a night sky, moonlight silver and one lamplight-gold signal) and when to use each colour.
+
+## Main website
+
+The same app also serves the main website for `nightfall-lightspeedai.xyz`. It shows every Nightfall product: Study (live, at `app.`), and Worldbuilder and Tactical Simulator (coming soon, planned at `worldbuilder.` and `tactical.`).
+
+- `src/proxy.ts` checks the address each visitor asked for. On the main domain (and `www.`), `/` shows the website from `src/app/site`; any other path is sent to the same path on `app.`, so an old link such as `/login` still works.
+- On any other address, the website is at `/site`. Locally, open http://localhost:3000/site.
+- The domain, company name and Study address are in `src/lib/config.ts` (`MAIN_DOMAIN`, `COMPANY_NAME`, `STUDY_URL`).
+- To serve the website on other hosts (a staging domain, say), set `SITE_HOSTS` to a comma-separated list, and `APP_ORIGIN` to where app paths should go.
+
+DEPLOY.md has the Caddy and DNS steps.
 
 ## How the server works
 
@@ -110,6 +124,8 @@ Settings the server reads:
 | `DATA_DIR` | Where the database and files are kept |
 | `APP_SECRET` | Secret used to encrypt saved API keys (optional) |
 | `APP_TIMEZONE` | Time zone for "today", the daily and weekly limits (default `Asia/Singapore`) |
+| `SITE_HOSTS` | Hosts that show the main website (default the main domain and its `www.`) |
+| `APP_ORIGIN` | Where the main website sends app paths (default `https://app.` + the main domain) |
 
 ### The AI's system prompt
 
@@ -130,4 +146,4 @@ A few values are still placeholders, such as the subject list in `src/lib/config
 
 ## Built with
 
-[Next.js](https://nextjs.org/) 16, React 19, Tailwind CSS 4, [SWR](https://swr.vercel.app/) for data loading, SQLite (built into Node.js) for storage, [Lucide](https://lucide.dev/) icons, and the Inter and Archivo fonts (self-hosted through Fontsource).
+[Next.js](https://nextjs.org/) 16, React 19, Tailwind CSS 4, [SWR](https://swr.vercel.app/) for data loading, SQLite (built into Node.js) for storage, [Lucide](https://lucide.dev/) icons, and the Inter, Archivo and JetBrains Mono fonts (self-hosted through Fontsource).

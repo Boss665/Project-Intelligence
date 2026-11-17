@@ -49,7 +49,7 @@ export function PaymentsScreen() {
 
   return (
     <Page wide>
-      <PageHeader
+      <PageHeader eyebrow="Admin"
         title="Payments"
         description="Parents pay by PayNow with a reference code. Check it arrived in your bank app, then confirm it here to give the child their paid time."
       />

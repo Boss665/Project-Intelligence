@@ -1,7 +1,10 @@
 "use client";
 
+import { BookOpen, Calculator, FileText, FlaskConical, GraduationCap, ListChecks, PenLine, type LucideIcon } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
+import { BrandMark } from "@/components/brand";
 import { ErrorNote } from "@/components/ui/core";
 import { getMe, keys, sendMessage } from "@/lib/api";
 import { chatStore, useChatMessages } from "@/lib/chat-store";
@@ -9,6 +12,20 @@ import type { Effort, TierId } from "@/lib/types";
 import { Composer } from "./composer";
 import { Thread } from "./thread";
 import { TierPickers, useTierOptions } from "./tier-pickers";
+
+/** Starting points shown on an empty chat. Tapping one sends it. */
+const STARTERS: Array<{ icon: LucideIcon; subject: string; text: string }> = [
+  { icon: Calculator, subject: "Maths", text: "Show me how to solve a ratio word problem, step by step" },
+  { icon: FlaskConical, subject: "Science", text: "Quiz me on the water cycle, one question at a time" },
+  { icon: PenLine, subject: "English", text: "Help me plan a composition about an act of kindness" },
+  { icon: ListChecks, subject: "Revision", text: "Make me a one-week revision plan for my next test" },
+];
+
+const TOOLS: Array<{ href: string; icon: LucideIcon; label: string; hint: string }> = [
+  { href: "/study", icon: BookOpen, label: "Study", hint: "Flashcards and quizzes" },
+  { href: "/worksheets", icon: FileText, label: "Worksheets", hint: "Practice sheets to print" },
+  { href: "/tutoring", icon: GraduationCap, label: "Tutoring", hint: "Step-by-step help" },
+];
 
 export function ChatHome() {
   const messages = useChatMessages();
@@ -45,19 +62,57 @@ export function ChatHome() {
 
   if (messages.length === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center px-5 py-12 sm:px-6">
-        <div className="flex w-full max-w-[720px] flex-col gap-7">
-          <div className="flex flex-col items-center gap-2 text-center">
-            <h1 className="font-display text-[clamp(28px,5vw,40px)] leading-tight font-semibold text-balance">
-              Welcome back{me ? `, ${me.name}` : ""}
+      <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden px-5 py-12 sm:px-6">
+        <div aria-hidden="true" className="starfield pointer-events-none absolute inset-x-0 top-0 h-[55%] opacity-80" />
+        <div className="relative flex w-full max-w-[720px] flex-col gap-8">
+          <div className="rise-in flex flex-col items-center gap-3 text-center">
+            <BrandMark className="size-12 drop-shadow-[0_8px_24px_oklch(0.84_0.145_80/0.25)]" />
+            <h1 className="font-display text-[clamp(30px,5.4vw,46px)] leading-[1.05] font-semibold text-balance">
+              Welcome back{me ? `, ${me.name.split(/\s+/)[0]}` : ""}
             </h1>
-            <p className="text-base text-muted">What are we working on today?</p>
+            <p className="text-[16.5px] text-muted">What are we working on tonight?</p>
           </div>
-          <div className="flex flex-col gap-2.5">
+          <div className="rise-in flex flex-col gap-2.5 [--i:1]">
             <Composer onSend={send} disabled={pending || !tier} allowFiles={false} />
             {pickers("down")}
             {error && <ErrorNote>{error}</ErrorNote>}
           </div>
+          <div className="rise-in flex flex-col gap-3 [--i:2]">
+            <span className="eyebrow text-center text-silver-dim">Try asking</span>
+            <ul className="grid gap-2 sm:grid-cols-2">
+              {STARTERS.map(({ icon: Icon, subject, text }) => (
+                <li key={text}>
+                  <button
+                    type="button"
+                    disabled={pending || !tier}
+                    onClick={() => send(text)}
+                    className="surface group flex min-h-14 w-full items-center gap-3 rounded-xl border border-line px-3.5 py-2.5 text-left transition-[border-color,transform] duration-150 hover:-translate-y-px hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0"
+                  >
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-raised text-silver ring-1 ring-line transition-colors group-hover:text-accent">
+                      <Icon size={17} aria-hidden="true" />
+                    </span>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="text-xs text-muted">{subject}</span>
+                      <span className="text-[14.5px] leading-snug">{text}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <nav aria-label="Study tools" className="rise-in grid grid-cols-3 gap-2 [--i:3]">
+            {TOOLS.map(({ href, icon: Icon, label, hint }) => (
+              <Link
+                key={href}
+                href={href}
+                className="flex flex-col items-center gap-1 rounded-xl px-2 py-3 text-center transition-colors duration-150 hover:bg-hover"
+              >
+                <Icon size={18} className="text-silver" aria-hidden="true" />
+                <span className="text-[14px] font-medium">{label}</span>
+                <span className="hidden text-xs text-muted sm:block">{hint}</span>
+              </Link>
+            ))}
+          </nav>
         </div>
       </div>
     );
@@ -71,7 +126,7 @@ export function ChatHome() {
           <Thread messages={messages} pending={pending} />
         </div>
       </div>
-      <div className="sticky bottom-0 border-t border-line bg-canvas/95 px-5 py-3 backdrop-blur sm:px-6">
+      <div className="sticky bottom-0 border-t border-line bg-canvas/80 px-5 py-3 backdrop-blur-md sm:px-6">
         <div className="mx-auto flex w-full max-w-[720px] flex-col gap-2">
           {error && <ErrorNote>{error}</ErrorNote>}
           <Composer onSend={send} disabled={pending || !tier} placeholder="Reply…" allowFiles={false} />

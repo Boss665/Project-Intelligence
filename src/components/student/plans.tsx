@@ -29,7 +29,7 @@ export function PlansScreen() {
 
   return (
     <Page>
-      <PageHeader title="Plans" description="A parent chooses and pays for your plan from their parent account." />
+      <PageHeader eyebrow="Account" title="Plans" description="A parent chooses and pays for your plan from their parent account." />
 
       {me && me.role === "student" && <AccessCard me={me} />}
 

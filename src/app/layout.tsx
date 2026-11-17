@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/archivo/wdth.css";
+import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 import { ErrorToast } from "@/components/error-toast";
 import { APP_NAME } from "@/lib/config";
@@ -15,7 +16,7 @@ export const metadata: Metadata = {
 
 /** Colours the phone browser's address bar to match the midnight canvas. */
 export const viewport: Viewport = {
-  themeColor: "#080a10",
+  themeColor: "#0a0c18",
   colorScheme: "dark",
 };
 

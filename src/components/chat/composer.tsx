@@ -45,7 +45,7 @@ export function Composer({
           </button>
         </div>
       )}
-      <div className="flex items-end gap-2 rounded-[28px] border border-line-strong/60 bg-raised p-2 shadow-[0_8px_28px_oklch(0_0_0/0.35)] transition-colors duration-150 focus-within:border-line-focus">
+      <div className="flex items-end gap-2 rounded-[28px] border border-line-strong/60 bg-[linear-gradient(180deg,oklch(1_0_0/0.035),transparent),var(--color-raised)] p-2 shadow-[inset_0_1px_0_oklch(1_0_0/0.06),0_14px_40px_-10px_oklch(0_0_0/0.6)] transition-[border-color,box-shadow] duration-200 focus-within:border-line-focus focus-within:shadow-[inset_0_1px_0_oklch(1_0_0/0.06),0_14px_40px_-10px_oklch(0_0_0/0.6),0_0_0_4px_oklch(0.84_0.145_80/0.08)]">
         {allowFiles && (
           <>
             <button

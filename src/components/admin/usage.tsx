@@ -36,7 +36,7 @@ export function UsageScreen() {
 
   return (
     <Page wide>
-      <PageHeader
+      <PageHeader eyebrow="Admin"
         title="Usage"
         description="See how much the app is being used and what it costs. Costs are estimates from the prices in AI tiers."
         actions={<Segmented label="Period" hideLabel options={PERIODS} value={period} onChange={setPeriod} />}

@@ -103,7 +103,7 @@ export function PromptsScreen() {
 
   return (
     <Page wide>
-      <PageHeader title="System prompts" description="Edit the instructions each AI tier follows. Changes apply from the next message." />
+      <PageHeader eyebrow="Admin" title="System prompts" description="Edit the instructions each AI tier follows. Changes apply from the next message." />
 
       <div className="flex flex-wrap items-center gap-3">
         <Segmented
