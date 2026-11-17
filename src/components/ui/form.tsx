@@ -4,7 +4,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
 const control =
-  "w-full min-h-11 rounded-[10px] border border-line-strong bg-canvas px-3 text-[15px] text-ink transition-colors duration-150 hover:border-silver-dim focus:border-line-focus disabled:cursor-not-allowed disabled:opacity-50";
+  "w-full min-h-11 rounded-xl border border-line-strong/80 bg-canvas/70 px-3 text-[15px] text-ink transition-colors duration-150 hover:border-silver-dim focus:border-line-focus disabled:cursor-not-allowed disabled:opacity-50";
 
 export function Field({
   label,

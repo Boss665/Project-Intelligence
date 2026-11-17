@@ -30,7 +30,7 @@ export function ProvidersScreen() {
 
   return (
     <Page wide>
-      <PageHeader
+      <PageHeader eyebrow="Admin"
         title="Providers & API keys"
         description="Connect the gateway, and any providers the app can call directly. Saved keys are never shown again, only their last 4 characters."
       />

@@ -42,7 +42,7 @@ export function ProjectsScreen() {
 
   return (
     <Page>
-      <PageHeader title="Projects" description="Group your chats by subject, assignment or exam." />
+      <PageHeader eyebrow="Your library" title="Projects" description="Group your chats by subject, assignment or exam." />
 
       <Card>
         <CardTitle>New project</CardTitle>

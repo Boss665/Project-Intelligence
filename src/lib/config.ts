@@ -3,6 +3,17 @@
  */
 export const APP_NAME = "Nightfall Study";
 
+/** The company behind every product, shown on the main website. */
+export const COMPANY_NAME = "Nightfall Lightspeed AI";
+
+/**
+ * The main domain. Its home page (and www.) shows the product site in
+ * src/app/site; each product lives on its own subdomain.
+ */
+export const MAIN_DOMAIN = "nightfall-lightspeedai.xyz";
+export const MAIN_SITE_URL = `https://${MAIN_DOMAIN}`;
+export const STUDY_URL = `https://app.${MAIN_DOMAIN}`;
+
 /** Currency used for provider costs on the admin Usage screen. */
 export const COST_CURRENCY = "US$";
 

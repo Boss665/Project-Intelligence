@@ -187,6 +187,29 @@ docker compose restart caddy
 
 Now open https://app.nightfall-lightspeedai.xyz, sign in with the admin email and password from step 2, and continue with [SETUP.md](SETUP.md).
 
+### 6. Show the main website on the main domain
+
+The app also serves the Nightfall products website. It appears at `https://nightfall-lightspeedai.xyz` (and `www.`) once Caddy sends that domain to the app too. Other paths on the main domain, such as `/login`, are sent on to `app.`.
+
+First, at your domain registrar, add two DNS **A** records pointing to the server's address, `213.35.114.162`: one for `@` (the bare domain) and one for `www`. Check they've arrived (this can take a few minutes), on your own computer or the server:
+
+```bash
+getent hosts nightfall-lightspeedai.xyz www.nightfall-lightspeedai.xyz
+```
+
+Both lines should show `213.35.114.162`. Then add the website to the Caddyfile (it's only added once, however many times you run this), check it and restart Caddy:
+
+```bash
+cd /opt/routing-stack
+grep -q '^nightfall-lightspeedai.xyz' Caddyfile || printf '\nnightfall-lightspeedai.xyz, www.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\treverse_proxy web:3000\n}\n' >> Caddyfile
+docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose restart caddy
+```
+
+Caddy gets the HTTPS certificates for the new names by itself on the first visit. Open https://nightfall-lightspeedai.xyz: you should see the products page, and **Open Nightfall Study** should take you to `app.`. Until the DNS records exist, Caddy logs certificate errors for these names; the app on `app.` keeps working.
+
+When Worldbuilder or Tactical Simulator launch, they get their own subdomain (`worldbuilder.`, `tactical.`) and their own Caddy block.
+
 ---
 
 ## Updating after a change on GitHub

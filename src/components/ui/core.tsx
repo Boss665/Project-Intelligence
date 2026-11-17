@@ -9,13 +9,14 @@ type Size = "md" | "sm";
 
 export function buttonClass(variant: Variant = "ghost", size: Size = "md") {
   return cn(
-    "inline-flex shrink-0 items-center justify-center gap-2 rounded-[10px] font-medium whitespace-nowrap",
-    "transition-[background-color,border-color,color,transform] duration-150 ease-out active:translate-y-px disabled:active:translate-y-0",
+    "inline-flex shrink-0 items-center justify-center gap-2 rounded-xl font-medium whitespace-nowrap",
+    "transition-[background-color,border-color,color,transform,box-shadow] duration-150 ease-out active:translate-y-px disabled:active:translate-y-0",
     "disabled:cursor-not-allowed",
     size === "md" ? "min-h-11 px-4 text-[15px]" : "min-h-11 px-3 text-[13px]",
     variant === "primary" &&
-      "bg-accent font-semibold text-on-accent shadow-[0_1px_0_oklch(1_0_0/0.25)_inset,0_2px_8px_oklch(0_0_0/0.35)] hover:bg-accent-hover disabled:bg-hover disabled:text-muted disabled:shadow-none",
-    variant === "ghost" && "border border-line-strong text-ink hover:border-silver-dim hover:bg-hover disabled:opacity-45 disabled:hover:border-line-strong disabled:hover:bg-transparent",
+      "bg-accent bg-[linear-gradient(180deg,oklch(1_0_0/0.22),transparent_60%)] font-semibold text-on-accent shadow-[0_1px_0_oklch(1_0_0/0.4)_inset,0_-1px_0_oklch(0_0_0/0.15)_inset,0_8px_20px_-8px_oklch(0.84_0.145_80/0.55)] hover:bg-accent-hover hover:shadow-[0_1px_0_oklch(1_0_0/0.4)_inset,0_-1px_0_oklch(0_0_0/0.15)_inset,0_10px_24px_-8px_oklch(0.84_0.145_80/0.7)] disabled:bg-hover disabled:bg-none disabled:text-muted disabled:shadow-none",
+    variant === "ghost" &&
+      "border border-line-strong/80 bg-raised/50 text-ink shadow-[inset_0_1px_0_oklch(1_0_0/0.04)] hover:border-silver-dim hover:bg-hover disabled:opacity-45 disabled:hover:border-line-strong disabled:hover:bg-transparent",
     variant === "quiet" && "text-ink hover:bg-hover disabled:opacity-45 disabled:hover:bg-transparent",
     variant === "danger" && "border border-danger-bg bg-danger-bg text-danger-ink hover:brightness-110 disabled:opacity-45 disabled:hover:brightness-100"
   );
@@ -54,18 +55,25 @@ export function PageHeader({
   title,
   description,
   actions,
+  eyebrow,
 }: {
   title: string;
   description?: ReactNode;
   actions?: ReactNode;
+  /** A short mono label above the title, e.g. the section of the app. */
+  eyebrow?: string;
 }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-4">
-      <div className="flex flex-col gap-1.5">
-        <h1 className="font-display text-[30px] leading-tight font-semibold text-balance">{title}</h1>
-        {description && <p className="text-muted">{description}</p>}
+    <header className="rise-in flex flex-col gap-5">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-2">
+          {eyebrow && <span className="eyebrow text-accent-ink/80">{eyebrow}</span>}
+          <h1 className="font-display text-[clamp(28px,4vw,36px)] leading-[1.08] font-semibold text-balance">{title}</h1>
+          {description && <p className="max-w-[60ch] text-[15.5px] text-muted">{description}</p>}
+        </div>
+        {actions}
       </div>
-      {actions}
+      <div aria-hidden="true" className="horizon-rule opacity-70" />
     </header>
   );
 }
@@ -74,7 +82,7 @@ export function Card({ children, className, ...props }: ComponentProps<"section"
   return (
     <section
       className={cn(
-        "flex flex-col gap-4 rounded-2xl border border-line bg-panel p-5 shadow-[inset_0_1px_0_oklch(1_0_0/0.035)]",
+        "surface flex flex-col gap-4 rounded-2xl border border-line p-5 sm:p-6",
         className
       )}
       {...props}
@@ -134,7 +142,7 @@ export function ListRow({
   below?: ReactNode;
 }) {
   return (
-    <li className="rounded-xl border border-line bg-panel">
+    <li className="surface rounded-xl border border-line transition-colors duration-150 hover:border-line-strong/70">
       <div className="flex flex-wrap items-center gap-3 px-4 py-3">
         {leading && <span className="shrink-0 text-muted">{leading}</span>}
         <span className="flex min-w-0 flex-[1_1_220px] flex-col gap-0.5">
@@ -186,7 +194,7 @@ export function ProgressBar({ value, label }: { value: number; label: string }) 
         <div
           className={cn(
             "h-full rounded-full transition-[width] duration-500 ease-[var(--ease-out-expo)]",
-            pct >= 90 ? "bg-warn-ink" : "bg-accent"
+            pct >= 90 ? "bg-danger" : "bg-[linear-gradient(90deg,var(--color-accent-soft),var(--color-accent))]"
           )}
           style={{ width: `${pct}%` }}
         />
@@ -198,7 +206,7 @@ export function ProgressBar({ value, label }: { value: number; label: string }) 
 
 export function EmptyState({ children }: { children: ReactNode }) {
   return (
-    <p className="rounded-xl border border-dashed border-line-strong/60 px-4 py-7 text-center text-muted">{children}</p>
+    <p className="starfield rounded-xl border border-dashed border-line-strong/50 bg-panel/40 px-4 py-9 text-center text-muted">{children}</p>
   );
 }
 
@@ -206,7 +214,7 @@ export function LoadingRows({ count = 3 }: { count?: number }) {
   return (
     <div className="flex flex-col gap-2" aria-busy="true" aria-label="Loading">
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="h-[62px] animate-pulse rounded-xl border border-line bg-panel" />
+        <div key={i} className="surface h-[62px] animate-pulse rounded-xl border border-line" />
       ))}
     </div>
   );

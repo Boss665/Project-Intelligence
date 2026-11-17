@@ -63,7 +63,7 @@ export function FamilyScreen() {
 
   return (
     <Page>
-      <PageHeader
+      <PageHeader eyebrow="Family"
         title="Family"
         description="Add your children, follow their trial and usage, and choose their plans."
         actions={

@@ -61,7 +61,7 @@ export function StudyScreen() {
 
   return (
     <Page>
-      <PageHeader title="Study" description="Turn your notes into flashcards and quizzes." />
+      <PageHeader eyebrow="Study tools" title="Study" description="Turn your notes into flashcards and quizzes." />
 
       <Card>
         <CardTitle>New study set</CardTitle>

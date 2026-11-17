@@ -1,56 +1,71 @@
 # Design
 
-The student app and admin panel share one look: **midnight black, silver, and one green signal.** Every colour lives as a token in `src/app/globals.css`; components only ever use the token names (`bg-panel`, `text-muted`, `bg-accent` and so on).
+The student app, the admin panel and the main website share one look: **a night sky, moonlight silver, and one warm lamplight signal.** Every colour lives as a token in `src/app/globals.css`; components only ever use the token names (`bg-panel`, `text-muted`, `bg-accent` and so on).
 
 ## The one rule
 
-**Green means "you can press this" or "this is live".** Nothing else is green.
+**Lamplight gold means "you can press this" or "this is live".** Nothing else in the app is gold.
 
-| Green is used for | Not green |
+| Gold is used for | Not gold |
 | --- | --- |
-| Primary buttons (Send, Approve, Apply, Switch to Pro) | Disabled buttons: they turn grey |
-| The current page's icon in both sidebars | Headings, cards, borders, decoration |
-| Switches that are on | Links in body text |
+| Primary buttons (Send, Approve, Apply, Sign in) | Disabled buttons: they turn grey |
+| The current page's icon and the bar beside it in both sidebars | Headings, cards, borders, decoration |
+| Switches that are on, the New chat icon | Links in body text |
 | Usage meters and the "AI is writing" dots | Plan cards, even the one you can upgrade to |
 | "Active" status tags | The tick in a picker is the only small exception: it marks the current choice |
 
-If green starts appearing in more places, it stops meaning anything.
+If gold starts appearing in more places, it stops meaning anything. The dusk violet (`dusk`) is atmosphere only: sky glows, avatars. It never marks an action.
 
 ## Colours
 
 | Token | Value | Job |
 | --- | --- | --- |
-| `canvas` | `oklch(0.145 0.014 268)` | Page background (midnight black) |
-| `panel` | `oklch(0.172 0.015 268)` | Sidebars, cards |
-| `raised` | `oklch(0.205 0.016 268)` | Composer, menus, New chat |
+| `canvas` | `oklch(0.14 0.024 275)` | Page background (night sky) |
+| `panel` | `oklch(0.168 0.026 274)` | Sidebars, cards |
+| `raised` | `oklch(0.205 0.028 273)` | Composer, menus, New chat |
 | `hover` / `selected` | `0.245` / `0.29` lightness | Hover rows; current page, picked segment, your chat bubbles |
-| `line` | `oklch(0.265 0.014 268)` | Card and row borders |
-| `line-strong` | `oklch(0.5 0.012 262)` | Control borders (3:1 against the panel) |
-| `silver` / `silver-dim` | `oklch(0.84 …)` / `oklch(0.56 …)` | Brand mark, avatar, ticks, neutral tags, hover borders |
-| `ink` / `muted` | `oklch(0.955 …)` / `oklch(0.72 …)` | Main text / secondary text (7:1 or better on every surface) |
-| `accent` | `oklch(0.82 0.185 152)` | The green signal; text on it is `on-accent` (11.7:1) |
-| `accent-soft` / `accent-ink` | | "Good" tags, the syllabus drop zone while dragging |
-| `info`, `warn`, `danger` | `-bg` and `-ink` pairs | Status only; all pairs 9:1 or better |
-| `danger` | `oklch(0.74 0.14 24)` | Red text for short error notes ("That code has expired"), 7.8:1 |
+| `line` | `oklch(0.27 0.026 274)` | Card and row borders |
+| `line-strong` | `oklch(0.5 0.024 270)` | Control borders (3:1 against the panel) |
+| `silver` / `silver-dim` | `oklch(0.86 …)` / `oklch(0.58 …)` | Ticks, neutral tags, hover borders, section labels |
+| `ink` / `muted` | `oklch(0.96 …)` / `oklch(0.74 …)` | Main text / secondary text (7:1 or better on every surface) |
+| `accent` | `oklch(0.84 0.145 80)` | The lamplight signal; text on it is `on-accent` |
+| `accent-soft` / `accent-ink` | | "Good" tags, feature icons on the website |
+| `dusk` / `dusk-deep` | `oklch(0.42 0.13 292)` / `oklch(0.26 0.09 285)` | The horizon glow and avatars. Atmosphere only |
+| `world` / `tactical` | teal `182` / coral `32` | The Worldbuilder and Tactical Simulator lights, main website only |
+| `info`, `warn`, `danger` | `-bg` and `-ink` pairs | Status only |
+| `danger` | `oklch(0.75 0.14 24)` | Red text for short error notes, and meters past 90% |
 
-A meter turns amber (`warn-ink`) once it passes 90%.
+A meter turns red (`danger`) once it passes 90%, so it can't be mistaken for the gold fill.
 
 ## Type
 
 - **Inter** for everything you read and click: 15px body, 13px labels.
-- **Archivo**, set wide (`font-stretch: 118%`), for headings via the `font-display` class. The brand name uses it slightly narrower so it fits.
+- **Archivo**, set wide (`font-stretch: 118%`), for headings via the `font-display` class. The website hero goes wider (122%).
+- **JetBrains Mono** for small uppercase labels (the `eyebrow` class: "Study tools", "Admin", "Coming soon") and for web addresses.
 - Numbers in tables, stats and meters use tabular figures so columns line up.
 
 ## Signature details
 
-- **Steel-ruler meters.** `ProgressBar` draws a green bar over a silver ruler scale: a tick every tenth and a longer one at the middle (`.ruler-ticks`).
-- **Silver brand mark.** A small brushed-metal tile with one green spark (`.brand-mark`). Replace it with a real logo when you have one.
-- **Green caret and text selection**, silver scrollbars, and a midnight address bar on phones (`themeColor`).
+- **The Nightfall mark** (`BrandMark` in `src/components/brand.tsx`): a sun half-set below the horizon on a dusk tile, with one star. It also marks the AI's replies in chat. Pass `accent` to recolour the sun for another product.
+- **Night sky** (`NightSky` in `src/components/night-sky.tsx`): seeded stars over a dusk glow and a lamplit horizon. Used on the sign-in panel and the website hero.
+- **Horizon rule** (`.horizon-rule`): the gold-to-violet line under every page header.
+- **Surfaces** (`.surface`): panels with a faint moonlit top edge. **Glass** (`.glass`): sidebars and bars, slightly see-through over the sky.
+- **Ruler meters.** `ProgressBar` draws the fill over a silver ruler scale: a tick every tenth and a longer one at the middle (`.ruler-ticks`).
+- **Gold caret and text selection**, silver scrollbars, and a night-blue address bar on phones (`themeColor`).
+
+## The main website
+
+`src/app/site` is the page for the main domain (see "Main website" in README.md). It uses the same tokens, plus:
+
+- A **warp starfield** (`src/components/site/warp-field.tsx`): the stars stream past at lightspeed for the first moment, then slow to a drift. It pauses off-screen and stays still for people who turn on reduced motion.
+- **Product art** drawn from code (`src/components/site/product-art.tsx`): a contour map for Worldbuilder and a hex map under a radar sweep for Tactical Simulator.
+- Each product shows its own address. A filled light means live; a ring means coming soon.
 
 ## Phones
 
 - The student sidebar becomes a top bar with a slide-in menu; the admin sidebar becomes a row of tabs that scrolls so the current tab is always in view.
-- **Tables stack into rows on phones** so no value or button is hidden off-screen. Add `stack-table` to the `<table>` (and move any `min-w-[…]` behind `md:`), then mark the cells: `stack-title` on the row's name, `data-label="…"` on each value, `stack-actions` on the buttons cell. Used on Users, Promo codes and the Usage tables.
+- The sign-in pages drop the night-sky panel and show the brand above the form.
+- **Tables stack into rows on phones** so no value or button is hidden off-screen. Add `stack-table` to the `<table>` (and move any `min-w-[…]` behind `md:`), then mark the cells: `stack-title` on the row's name, `data-label="…"` on each value, `stack-actions` on the buttons cell.
 - Usage stats sit two per row on phones and four per row on wide screens.
 
 ## Picking a school level
@@ -59,6 +74,6 @@ Use `LevelPicker` (in `src/components/ui/level-picker.tsx`) wherever a level is 
 
 ## Shape, depth and motion
 
-- Corners: 10px for controls, 12px for rows, 16px for cards, full round for the composer, pickers and tags.
-- Depth comes from the black steps, plus a faint top highlight on cards and real offset shadows on menus, dialogs and the composer. No glows.
-- Transitions run 150 to 200ms. Buttons press down 1px. The only looping animation is the three typing dots, and it stops for people who turn on reduced motion.
+- Corners: 12px for controls and rows, 16px for cards, 24–28px for website product cards, full round for the composer, pickers and tags.
+- Depth comes from the night steps, a faint top highlight on surfaces, and real offset shadows on menus, dialogs and the composer. The only glows are the soft gold under primary buttons and the dusk light in the sky.
+- Transitions run 150 to 200ms. Buttons press down 1px. Page headers and welcome content rise in once (`.rise-in`, staggered with `--i`). Looping animation is limited to the typing dots, the website's starfield, radar sweep and live light; all stop for people who turn on reduced motion.

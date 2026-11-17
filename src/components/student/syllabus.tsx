@@ -78,7 +78,7 @@ export function SyllabusScreen() {
 
   return (
     <Page>
-      <PageHeader
+      <PageHeader eyebrow="Your library"
         title="Syllabus"
         description="Save your syllabus documents so your study help follows what you're taught."
       />

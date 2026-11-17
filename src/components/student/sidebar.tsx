@@ -51,9 +51,12 @@ const MAIN_NAV: NavItem[] = [
 const PLANS_ITEM: NavItem = { href: "/plans", label: "Plans", icon: CreditCard };
 
 const rowClass =
-  "flex min-h-11 w-full items-center gap-3 rounded-[10px] px-3 text-left text-ink transition-colors duration-150 hover:bg-hover";
+  "relative flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-ink/90 transition-colors duration-150 hover:bg-hover hover:text-ink";
+const activeRow =
+  "bg-selected font-semibold text-ink shadow-[inset_0_1px_0_oklch(1_0_0/0.05)] before:absolute before:top-3 before:bottom-3 before:-left-3 before:w-[3px] before:rounded-r-full before:bg-accent";
 const iconButton =
-  "flex size-11 shrink-0 items-center justify-center rounded-[10px] text-muted transition-colors duration-150 hover:bg-hover hover:text-ink";
+  "flex size-11 shrink-0 items-center justify-center rounded-xl text-muted transition-colors duration-150 hover:bg-hover hover:text-ink";
+const groupLabel = "eyebrow px-3 pt-3 pb-1 text-silver-dim";
 
 export function StudentSidebar() {
   const pathname = usePathname();
@@ -80,18 +83,23 @@ export function StudentSidebar() {
       <Link
         href="/"
         onClick={newChat}
-        className={cn(rowClass, "mb-2 justify-between border border-line-strong/60 bg-raised font-medium hover:border-silver-dim")}
+        className={cn(
+          rowClass,
+          "mb-1 justify-between border border-line-strong/60 bg-raised font-medium shadow-[inset_0_1px_0_oklch(1_0_0/0.06),0_4px_14px_-6px_oklch(0_0_0/0.5)] hover:border-silver-dim"
+        )}
       >
         <span>New chat</span>
-        <SquarePen size={18} aria-hidden="true" />
+        <SquarePen size={18} className="text-accent" aria-hidden="true" />
       </Link>
 
+      <span className={groupLabel}>Study tools</span>
       {MAIN_NAV.map((item) => (
         <NavLink key={item.href} item={item} active={isActive(item.href)} onNavigate={closeMobile} />
       ))}
 
       <div aria-hidden="true" className="min-h-6 flex-1" />
 
+      <span className={groupLabel}>Account</span>
       <NavLink item={PLANS_ITEM} active={isActive(PLANS_ITEM.href)} onNavigate={closeMobile} />
       <button
         type="button"
@@ -131,7 +139,7 @@ export function StudentSidebar() {
   return (
     <>
       {/* Phone: top bar with a menu button */}
-      <div className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-line bg-panel px-3 py-2 md:hidden">
+      <div className="glass sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-line px-3 py-2 md:hidden">
         <Brand />
         <button type="button" aria-label="Open menu" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)} className={iconButton}>
           <Menu size={20} aria-hidden="true" />
@@ -139,10 +147,10 @@ export function StudentSidebar() {
       </div>
       {mobileOpen && (
         <div className="fixed inset-0 z-40 md:hidden">
-          <button type="button" aria-label="Close menu" onClick={closeMobile} className="absolute inset-0 bg-black/60" />
+          <button type="button" aria-label="Close menu" onClick={closeMobile} className="absolute inset-0 bg-[oklch(0.09_0.02_275/0.7)] backdrop-blur-sm" />
           <nav
             aria-label="Main"
-            className="absolute inset-y-0 left-0 flex w-[min(300px,85vw)] flex-col gap-1 overflow-y-auto border-r border-line bg-panel p-3"
+            className="reveal-down absolute inset-y-0 left-0 flex w-[min(300px,85vw)] flex-col gap-1 overflow-y-auto border-r border-line bg-panel p-3 shadow-[24px_0_64px_oklch(0_0_0/0.5)]"
           >
             <div className="flex items-center justify-between gap-2 pb-2 pl-2">
               <Brand />
@@ -159,7 +167,7 @@ export function StudentSidebar() {
       {collapsed ? (
         <nav
           aria-label="Main"
-          className="sticky top-0 hidden h-dvh w-[68px] shrink-0 flex-col items-center gap-1 border-r border-line bg-panel p-3 md:flex"
+          className="glass sticky top-0 hidden h-dvh w-[68px] shrink-0 flex-col items-center gap-1 border-r border-line p-3 md:flex"
         >
           <button type="button" aria-label="Expand sidebar" onClick={() => setCollapsed(false)} className={iconButton}>
             <PanelLeft size={20} aria-hidden="true" />
@@ -168,7 +176,7 @@ export function StudentSidebar() {
             href="/"
             onClick={newChat}
             aria-label="New chat"
-            className={cn(iconButton, "border border-line-strong/60 bg-raised text-ink")}
+            className={cn(iconButton, "border border-line-strong/60 bg-raised text-accent")}
           >
             <SquarePen size={18} aria-hidden="true" />
           </Link>
@@ -188,16 +196,14 @@ export function StudentSidebar() {
           >
             <SlidersHorizontal size={18} aria-hidden="true" />
           </button>
-          <span aria-hidden="true" className="flex size-11 items-center justify-center rounded-full bg-selected text-silver ring-1 ring-line-strong/60">
-            <User size={18} />
-          </span>
+          <Avatar size="lg" />
         </nav>
       ) : (
         <nav
           aria-label="Main"
-          className="sticky top-0 hidden h-dvh w-[264px] shrink-0 flex-col gap-1 overflow-y-auto border-r border-line bg-panel p-3 md:flex"
+          className="glass sticky top-0 hidden h-dvh w-[268px] shrink-0 flex-col gap-1 overflow-y-auto border-r border-line p-3 md:flex"
         >
-          <div className="flex items-center justify-between gap-2 pb-2 pl-2">
+          <div className="flex items-center justify-between gap-2 pb-3 pl-2">
             <Brand />
             <button type="button" aria-label="Collapse sidebar" onClick={() => setCollapsed(true)} className={iconButton}>
               <PanelLeft size={20} aria-hidden="true" />
@@ -220,7 +226,7 @@ function NavLink({ item, active, onNavigate }: { item: NavItem; active: boolean;
       href={item.href}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
-      className={cn(rowClass, active && "bg-selected font-semibold")}
+      className={cn(rowClass, active && activeRow)}
     >
       <Icon size={18} className={active ? "text-accent" : "text-muted"} aria-hidden="true" />
       <span>{item.label}</span>
@@ -246,7 +252,7 @@ function UsageMeter() {
   const { data } = useSWR(keys.myUsage, getMyUsage, { refreshInterval: 60_000 });
   const windows = data?.windows.filter((w) => w.limit > 0) ?? [];
   return (
-    <div className="mt-2 flex flex-col gap-2.5 border-t border-line p-3">
+    <div className="surface mt-3 flex flex-col gap-2.5 rounded-xl border border-line p-3">
       {!data && <span className="text-[13px] text-muted">Usage …</span>}
       {data && windows.length === 0 && <span className="text-[13px] text-muted">No usage limits on your plan</span>}
       {windows.map((w) => {
@@ -268,15 +274,36 @@ function UsageMeter() {
   );
 }
 
+/** The signed-in person's initials on a dusk disc. */
+function Avatar({ size = "md" }: { size?: "md" | "lg" }) {
+  const { data: me } = useSWR(keys.me, getMe);
+  const initials =
+    me?.name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase())
+      .join("") ?? "";
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-full bg-[linear-gradient(150deg,var(--color-dusk),var(--color-dusk-deep))] font-display text-[13px] font-semibold text-ink ring-1 ring-white/15",
+        size === "lg" ? "size-11" : "size-[34px]"
+      )}
+    >
+      {initials || <User size={16} />}
+    </span>
+  );
+}
+
 function UserRow() {
   const { data: me } = useSWR(keys.me, getMe);
   const { data: plans } = useSWR(keys.plans, getPlans);
   const plan = plans?.find((p) => p.id === me?.planId);
   return (
-    <div className="flex min-h-[52px] items-center gap-3 px-2 font-medium">
-      <span aria-hidden="true" className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-selected text-silver ring-1 ring-line-strong/60">
-        <User size={18} />
-      </span>
+    <div className="mt-1 flex min-h-[52px] items-center gap-3 px-2 font-medium">
+      <Avatar />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate">{me?.name ?? "…"}</span>
         {plan && (

@@ -61,7 +61,7 @@ export function TutoringScreen() {
 
   return (
     <Page>
-      <PageHeader title="Tutoring" description="Work through a problem one step at a time with a tutor." />
+      <PageHeader eyebrow="Study tools" title="Tutoring" description="Work through a problem one step at a time with a tutor." />
 
       <Card>
         <CardTitle>Start a session</CardTitle>

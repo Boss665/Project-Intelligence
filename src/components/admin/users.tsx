@@ -58,7 +58,7 @@ export function UsersScreen() {
 
   return (
     <Page wide>
-      <PageHeader
+      <PageHeader eyebrow="Admin"
         title="Users & access"
         description="Students and parents sign up, then wait here until you approve them. Approving a student starts their free trial."
       />

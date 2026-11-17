@@ -35,7 +35,7 @@ export function AdminPlansScreen() {
 
   return (
     <Page wide>
-      <PageHeader
+      <PageHeader eyebrow="Admin"
         title="Plans & limits"
         description="Set what each plan costs, which AI tiers it includes and how much it can use. Leave a limit empty for no limit."
       />

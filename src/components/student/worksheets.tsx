@@ -63,7 +63,7 @@ export function WorksheetsScreen() {
 
   return (
     <Page>
-      <PageHeader title="Worksheets" description="Make a practice sheet for any subject and level, then download it as a PDF or Word file to print." />
+      <PageHeader eyebrow="Study tools" title="Worksheets" description="Make a practice sheet for any subject and level, then download it as a PDF or Word file to print." />
 
       <Card>
         <CardTitle>New worksheet</CardTitle>

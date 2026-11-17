@@ -20,7 +20,9 @@ const NAV: Array<{ href: string; label: string; icon: LucideIcon }> = [
 ];
 
 const rowClass =
-  "flex min-h-11 items-center gap-3 rounded-[10px] px-3 text-ink whitespace-nowrap transition-colors duration-150 hover:bg-hover";
+  "relative flex min-h-11 items-center gap-3 rounded-xl px-3 text-ink/90 whitespace-nowrap transition-colors duration-150 hover:bg-hover hover:text-ink";
+const activeRow =
+  "bg-selected font-semibold text-ink shadow-[inset_0_1px_0_oklch(1_0_0/0.05)] md:before:absolute md:before:top-3 md:before:bottom-3 md:before:-left-3 md:before:w-[3px] md:before:rounded-r-full md:before:bg-accent";
 
 export function AdminSidebar() {
   const pathname = usePathname();
@@ -35,7 +37,7 @@ export function AdminSidebar() {
   return (
     <nav
       aria-label="Admin"
-      className="flex shrink-0 flex-col gap-1 border-b border-line bg-panel p-3 md:sticky md:top-0 md:h-dvh md:w-[248px] md:border-r md:border-b-0"
+      className="glass flex shrink-0 flex-col gap-1 border-b border-line p-3 md:sticky md:top-0 md:h-dvh md:w-[252px] md:border-r md:border-b-0"
     >
       <div className="flex min-h-11 items-center justify-between gap-2 pb-1 pl-2 md:pb-2">
         <Brand tag="Admin" />
@@ -49,6 +51,7 @@ export function AdminSidebar() {
         </button>
       </div>
 
+      <span className="eyebrow hidden px-3 pt-1 pb-1 text-silver-dim md:block">Manage</span>
       <div className="-mx-3 flex gap-1 overflow-x-auto px-3 pb-1 md:mx-0 md:flex-col md:overflow-visible md:px-0 md:pb-0">
         {NAV.map((item) => {
           const active = pathname === item.href;
@@ -59,7 +62,7 @@ export function AdminSidebar() {
               href={item.href}
               ref={active ? activeRef : undefined}
               aria-current={active ? "page" : undefined}
-              className={cn(rowClass, active && "bg-selected font-semibold")}
+              className={cn(rowClass, active && activeRow)}
             >
               <Icon size={18} className={active ? "text-accent" : "text-muted"} aria-hidden="true" />
               <span>{item.label}</span>
@@ -74,7 +77,7 @@ export function AdminSidebar() {
         <span>Back to the app</span>
       </Link>
       <div className="mt-1 hidden min-h-[52px] items-center gap-3 border-t border-line px-2 pt-1 font-medium md:flex">
-        <span aria-hidden="true" className="flex size-[34px] items-center justify-center rounded-full bg-selected text-silver ring-1 ring-line-strong/60">
+        <span aria-hidden="true" className="flex size-[34px] items-center justify-center rounded-full bg-[linear-gradient(150deg,var(--color-dusk),var(--color-dusk-deep))] text-ink ring-1 ring-white/15">
           <User size={18} />
         </span>
         <span className="min-w-0 flex-1 truncate">{me?.name ?? "…"}</span>
