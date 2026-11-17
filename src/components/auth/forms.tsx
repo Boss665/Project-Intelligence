@@ -7,6 +7,7 @@ import { Button, Card, ErrorNote } from "@/components/ui/core";
 import { Field, Input, Segmented } from "@/components/ui/form";
 import { LevelPicker } from "@/components/ui/level-picker";
 import { getSession, go, signIn, signOut, signUp, type SessionInfo } from "@/lib/api";
+import { Turnstile } from "./turnstile";
 
 /** Where someone belongs once the server knows who they are. */
 function homeFor(session: SessionInfo) {
@@ -17,20 +18,43 @@ function homeFor(session: SessionInfo) {
 
 const linkClass = "font-medium text-ink underline underline-offset-4";
 
+const ROBOT_NOTE = "Please wait for the check that you're not a robot to finish.";
+
+/**
+ * The Turnstile token for a form. Each token works once, so after a failed
+ * try `reset()` shows a fresh widget for the next one.
+ */
+function useHumanCheck() {
+  const [token, setToken] = useState("");
+  const [key, setKey] = useState(0);
+  return {
+    token,
+    setToken,
+    key,
+    reset() {
+      setToken("");
+      setKey((k) => k + 1);
+    },
+  };
+}
+
 export function SignInForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const human = useHumanCheck();
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (!human.token) return setProblem(ROBOT_NOTE);
     setBusy(true);
     setProblem("");
     try {
-      go(homeFor(await signIn({ email, password })));
+      go(homeFor(await signIn({ email, password, turnstileToken: human.token })));
     } catch (e) {
       setProblem(e instanceof Error ? e.message : "Couldn't sign in. Try again.");
+      human.reset();
       setBusy(false);
     }
   }
@@ -45,8 +69,9 @@ export function SignInForm() {
         <Field label="Password">
           <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
+        <Turnstile key={human.key} action="login" onToken={human.setToken} />
         {problem && <ErrorNote>{problem}</ErrorNote>}
-        <Button type="submit" variant="primary" disabled={busy}>
+        <Button type="submit" variant="primary" disabled={busy || !human.token}>
           {busy ? "Signing in…" : "Sign in"}
         </Button>
       </form>
@@ -68,6 +93,7 @@ export function SignUpForm() {
   const [level, setLevel] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const human = useHumanCheck();
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -75,12 +101,14 @@ export function SignUpForm() {
       setProblem("Pick your school level: tap Primary, Secondary or JC, then your year.");
       return;
     }
+    if (!human.token) return setProblem(ROBOT_NOTE);
     setBusy(true);
     setProblem("");
     try {
-      go(homeFor(await signUp({ name, email, password, level, accountType })));
+      go(homeFor(await signUp({ name, email, password, level, accountType, turnstileToken: human.token })));
     } catch (e) {
       setProblem(e instanceof Error ? e.message : "Couldn't sign up. Try again.");
+      human.reset();
       setBusy(false);
     }
   }
@@ -126,8 +154,9 @@ export function SignUpForm() {
             onChange={(e) => setPassword(e.target.value)}
           />
         </Field>
+        <Turnstile key={human.key} action="signup" onToken={human.setToken} />
         {problem && <ErrorNote>{problem}</ErrorNote>}
-        <Button type="submit" variant="primary" disabled={busy}>
+        <Button type="submit" variant="primary" disabled={busy || !human.token}>
           {busy ? "Sending…" : "Sign up"}
         </Button>
       </form>

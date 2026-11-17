@@ -130,6 +130,14 @@ export function recordAttempt(key: string, windowMs: number) {
   if (attempts.size > 5000) for (const [k, v] of attempts) if (v.resetAt < now) attempts.delete(k);
 }
 
+/**
+ * The visitor's address, for rate limits. Visitors can send their own
+ * X-Forwarded-For, so this takes the *last* entry: the one added by the proxy
+ * right in front of the app (Caddy). Behind Cloudflare, set CLIENT_IP_HEADER
+ * to cf-connecting-ip instead, since Caddy then only sees Cloudflare's address.
+ */
 export function clientIp(request: Request) {
-  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+  const header = process.env.CLIENT_IP_HEADER?.trim().toLowerCase();
+  if (header) return request.headers.get(header)?.trim() || "local";
+  return request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "local";
 }

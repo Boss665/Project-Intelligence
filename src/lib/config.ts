@@ -14,6 +14,13 @@ export const MAIN_DOMAIN = "nightfall-lightspeedai.xyz";
 export const MAIN_SITE_URL = `https://${MAIN_DOMAIN}`;
 export const STUDY_URL = `https://app.${MAIN_DOMAIN}`;
 
+/**
+ * Cloudflare Turnstile site key for the sign-in and sign-up forms. It's public
+ * (it's sent to every browser); the matching secret key is only on the server,
+ * in TURNSTILE_SECRET_KEY (see DEPLOY.md).
+ */
+export const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "0x4AAAAAAGFO0A7lzKFI9_FO";
+
 /** Where students and parents can reach us, shown on the Contact page. */
 export const SUPPORT_EMAIL = `support.study@${MAIN_DOMAIN}`;
 

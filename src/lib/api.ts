@@ -126,9 +126,16 @@ export interface SessionInfo {
 
 export const getSession = () => get<SessionInfo>("/auth/session");
 
-export const signIn = (input: { email: string; password: string }) => call<SessionInfo>("POST", "/auth/login", input, true);
+export const signIn = (input: { email: string; password: string; turnstileToken: string }) => call<SessionInfo>("POST", "/auth/login", input, true);
 
-export const signUp = (input: { name: string; email: string; password: string; level: string; accountType: "student" | "parent" }) =>
+export const signUp = (input: {
+  name: string;
+  email: string;
+  password: string;
+  level: string;
+  accountType: "student" | "parent";
+  turnstileToken: string;
+}) =>
   call<SessionInfo>("POST", "/auth/signup", input, true);
 
 export async function signOut() {
