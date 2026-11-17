@@ -41,6 +41,7 @@ import type {
   UsageSummary,
   Worksheet,
 } from "@/lib/types";
+import { RateLimited, rateLimit, type RateBucket } from "./rate-limit";
 import { apiBase, generate, parseJsonReply, planOf, testEndpoint } from "./ai";
 import {
   accessOf,
@@ -1285,6 +1286,20 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["PUT", "/admin/spend", "admin", putSpend],
 ];
 
+/** Routes that cost more than a normal request, and the extra limit each one counts against. */
+const HEAVY: Record<string, RateBucket> = {
+  "POST /chat": "ai",
+  "POST /study-sets": "ai",
+  "POST /worksheets": "ai",
+  "POST /tutoring": "ai",
+  "POST /tutoring/:id/reply": "ai",
+  "POST /syllabus": "files",
+  "GET /worksheets/:id/export": "files",
+};
+
+/** Largest request body accepted, in bytes: an upload plus room for the form around it. */
+const MAX_BODY_BYTES = (MAX_UPLOAD_MB + 1) * 1024 * 1024;
+
 function match(pattern: string, segments: string[]) {
   const parts = pattern.split("/").filter(Boolean);
   if (parts.length !== segments.length) return null;
@@ -1310,18 +1325,34 @@ function sameSite(request: Request) {
 
 export async function handle(request: Request, segments: string[]): Promise<Response> {
   try {
+    rateLimit("ip", clientIp(request));
+    // Refuse oversized bodies before reading them, so a huge upload can't fill the server's memory.
+    if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) {
+      throw new HttpError(413, `Files must be ${MAX_UPLOAD_MB} MB or smaller.`);
+    }
     for (const [method, pattern, access, handler] of ROUTES) {
       if (method !== request.method) continue;
       const params = match(pattern, segments);
       if (!params) continue;
       if (method !== "GET" && !sameSite(request)) throw new HttpError(403, "That request came from another site.");
       const user = requireAccess(request, access) as UserRow;
+      if (user) {
+        rateLimit("user", user.id);
+        const heavy = HEAVY[`${method} ${pattern}`];
+        if (heavy) rateLimit(heavy, user.id);
+      }
       const result = await handler({ request, url: new URL(request.url), user, params });
       if (result instanceof Response) return result;
       return Response.json(result ?? { ok: true }, { headers: { "cache-control": "no-store" } });
     }
     throw new HttpError(404, "Not found.");
   } catch (error) {
+    if (error instanceof RateLimited) {
+      return Response.json(
+        { error: error.message, code: error.code },
+        { status: 429, headers: { "retry-after": String(error.retryAfterSeconds) } }
+      );
+    }
     if (error instanceof HttpError) {
       return Response.json({ error: error.message, code: error.code }, { status: error.status });
     }

@@ -178,7 +178,7 @@ echo "${HASH:0:4}"
 The last line should print `$2a$`. Then write the file, check it and restart Caddy:
 
 ```bash
-printf 'app.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\tbasic_auth /admin* {\n\t\tadmin %s\n\t}\n\treverse_proxy web:3000\n}\n' "$HASH" > Caddyfile
+printf 'app.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 25MB\n\t}\n\tbasic_auth /admin* {\n\t\tadmin %s\n\t}\n\treverse_proxy web:3000\n}\n' "$HASH" > Caddyfile
 docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker compose restart caddy
 ```
@@ -210,6 +210,45 @@ Caddy gets the HTTPS certificates for the new names by itself on the first visit
 
 When Worldbuilder or Tactical Simulator launch, they get their own subdomain (`worldbuilder.`, `tactical.`) and their own Caddy block.
 
+### 7. Protect against floods (DDoS)
+
+The app limits how fast any one address or account can send requests (see `src/server/rate-limit.ts`): 300 a minute per address, 120 a minute per account, 20 AI requests and 10 uploads or downloads a minute per account. Anyone who goes over is asked to wait a moment. That stops one person or script hammering the app, but it can't stop a real flood: by the time a request reaches the app, it has already used the server's bandwidth. These two steps add protection in front of the app.
+
+**a. Cap upload size in Caddy.** New installs already have this from step 5. If your Caddyfile was made before it was added, run this once (it changes nothing if the cap is already there):
+
+```bash
+cd /opt/routing-stack
+grep -q 'max_size' Caddyfile || sed -i '/^app\.nightfall-lightspeedai\.xyz {/a\\trequest_body {\n\t\tmax_size 25MB\n\t}' Caddyfile
+docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose restart caddy
+```
+
+**b. Put Cloudflare in front (free plan).** This is the real flood protection: Cloudflare sits between visitors and the server, hides the server's address and soaks up floods before they reach you.
+
+1. Sign up at cloudflare.com, **Add a site** and enter `nightfall-lightspeedai.xyz`. Pick the Free plan.
+2. Cloudflare copies your DNS records. Check there are **A** records for `app`, `@` and `www` pointing to `213.35.114.162`, each with the cloud **orange** (Proxied).
+3. At your domain registrar, change the nameservers to the two Cloudflare gives you. It can take up to a day; Cloudflare emails you when it's active.
+4. In Cloudflare, under **SSL/TLS → Overview**, choose **Full (strict)**. Caddy's certificates keep working behind it.
+5. Tell the app to read visitors' real addresses from Cloudflare, or every visitor shares one rate limit. Add this line to `web.env`, then apply it:
+
+   ```bash
+   echo 'CLIENT_IP_HEADER=cf-connecting-ip' >> /opt/routing-stack/web.env
+   cd /opt/routing-stack && docker compose up -d web
+   ```
+
+6. **Close the back door.** Until the server only accepts web traffic from Cloudflare, anyone who knows (or finds) `213.35.114.162` can go around Cloudflare, and could also fake the `cf-connecting-ip` header. If the server uses `ufw`, this allows ports 80 and 443 only from Cloudflare's published addresses. It doesn't touch SSH (port 22), so you can't lock yourself out, but run `sudo ufw status` first: if ufw isn't active, check with your hosting provider's firewall instead.
+
+   ```bash
+   for ip in $(curl -fsS https://www.cloudflare.com/ips-v4) $(curl -fsS https://www.cloudflare.com/ips-v6); do sudo ufw allow proto tcp from "$ip" to any port 80,443; done
+   sudo ufw delete allow 80/tcp
+   sudo ufw delete allow 443/tcp
+   sudo ufw status numbered
+   ```
+
+   The two `delete` lines remove the old "open to everyone" rules; if one says `Could not delete non-existent rule`, that's fine. The last command should list ports 80 and 443 only next to Cloudflare addresses. Docker can publish ports past ufw: if `docker compose ps caddy` shows `0.0.0.0:443->443`, also ask your hosting provider's firewall to allow 80 and 443 only from the addresses at https://www.cloudflare.com/ips/.
+
+7. If the site is ever under attack, turn on **Security → Settings → I'm Under Attack mode** in Cloudflare until it passes.
+
 ---
 
 ## Updating after a change on GitHub
@@ -235,6 +274,7 @@ cd /opt/routing-stack && docker compose up -d web
 | `ADMIN_PASSWORD` | The admin's password. Change it here; the new one works after `docker compose up -d web`. |
 | `ADMIN_NAME` | The name shown for the admin in the app (optional). |
 | `APP_SECRET` | Optional. The secret that encrypts saved API keys. Leave it out and the app makes one and keeps it in the data volume, which is the simplest choice. |
+| `CLIENT_IP_HEADER` | Optional. Where to read a visitor's real address for rate limits. Leave it out behind Caddy alone; set it to `cf-connecting-ip` behind Cloudflare (see [step 7](#7-protect-against-floods-ddos)). |
 | `APP_TIMEZONE` | Optional. The time zone for "today" and the daily message cap. Defaults to `Asia/Singapore`. |
 
 Two things to know:
