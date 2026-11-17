@@ -42,6 +42,7 @@ import type {
   Worksheet,
 } from "@/lib/types";
 import { RateLimited, rateLimit, type RateBucket } from "./rate-limit";
+import { checkHuman } from "./turnstile";
 import { apiBase, generate, parseJsonReply, planOf, testEndpoint } from "./ai";
 import {
   accessOf,
@@ -187,6 +188,7 @@ const signUp: Handler = async ({ request }) => {
 
   const ipKey = `signup:${clientIp(request)}`;
   if (tooManyAttempts(ipKey, 5)) throw new HttpError(429, "Too many sign-ups from here. Try again in an hour.");
+  await checkHuman(input.turnstileToken, "signup", clientIp(request));
   const waiting = db().prepare("SELECT COUNT(*) AS n FROM users WHERE status = 'waiting'").get() as { n: number };
   if (waiting.n >= 500) throw new HttpError(503, "Sign-ups are paused for now. Please try again later.");
   if (db().prepare("SELECT 1 FROM users WHERE email = ?").get(email)) {
@@ -209,6 +211,7 @@ const signIn: Handler = async ({ request }) => {
   const password = typeof input.password === "string" ? input.password : "";
   const key = `login:${clientIp(request)}:${email}`;
   if (tooManyAttempts(key, 8)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  await checkHuman(input.turnstileToken, "login", clientIp(request));
 
   const user = db().prepare("SELECT * FROM users WHERE email = ?").get(email) as UserRow | undefined;
   if (!user || !verifyPassword(password, user.password_hash)) {

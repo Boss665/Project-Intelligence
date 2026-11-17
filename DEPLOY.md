@@ -249,6 +249,20 @@ docker compose restart caddy
 
 7. If the site is ever under attack, turn on **Security → Settings → I'm Under Attack mode** in Cloudflare until it passes.
 
+### 8. Turnstile (bot check on sign-in and sign-up)
+
+The sign-in and sign-up forms show Cloudflare's Turnstile check, so bots can't guess passwords or flood the app with sign-ups. The widget's public **site key** is already in the app (`TURNSTILE_SITE_KEY` in `src/lib/config.ts`). The **secret key** must only be on the server, never in git. Add it to `web.env`, then apply it:
+
+```bash
+read -s -p "Turnstile secret key: " TS; echo
+echo "TURNSTILE_SECRET_KEY=$TS" >> /opt/routing-stack/web.env; unset TS
+cd /opt/routing-stack && docker compose up -d web
+```
+
+Then check, in the Cloudflare dashboard under **Turnstile → your widget → Hostname management**, that `app.nightfall-lightspeedai.xyz` is listed, or the widget shows an error on the live site. To try it on your own computer, add `localhost` there too, or use Cloudflare's test keys: site key `1x00000000000000000000AA` (in `NEXT_PUBLIC_TURNSTILE_SITE_KEY`) with secret `1x0000000000000000000000000000000AA`, which always pass.
+
+If the secret is ever leaked, use **Rotate secret key** on the widget in Cloudflare and update `web.env` the same way.
+
 ---
 
 ## Updating after a change on GitHub
@@ -274,6 +288,7 @@ cd /opt/routing-stack && docker compose up -d web
 | `ADMIN_PASSWORD` | The admin's password. Change it here; the new one works after `docker compose up -d web`. |
 | `ADMIN_NAME` | The name shown for the admin in the app (optional). |
 | `APP_SECRET` | Optional. The secret that encrypts saved API keys. Leave it out and the app makes one and keeps it in the data volume, which is the simplest choice. |
+| `TURNSTILE_SECRET_KEY` | The Cloudflare Turnstile **secret** key, which checks that sign-ins and sign-ups come from a person, not a bot (see [Turnstile](#turnstile-bot-check-on-sign-in-and-sign-up)). Without it the check is skipped. |
 | `CLIENT_IP_HEADER` | Optional. Where to read a visitor's real address for rate limits. Leave it out behind Caddy alone; set it to `cf-connecting-ip` behind Cloudflare (see [step 7](#7-protect-against-floods-ddos)). |
 | `APP_TIMEZONE` | Optional. The time zone for "today" and the daily message cap. Defaults to `Asia/Singapore`. |
 
