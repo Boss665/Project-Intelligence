@@ -14,6 +14,9 @@ export const MAIN_DOMAIN = "nightfall-lightspeedai.xyz";
 export const MAIN_SITE_URL = `https://${MAIN_DOMAIN}`;
 export const STUDY_URL = `https://app.${MAIN_DOMAIN}`;
 
+/** Where students and parents can reach us, shown on the Contact page. */
+export const SUPPORT_EMAIL = `support.study@${MAIN_DOMAIN}`;
+
 /** Currency used for provider costs on the admin Usage screen. */
 export const COST_CURRENCY = "US$";
 
@@ -24,7 +27,7 @@ export const MAX_SYLLABUS_DOCS = 10;
 export const MAX_UPLOAD_MB = 20;
 
 /** How much saved syllabus text is sent to the AI with each message, in characters. */
-export const MAX_SYLLABUS_PROMPT_CHARS = 6000;
+export const MAX_SYLLABUS_PROMPT_CHARS = 4000;
 
 /** File types accepted on the Syllabus screen. */
 export const SYLLABUS_FILE_TYPES = ".pdf,.docx,.txt";

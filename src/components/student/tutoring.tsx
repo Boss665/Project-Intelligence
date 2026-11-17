@@ -22,6 +22,7 @@ import {
 import { Field, Segmented, Textarea } from "@/components/ui/form";
 import { keys, listSessions, replyInSession, startSession } from "@/lib/api";
 import { SUBJECTS } from "@/lib/config";
+import { useMyPlan } from "@/lib/use-plan";
 import type { HelpLevel, TutoringSession } from "@/lib/types";
 
 const HELP = [
@@ -42,6 +43,20 @@ export function TutoringScreen() {
   const [activeId, setActiveId] = useState<string | null>(null);
 
   const active = sessions?.find((s) => s.id === activeId);
+  const { tutoring } = useMyPlan();
+
+  if (!tutoring) {
+    return (
+      <Page>
+        <PageHeader eyebrow="Study tools" title="Tutoring" description="Work through a problem one step at a time with a tutor." />
+        <Card>
+          <CardTitle description="Your plan doesn't include Tutoring. Ask a parent to switch you to Pro or Max on their Family page.">
+            Not on your plan
+          </CardTitle>
+        </Card>
+      </Page>
+    );
+  }
 
   async function start() {
     setStarting(true);

@@ -8,6 +8,7 @@
  *   - fiveHour: a rolling window of the last 5 hours
  *   - daily: since midnight in the app's time zone
  *   - weekly: since Monday 00:00 in the app's time zone
+ *   - total: everything ever used; never resets (the free trial's limit)
  */
 import type { LimitWindow, TierId } from "./types";
 
@@ -15,6 +16,7 @@ export const LIMIT_WINDOWS: ReadonlyArray<{ id: LimitWindow; label: string; ever
   { id: "fiveHour", label: "5-hour", every: "every 5 hours" },
   { id: "daily", label: "Today", every: "per day" },
   { id: "weekly", label: "This week", every: "per week" },
+  { id: "total", label: "Trial total", every: "in total (never resets)" },
 ];
 
 /** Length of the rolling window, in milliseconds. */

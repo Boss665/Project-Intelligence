@@ -95,7 +95,7 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
             <Field label="Plan name">
               <Input value={plan.name} onChange={(e) => update(plan.id, { name: e.target.value })} />
             </Field>
-            <Field label="Price per month" hint="What parents pay, e.g. S$5">
+            <Field label="Price per month" hint={plan.id === "trial" ? "The free trial isn't sold; leave this empty." : "What parents pay, e.g. S$5"}>
               <Input value={plan.price} onChange={(e) => update(plan.id, { price: e.target.value })} placeholder="S$0" />
             </Field>
             <div className="flex flex-col gap-1.5">
@@ -107,7 +107,7 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
                     <Input
                       inputMode="numeric"
                       aria-label={`${plan.name || "Plan"} limit ${w.every}`}
-                      value={plan.limits[w.id] || ""}
+                      value={plan.limits?.[w.id] || ""}
                       onChange={(e) =>
                         update(plan.id, { limits: { ...plan.limits, [w.id]: Number(e.target.value.replace(/[^\d]/g, "")) || 0 } })
                       }
@@ -118,7 +118,7 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
                 </label>
               ))}
               <span className="text-xs text-muted">
-                {LIMIT_WINDOWS.map((w) => (plan.limits[w.id] ? `${formatUnits(plan.limits[w.id])} ${w.every}` : `no limit ${w.every}`)).join(" · ")}
+                {LIMIT_WINDOWS.map((w) => (plan.limits?.[w.id] ? `${formatUnits(plan.limits[w.id])} ${w.every}` : `no limit ${w.every}`)).join(" · ")}
               </span>
             </div>
             <span className="text-[13px] text-muted">AI tiers included</span>
@@ -131,6 +131,13 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
                 onChange={(on) => setTier(plan, tier.id, on)}
               />
             ))}
+            <span className="text-[13px] text-muted">Tools</span>
+            <SwitchRow
+              title="Tutoring"
+              description="Step-by-step tutor sessions"
+              checked={plan.tutoring !== false}
+              onChange={(on) => update(plan.id, { tutoring: on })}
+            />
           </Card>
         ))}
       </div>

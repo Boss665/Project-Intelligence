@@ -16,9 +16,10 @@ import { startOf } from "./time";
 
 export function planOf(user: UserRow): Plan {
   const plans = getSetting<Plan[]>("plans");
-  const plan = plans.find((p) => p.id === user.plan_id) ?? plans[0];
-  // Admins can try every tier, so they can test before students do.
-  return user.role === "admin" ? { ...plan, tiers: ["lite", "standard", "pro"] } : plan;
+  // Admins are always on Max (x5), with every tier and tool, so they can test before students do.
+  const id = user.role === "admin" ? "max5" : user.plan_id;
+  const plan = plans.find((p) => p.id === id) ?? plans.find((p) => p.id === "basic") ?? plans[0];
+  return user.role === "admin" ? { ...plan, tiers: ["lite", "standard", "pro"], tutoring: true } : plan;
 }
 
 function monthCost() {
@@ -121,7 +122,8 @@ function systemPrompt(user: UserRow, tier: TierId, input: GenerateInput) {
   const level = input.level || user.level || "Not set";
   const blocks: Partial<Record<PromptBlock, string>> = {};
   const stageBlock = stageBlockFor(input.mode, level);
-  for (const block of ["shared", tier, ...(stageBlock ? [stageBlock] : [])] as PromptBlock[]) {
+  const modeBlock: PromptBlock = input.mode === "general" ? "general" : "teaching";
+  for (const block of ["shared", modeBlock, tier, ...(stageBlock ? [stageBlock] : [])] as PromptBlock[]) {
     const text = currentPrompt(block);
     if (text.trim()) blocks[block] = text;
   }
@@ -132,7 +134,7 @@ function systemPrompt(user: UserRow, tier: TierId, input: GenerateInput) {
       subject: input.subject,
       level,
       effort: input.effort,
-      syllabusText: syllabusText(user.id, input.subject, level),
+      syllabusText: input.mode === "general" ? undefined : syllabusText(user.id, input.subject, level),
       instructions: input.instructions,
       profile: readProfile(user),
     },
@@ -141,6 +143,9 @@ function systemPrompt(user: UserRow, tier: TierId, input: GenerateInput) {
 }
 
 /* ---------- one AI reply, start to finish ---------- */
+
+/** Most earlier messages sent back to the AI with each request, to keep prompts small. */
+const MAX_HISTORY = 20;
 
 export interface GenerateInput {
   mode: Mode;
@@ -186,7 +191,7 @@ export async function generate(user: UserRow, input: GenerateInput): Promise<str
 
   const messages: WireMessage[] = [
     { role: "system", content: systemPrompt(user, tier.id, input) },
-    ...input.messages.slice(-40).map((m) => ({ role: m.role, content: m.text.slice(0, 20_000) })),
+    ...input.messages.slice(-MAX_HISTORY).map((m) => ({ role: m.role, content: m.text.slice(0, 20_000) })),
   ];
   const maxTokens = Number.parseInt(tier.maxReplyTokens, 10);
   const record = db().prepare(

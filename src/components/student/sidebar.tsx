@@ -10,8 +10,10 @@ import {
   Folder,
   Globe,
   GraduationCap,
+  LifeBuoy,
   LogOut,
   Menu,
+  MessageCircle,
   PanelLeft,
   ShieldCheck,
   SlidersHorizontal,
@@ -27,10 +29,11 @@ import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { Brand } from "@/components/brand";
 import { ProgressBar } from "@/components/ui/core";
-import { getMe, getMyUsage, getPlans, go, keys, signOut } from "@/lib/api";
+import { getMe, getMyUsage, go, keys, signOut } from "@/lib/api";
 import { formatReset } from "@/lib/limits";
 import { chatStore } from "@/lib/chat-store";
 import { cn } from "@/lib/cn";
+import { useMyPlan } from "@/lib/use-plan";
 import { ProfileDialog } from "./profile-dialog";
 import { RegionDialog } from "./region-dialog";
 
@@ -48,7 +51,10 @@ const MAIN_NAV: NavItem[] = [
   { href: "/projects", label: "Projects", icon: Folder },
 ];
 
+/** Everyday chat, not just schoolwork. */
+const CHAT_ITEM: NavItem = { href: "/chat", label: "Chat", icon: MessageCircle };
 const PLANS_ITEM: NavItem = { href: "/plans", label: "Plans", icon: CreditCard };
+const CONTACT_ITEM: NavItem = { href: "/contact", label: "Contact", icon: LifeBuoy };
 
 const rowClass =
   "relative flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-ink/90 transition-colors duration-150 hover:bg-hover hover:text-ink";
@@ -70,6 +76,9 @@ export function StudentSidebar() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [regionOpen, setRegionOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const { tutoring } = useMyPlan();
+  // Tutoring isn't on every plan (not on Basic).
+  const mainNav = MAIN_NAV.filter((item) => tutoring || item.href !== "/tutoring");
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
   const closeMobile = () => setMobileOpen(false);
@@ -92,8 +101,10 @@ export function StudentSidebar() {
         <SquarePen size={18} className="text-accent" aria-hidden="true" />
       </Link>
 
+      <NavLink item={CHAT_ITEM} active={isActive(CHAT_ITEM.href)} onNavigate={closeMobile} />
+
       <span className={groupLabel}>Study tools</span>
-      {MAIN_NAV.map((item) => (
+      {mainNav.map((item) => (
         <NavLink key={item.href} item={item} active={isActive(item.href)} onNavigate={closeMobile} />
       ))}
 
@@ -101,6 +112,7 @@ export function StudentSidebar() {
 
       <span className={groupLabel}>Account</span>
       <NavLink item={PLANS_ITEM} active={isActive(PLANS_ITEM.href)} onNavigate={closeMobile} />
+      <NavLink item={CONTACT_ITEM} active={isActive(CONTACT_ITEM.href)} onNavigate={closeMobile} />
       <button
         type="button"
         aria-expanded={settingsOpen}
@@ -180,11 +192,13 @@ export function StudentSidebar() {
           >
             <SquarePen size={18} aria-hidden="true" />
           </Link>
-          {MAIN_NAV.map((item) => (
+          <RailLink item={CHAT_ITEM} active={isActive(CHAT_ITEM.href)} />
+          {mainNav.map((item) => (
             <RailLink key={item.href} item={item} active={isActive(item.href)} />
           ))}
           <div aria-hidden="true" className="flex-1" />
           <RailLink item={PLANS_ITEM} active={isActive(PLANS_ITEM.href)} />
+          <RailLink item={CONTACT_ITEM} active={isActive(CONTACT_ITEM.href)} />
           <button
             type="button"
             aria-label="Settings"
@@ -299,8 +313,7 @@ function Avatar({ size = "md" }: { size?: "md" | "lg" }) {
 
 function UserRow() {
   const { data: me } = useSWR(keys.me, getMe);
-  const { data: plans } = useSWR(keys.plans, getPlans);
-  const plan = plans?.find((p) => p.id === me?.planId);
+  const { plan } = useMyPlan();
   return (
     <div className="mt-1 flex min-h-[52px] items-center gap-3 px-2 font-medium">
       <Avatar />
@@ -308,7 +321,7 @@ function UserRow() {
         <span className="truncate">{me?.name ?? "…"}</span>
         {plan && (
           <span className="truncate text-xs font-normal text-muted">
-            {me?.role === "admin" ? "Admin" : me?.access.kind === "trial" ? `${plan.name} trial` : `${plan.name} plan`}
+            {me?.role === "admin" ? "Admin" : me?.access.kind === "trial" ? (plan.id === "trial" ? "Free trial" : `${plan.name} trial`) : `${plan.name} plan`}
             {me?.level ? ` · ${me.level}` : ""}
           </span>
         )}

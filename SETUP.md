@@ -139,24 +139,27 @@ A simple starting point that fits your plan: a fast, cheap model for Lite, a Son
 
 ### Plans
 
-There are three plans, **Basic**, **Pro** and **Max**. For each:
+There are four paid plans, **Basic**, **Pro**, **Max (x3)** and **Max (x5)**, plus the **Free trial** plan, which parents can't buy. The admin account is always on Max (x5). For each:
 
 | Field | What it does |
 | --- | --- |
 | **Plan name** | Shown to students. |
-| **Price per month** | Shown on the student **Plans** page. Already set to S$5 (Basic), S$10 (Pro) and S$40 (Max). This is the full amount parents pay; no GST is added. |
-| **Usage limits, in tokens** | Three limits: **Every 5 hours** (a rolling window over the last 5 hours), **Per day** (resets at midnight) and **Per week** (resets Monday at midnight), Singapore time. Every token a message uses, sent and received, counts once on Lite, twice on Standard and 3.5 times on Pro (the multipliers in **AI tiers**). Leave a limit empty for no limit. |
+| **Price per month** | Shown on the student **Plans** page. Already set to S$4.50 (Basic), S$10 (Pro), S$25 (Max (x3)) and S$40 (Max (x5)). Leave it empty on the Free trial. This is the full amount parents pay; no GST is added. |
+| **Usage limits, in tokens** | Four limits: **Every 5 hours** (a rolling window over the last 5 hours), **Per day** (resets at midnight), **Per week** (resets Monday at midnight), Singapore time, and **In total** (never resets; used by the Free trial). Every token a message uses, sent and received, counts once on Lite, twice on Standard and 3.5 times on Pro (the multipliers in **AI tiers**). Leave a limit empty for no limit. |
 | **AI tiers included** | Which tiers the plan can use. A student can see other tiers in the menu, marked with the plan that unlocks them, but can't use them. |
+| **Tools: Tutoring** | Whether the plan includes Tutoring. Off on Basic. |
 
 Press **Save plans**.
 
 The starting limits are:
 
-| Plan | Every 5 hours | Per day | Per week |
-| --- | --- | --- | --- |
-| Basic | 30,000 | 80,000 | 300,000 |
-| Pro (3x Basic) | 90,000 | 240,000 | 900,000 |
-| Max (5x Pro) | 450,000 | 1,200,000 | 4,500,000 |
+| Plan | Every 5 hours | Per day | Per week | In total |
+| --- | --- | --- | --- | --- |
+| Free trial | – | – | – | 50,000 |
+| Basic | 25,500 | 68,000 | 255,000 | – |
+| Pro (3x Basic) | 76,500 | 204,000 | 765,000 | – |
+| Max (x3) (3x Pro) | 229,500 | 612,000 | 2,295,000 | – |
+| Max (x5) (5x Pro) | 382,500 | 1,020,000 | 3,825,000 | – |
 
 A typical message uses roughly 1,500 to 3,000 tokens, including the system prompt and the chat so far. Check the limits against your provider's prices before launch: a student who uses a full weekly limit on Pro every week can cost more than their plan brings in.
 
@@ -172,7 +175,7 @@ Students see "Code applied: 10% off your next bill". The next time their parent 
 
 **Screen: Payments.**
 
-1. **Fill in PayNow and free trial:** your PayNow UEN or mobile number, the name parents will see in their bank app, the trial length (7 days by default, 0 turns it off), the plan used during the trial (Basic), how many days each payment adds (30) and a short note for parents. Press **Save**.
+1. **Fill in PayNow and free trial:** your PayNow UEN or mobile number, the name parents will see in their bank app, the trial length (3 days by default, 0 turns it off), the plan used during the trial (Free trial), how many days each payment adds (30) and a short note for parents. Press **Save**.
 2. **How a trial starts:** when you approve a student, or straight away when a parent makes a login for their child. Each student gets one trial. When it ends, the study tools are locked and the student is told to ask a parent.
 3. **How a parent pays:** on their **Family** page they press **Choose a plan**, pick one and get your PayNow details, the amount and a reference such as `NS-7KQ2MX`. They pay with that reference.
 4. **You confirm:** check the payment arrived in your bank app with that reference, then press **Confirm** under **Waiting to confirm**. The child moves to that plan and gets 30 more days, counted from when their trial or current paid time ends. **Reject** if no money came in.
@@ -224,7 +227,7 @@ cd /opt/routing-stack && docker compose logs --tail=50 web | grep "\[ai\]"
 
 **Parents** don't pick a level. Once you approve them they sign in to a **Family** page instead of the study app. There they can **Add a child**: either make a new login for them (ready at once, trial starts straight away, no approval needed) or link an account the child already has, using the 6-letter code on the child's **Plans** page. Each parent account can have up to 6 children. On the Family page they see each child's trial or paid status and usage, and choose plans. Parents can't use the study tools themselves.
 
-New students start on the trial plan (**Basic**). Their level is sent to the AI with every message, so answers match what they're taught. They can change it any time under **Settings → Region & level**, and pick a different level for a single worksheet or syllabus document. Under **Settings → Profile** they can change their name and, optionally, tell the AI what to call them, their course (Standard or Foundation in Primary; G1–G3 in Secondary), how detailed explanations should be, their interests and their goals. This is added to the AI's prompt as preferences, never as instructions.
+New students start on the **Free trial** plan: 3 days, with one usage limit that never resets. Their level is sent to the AI with every message, so answers match what they're taught. They can change it any time under **Settings → Region & level**, and pick a different level for a single worksheet or syllabus document. Under **Settings → Profile** they can change their name and, optionally, tell the AI what to call them, their course (Standard or Foundation in Primary; G1–G3 in Secondary), how detailed explanations should be, their interests and their goals. This is added to the AI's prompt as preferences, never as instructions.
 
 ## 9. Look after students
 
