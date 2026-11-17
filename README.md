@@ -48,6 +48,8 @@ Other commands:
 | `/tutoring` | Step-by-step tutoring sessions |
 | `/syllabus` | Save syllabus documents |
 | `/projects` | Group chats into projects |
+| `/chat` | Everyday chat about anything, not just schoolwork |
+| `/contact` | Support email and beta notes |
 | `/plans` | Plans, the student's trial or paid status, their parent link code, and a promo code box |
 | `/family` | Parents: add or link children, see their trial and usage, choose and pay for plans |
 | `/admin/users` | Approve sign-ups; change plans; suspend or remove students |
@@ -108,7 +110,7 @@ DEPLOY.md has the Caddy and DNS steps.
 ## How the server works
 
 - **Accounts.** Students and parents sign up and wait; an admin approves them under Users & access. Parents can also make logins for their children, which are ready at once.
-- **Trials and payments.** Each student gets one free trial (7 days of Basic by default). After it, the AI is locked until a parent pays: the parent pays by PayNow with a reference code and an admin confirms it, which adds 30 days. The rules are in `src/server/billing.ts`. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
+- **Trials and payments.** Each student gets one free trial (3 days on the Free trial plan by default, with a usage limit that never resets). After it, the AI is locked until a parent pays: the parent pays by PayNow with a reference code and an admin confirms it, which adds 30 days. The rules are in `src/server/billing.ts`. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
 - **Every message is checked on the server** before anything is sent to a provider: signed in, approved, plan includes the tier, under the plan's 5-hour, daily and weekly usage limits (tokens x tier multiplier), under the monthly spend limit.
 - **Where requests go.** The gateway first, then each switched-on provider that has a key, in list order. Turning off "Switch providers automatically" uses only the first.
 - **Keys.** Gateway and provider keys are stored encrypted and never sent back to the browser. The encryption secret is `APP_SECRET` if set, otherwise a file in the data folder.

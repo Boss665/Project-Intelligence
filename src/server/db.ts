@@ -138,12 +138,22 @@ const DEFAULT_TIERS: TierSettings = {
 
 /**
  * Usage limits are in usage units (tokens x tier multiplier, see
- * src/lib/limits.ts). Pro has 3x Basic's limits; Max has 5x Pro's at 4x the price.
+ * src/lib/limits.ts). Pro has 3x Basic's limits, Max (x3) 3x Pro's and
+ * Max (x5) 5x Pro's. The free trial has one small limit that never resets.
  */
-const DEFAULT_PLANS: Plan[] = [
-  { id: "basic", name: "Basic", price: "S$5", limits: { fiveHour: 30_000, daily: 80_000, weekly: 300_000 }, tiers: ["lite", "standard"] },
-  { id: "pro", name: "Pro", price: "S$10", limits: { fiveHour: 90_000, daily: 240_000, weekly: 900_000 }, tiers: ["lite", "standard", "pro"] },
-  { id: "max", name: "Max", price: "S$40", limits: { fiveHour: 450_000, daily: 1_200_000, weekly: 4_500_000 }, tiers: ["lite", "standard", "pro"] },
+const BASIC_LIMITS = { fiveHour: 25_500, daily: 68_000, weekly: 255_000 };
+const scaled = (times: number) => ({
+  fiveHour: BASIC_LIMITS.fiveHour * times,
+  daily: BASIC_LIMITS.daily * times,
+  weekly: BASIC_LIMITS.weekly * times,
+  total: 0,
+});
+export const DEFAULT_PLANS: Plan[] = [
+  { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 50_000 }, tiers: ["lite", "standard"], tutoring: true },
+  { id: "basic", name: "Basic", price: "S$4.50", limits: scaled(1), tiers: ["lite", "standard"], tutoring: false },
+  { id: "pro", name: "Pro", price: "S$10", limits: scaled(3), tiers: ["lite", "standard", "pro"], tutoring: true },
+  { id: "max", name: "Max (x3)", price: "S$25", limits: scaled(9), tiers: ["lite", "standard", "pro"], tutoring: true },
+  { id: "max5", name: "Max (x5)", price: "S$40", limits: scaled(15), tiers: ["lite", "standard", "pro"], tutoring: true },
 ];
 
 /** SHA-256 of the earlier, longer default prompts, so untouched ones can be swapped for the shorter text. */
@@ -152,6 +162,14 @@ const OLD_DEFAULT_PROMPT_HASHES = new Set([
   "afa867e194360bcb1822238c05ead8f2adcd32e41106264cfcf9d234196ac989",
   "a17d989062fe02a01a9c335ba6a9e055531bf74fafa0c3bc9d1acf9644e7b487",
   "682105359873766b7d0f79467987c3043158e86e8c80584e99b20c176e18f01e",
+  // The defaults before the prompts were cut down again (Nov 2026).
+  "ca8064e85aa9b21a1b28bdf1a948a5547e2e9dc3295c1acf5889ea1d823b2b8b",
+  "5db56be9f8a9550a21ff7ad702d121c0c5647ef63f8ec93ec5c211a1b9e8356b",
+  "106db5d192a3a7571655c3343a0f9bae8ddf3a6b6dec5e353e5caafac3779677",
+  "95a72336985fccf42b57bf38feb18b7d68015be71ca6a484164ffaeca680b77c",
+  "483ece09554b1b644240ee62f1919fcef745772457ff3073562324a98aa4e50e",
+  "12664a2d8eab6fc377aac0244e22a2f4f1348904c505b844254d2abea241bbd8",
+  "0b3a371adb89172faef530d6f3668d0ead9ec3b7732cd9118359546c0e44b63f",
 ]);
 
 const DEFAULT_SPEND: SpendSettings = { monthlyLimit: "", alertPercent: "80", blockAtLimit: true };
@@ -234,7 +252,7 @@ function upgrade(conn: DatabaseSync) {
   }
 
   // Swap the earlier, longer default prompts for the shorter ones, if nobody has edited them.
-  for (const block of ["shared", "lite", "standard", "pro"] as const) {
+  for (const block of PROMPT_BLOCKS) {
     const current = conn
       .prepare("SELECT text, saved_by FROM prompt_versions WHERE block = ? AND current = 1 ORDER BY saved_at DESC LIMIT 1")
       .get(block) as { text: string; saved_by: string } | undefined;
@@ -310,6 +328,28 @@ function upgrade(conn: DatabaseSync) {
     }
     if (changed) conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify(plans));
   }
+
+  // New pricing (Nov 2026): Basic/Pro/Max get the new prices and limits, Max (x5) and the
+  // free-trial plan are added, trials become 3 days on the trial plan, and admins get Max (x5).
+  if (!conn.prepare("SELECT 1 FROM settings WHERE key = 'pricing_v2'").get()) {
+    const row = conn.prepare("SELECT value FROM settings WHERE key = 'plans'").get() as { value: string } | undefined;
+    if (row) {
+      const stored = JSON.parse(row.value) as Plan[];
+      const plans = DEFAULT_PLANS.map((plan) => {
+        const old = stored.find((p) => p.id === plan.id);
+        // Keep the admin's choice of AI tiers; everything else takes the new defaults.
+        return old && plan.id !== "trial" && plan.id !== "max5" ? { ...structuredClone(plan), tiers: old.tiers } : structuredClone(plan);
+      });
+      conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify(plans));
+    }
+    const billingRow = conn.prepare("SELECT value FROM settings WHERE key = 'billing'").get() as { value: string } | undefined;
+    if (billingRow) {
+      const settings = { ...JSON.parse(billingRow.value), trialDays: 3, trialPlan: "trial" };
+      conn.prepare("UPDATE settings SET value = ? WHERE key = 'billing'").run(JSON.stringify(settings));
+    }
+    conn.exec("UPDATE users SET plan_id = 'max5' WHERE role = 'admin'");
+    conn.prepare("INSERT INTO settings (key, value) VALUES ('pricing_v2', '1')").run();
+  }
 }
 
 function seed(conn: DatabaseSync) {
@@ -338,12 +378,12 @@ function seed(conn: DatabaseSync) {
     const existing = conn.prepare("SELECT id FROM users WHERE email = ?").get(email) as { id: string } | undefined;
     if (existing) {
       conn
-        .prepare("UPDATE users SET password_hash = ?, role = 'admin', status = 'active' WHERE id = ?")
+        .prepare("UPDATE users SET password_hash = ?, role = 'admin', status = 'active', plan_id = 'max5' WHERE id = ?")
         .run(hashPassword(password), existing.id);
     } else {
       conn
         .prepare(
-          "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, created_at) VALUES (?, ?, ?, ?, 'admin', 'active', 'pro', ?)"
+          "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, created_at) VALUES (?, ?, ?, ?, 'admin', 'active', 'max5', ?)"
         )
         .run(newId("u"), process.env.ADMIN_NAME?.trim() || "Admin", email, hashPassword(password), now);
     }

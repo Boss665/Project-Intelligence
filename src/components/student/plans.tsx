@@ -25,6 +25,8 @@ export function PlansScreen() {
   const { data: me } = useSWR(keys.me, getMe);
   const { data: tierSettings } = useSWR(keys.tiers, getTierSettings);
 
+  // The free-trial plan isn't something a parent can buy.
+  const paid = plans?.filter((p) => p.id !== "trial") ?? [];
   const tierName = (id: string) => tierSettings?.tiers.find((t) => t.id === id)?.name ?? id;
 
   return (
@@ -37,12 +39,13 @@ export function PlansScreen() {
       {!plans && !error && <LoadingRows count={3} />}
       {plans && (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-4">
-          {plans.map((plan, i) => {
+          {paid.map((plan, i) => {
             const current = plan.id === me?.planId;
             const features = [
               `${plan.tiers.map(tierName).join(", ")} AI`,
-              usageLine(plan, plans[i - 1]),
-              "Study, Worksheets, Tutoring and Syllabus",
+              usageLine(plan, paid[i - 1]),
+              "Chat, Study, Worksheets and Syllabus",
+              plan.tutoring === false ? "No Tutoring" : "Step-by-step Tutoring",
             ];
             return (
               <Card key={plan.id} className={cn(!current && "border-line-strong/70")}>

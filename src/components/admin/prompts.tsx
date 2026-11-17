@@ -25,6 +25,8 @@ import type { Mode, PromptBlock, TierId } from "@/lib/types";
 
 const BLOCKS = [
   { value: "shared", label: "Shared rules" },
+  { value: "teaching", label: "Study help" },
+  { value: "general", label: "Everyday chat" },
   { value: "lite", label: "Lite" },
   { value: "standard", label: "Standard" },
   { value: "pro", label: "Pro" },
@@ -37,10 +39,12 @@ const PRIMARY_NOTE = (mode: string) =>
   `Sent after the tier block when a Primary 1–6 student uses ${mode}. The app then adds the syllabus topics for their level and subject (from src/lib/syllabus-primary.ts).`;
 
 const NOTES: Record<PromptBlock, string> = {
-  shared: "Sent first, before every tier block.",
-  lite: "Sent after the shared rules when a student picks Lite.",
-  standard: "Sent after the shared rules when a student picks Standard.",
-  pro: "Sent after the shared rules when a student picks Pro.",
+  shared: "Sent first, in every mode.",
+  teaching: "Sent after the shared rules for study help on the home screen and in Study, Worksheets and Tutoring.",
+  general: "Sent after the shared rules in the everyday Chat, instead of the study help block.",
+  lite: "Sent after the study help or everyday chat block when a student picks Lite.",
+  standard: "Sent after the study help or everyday chat block when a student picks Standard.",
+  pro: "Sent after the study help or everyday chat block when a student picks Pro.",
   primary_study: PRIMARY_NOTE("Study"),
   primary_worksheets: PRIMARY_NOTE("Worksheets"),
   primary_tutoring: PRIMARY_NOTE("Tutoring"),
@@ -197,7 +201,8 @@ const TIERS: ReadonlyArray<{ value: TierId; label: string }> = [
 ];
 
 const MODES: ReadonlyArray<{ value: Mode; label: string }> = [
-  { value: "chat", label: "Chat" },
+  { value: "chat", label: "Study chat" },
+  { value: "general", label: "Everyday chat" },
   { value: "study", label: "Study" },
   { value: "worksheets", label: "Worksheets" },
   { value: "tutoring", label: "Tutoring" },
@@ -217,8 +222,9 @@ function PromptPreview({ blocks, hasDrafts }: { blocks: Partial<Record<PromptBlo
       <CardTitle
         description={
           <>
-            The shared rules, then the tier block, then (for Primary in Study, Worksheets or Tutoring) the primary block,
-            then a session line with the level&apos;s syllabus topics, where the app fills in{" "}
+            The shared rules, then study help (or everyday chat), then the tier block, then (for Primary in Study,
+            Worksheets or Tutoring) the primary block, then a short session line with the level&apos;s syllabus topics.
+            In any block the app fills in{" "}
             {PROMPT_VALUES.map((v, i) => (
               <span key={v}>
                 <code className="font-mono text-[13px] text-silver">{v}</code>

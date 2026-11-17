@@ -4,11 +4,13 @@
  */
 
 export type TierId = "lite" | "standard" | "pro";
-export type PlanId = "basic" | "pro" | "max";
-/** The three usage limits each plan has. */
-export type LimitWindow = "fiveHour" | "daily" | "weekly";
+/** "trial" is the free-trial plan; parents can't buy it. "max5" is Max (x5). */
+export type PlanId = "trial" | "basic" | "pro" | "max" | "max5";
+/** The usage limits each plan has. "total" never resets (used by the free trial). */
+export type LimitWindow = "fiveHour" | "daily" | "weekly" | "total";
 export type Effort = "quick" | "balanced" | "deep";
-export type Mode = "chat" | "study" | "worksheets" | "tutoring";
+/** chat is study help on the home screen; general is the everyday chat. */
+export type Mode = "chat" | "general" | "study" | "worksheets" | "tutoring";
 export type HelpLevel = "hints" | "steps" | "walkthrough";
 export type Role = "student" | "admin" | "parent";
 
@@ -42,6 +44,8 @@ export interface Plan {
    */
   limits: Record<LimitWindow, number>;
   tiers: TierId[];
+  /** Whether the plan includes the Tutoring tool. */
+  tutoring: boolean;
 }
 
 export interface ChatMessage {
@@ -310,9 +314,15 @@ export interface ProviderDraft extends Provider {
   newKey?: string;
 }
 
-/** Tier blocks apply to everyone; the primary_* blocks add mode-specific rules for Primary 1–6. */
+/**
+ * shared goes first everywhere; teaching (study tools) or general (everyday
+ * chat) follows; then the tier block; the primary_* blocks add mode-specific
+ * rules for Primary 1–6.
+ */
 export type PromptBlock =
   | "shared"
+  | "teaching"
+  | "general"
   | "lite"
   | "standard"
   | "pro"

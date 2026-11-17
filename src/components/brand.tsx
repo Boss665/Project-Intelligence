@@ -44,7 +44,10 @@ export function Brand({ tag }: { tag?: string }) {
   return (
     <div className="flex min-w-0 items-center gap-2.5">
       <BrandMark className="size-8" />
-      <span className="truncate font-display text-[15px] font-semibold [font-stretch:108%]">{APP_NAME}</span>
+      <span className="flex min-w-0 flex-col leading-tight">
+        <span className="truncate font-display text-[15px] font-semibold [font-stretch:108%]">{APP_NAME}</span>
+        <span className="eyebrow text-[10px] text-info-ink">Beta</span>
+      </span>
       {tag && <Tag>{tag}</Tag>}
     </div>
   );

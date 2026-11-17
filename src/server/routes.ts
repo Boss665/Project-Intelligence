@@ -84,7 +84,7 @@ interface Ctx {
 type Handler = (ctx: Ctx) => unknown | Promise<unknown>;
 
 const TIER_IDS: TierId[] = ["lite", "standard", "pro"];
-const PLAN_IDS: PlanId[] = ["basic", "pro", "max"];
+const PLAN_IDS: PlanId[] = ["trial", "basic", "pro", "max", "max5"];
 const BLOCKS: PromptBlock[] = PROMPT_BLOCKS;
 
 /* ---------- small helpers ---------- */
@@ -270,7 +270,8 @@ const chat: Handler = async ({ request, user }) => {
   const message = text(input.text, 20_000);
   if (!message) throw new HttpError(400, "Type a message first.");
   const reply = await generate(user, {
-    mode: "chat",
+    // "chat" is study help on the home screen; "general" is the everyday chat.
+    mode: oneOf(input.mode ?? "chat", ["chat", "general"] as const, "Unknown chat mode."),
     tier: oneOf(input.tier, TIER_IDS, "Pick an AI mode."),
     effort: oneOf(input.effort ?? "balanced", ["quick", "balanced", "deep"] as Effort[], "Pick an effort level."),
     messages: [...history(input.history), { role: "user", text: message }],
@@ -425,9 +426,17 @@ function tutorInstructions(session: TutoringSession) {
   );
 }
 
+/** Tutoring isn't on every plan (not on Basic). */
+function checkTutoring(user: UserRow) {
+  if (planOf(user).tutoring === false) {
+    throw new HttpError(403, "Tutoring isn't included in your plan. A parent can upgrade it on their Family page.", "no-tutoring");
+  }
+}
+
 const listTutoring: Handler = ({ user }) => listItems<TutoringSession>(user.id, "tutoring");
 
 const startTutoring: Handler = async ({ request, user }) => {
+  checkTutoring(user);
   const input = await body(request);
   const question = text(input.question, 8000);
   if (!question) throw new HttpError(400, "Type the question you're stuck on.");
@@ -454,6 +463,7 @@ const startTutoring: Handler = async ({ request, user }) => {
 const replyTutoring: Handler = async ({ request, user, params }) => {
   const session = getItem<TutoringSession>(user.id, "tutoring", params.id);
   if (!session) throw new HttpError(404, "Session not found.");
+  checkTutoring(user);
   const input = await body(request);
   const answer = text(input.text, 8000);
   if (!answer) throw new HttpError(400, "Type your answer first.");
@@ -902,8 +912,10 @@ const putPlans: Handler = async ({ request }) => {
         fiveHour: limit(next.limits?.fiveHour),
         daily: limit(next.limits?.daily),
         weekly: limit(next.limits?.weekly),
+        total: limit(next.limits?.total),
       },
       tiers: TIER_IDS.filter((id) => Array.isArray(next.tiers) && next.tiers.includes(id)),
+      tutoring: typeof next.tutoring === "boolean" ? next.tutoring : old.tutoring,
     };
   });
   setSetting("plans", plans);
@@ -1137,7 +1149,7 @@ const requestPayment: Handler = async ({ request, user }) => {
   const input = await body(request);
   const child = ownChild(user, text(input.childId, 60));
   const plan = getSetting<Plan[]>("plans").find((p) => p.id === input.planId);
-  if (!plan) throw new HttpError(400, "Pick a plan.");
+  if (!plan || plan.id === "trial") throw new HttpError(400, "Pick a plan.");
   if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please ask the admin.");
   // One waiting payment per child: a new choice replaces the old one.
   db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(child.id);

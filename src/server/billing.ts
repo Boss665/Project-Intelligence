@@ -18,8 +18,8 @@ import { formatDate, formatDateTime } from "./time";
 const DAY_MS = 86_400_000;
 
 export const DEFAULT_BILLING: BillingSettings = {
-  trialDays: 7,
-  trialPlan: "basic",
+  trialDays: 3,
+  trialPlan: "trial",
   paidDays: 30,
   payNowName: "",
   payNowNumber: "",

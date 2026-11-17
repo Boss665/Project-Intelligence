@@ -1,24 +1,48 @@
 "use client";
 
-import { BookOpen, Calculator, FileText, FlaskConical, GraduationCap, ListChecks, PenLine, type LucideIcon } from "lucide-react";
+import {
+  BookOpen,
+  Calculator,
+  FileText,
+  FlaskConical,
+  GraduationCap,
+  Lightbulb,
+  ListChecks,
+  MessageCircle,
+  PenLine,
+  Sparkles,
+  SquarePen,
+  Utensils,
+  type LucideIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { BrandMark } from "@/components/brand";
-import { ErrorNote } from "@/components/ui/core";
+import { Button, ErrorNote } from "@/components/ui/core";
 import { getMe, keys, sendMessage } from "@/lib/api";
-import { chatStore, useChatMessages } from "@/lib/chat-store";
+import { chatStore, generalChatStore, useChatMessages } from "@/lib/chat-store";
+import { useMyPlan } from "@/lib/use-plan";
 import type { Effort, TierId } from "@/lib/types";
 import { Composer } from "./composer";
 import { Thread } from "./thread";
 import { TierPickers, useTierOptions } from "./tier-pickers";
 
 /** Starting points shown on an empty chat. Tapping one sends it. */
-const STARTERS: Array<{ icon: LucideIcon; subject: string; text: string }> = [
+type Starter = { icon: LucideIcon; subject: string; text: string };
+
+const STARTERS: Starter[] = [
   { icon: Calculator, subject: "Maths", text: "Show me how to solve a ratio word problem, step by step" },
   { icon: FlaskConical, subject: "Science", text: "Quiz me on the water cycle, one question at a time" },
   { icon: PenLine, subject: "English", text: "Help me plan a composition about an act of kindness" },
   { icon: ListChecks, subject: "Revision", text: "Make me a one-week revision plan for my next test" },
+];
+
+const GENERAL_STARTERS: Starter[] = [
+  { icon: Lightbulb, subject: "Ideas", text: "Give me five fun things to do with friends this weekend" },
+  { icon: Utensils, subject: "Cooking", text: "What's an easy dinner I can cook with eggs and rice?" },
+  { icon: Sparkles, subject: "Curious", text: "Why is the sky orange at sunset?" },
+  { icon: MessageCircle, subject: "Writing", text: "Help me write a birthday message for my best friend" },
 ];
 
 const TOOLS: Array<{ href: string; icon: LucideIcon; label: string; hint: string }> = [
@@ -27,8 +51,14 @@ const TOOLS: Array<{ href: string; icon: LucideIcon; label: string; hint: string
   { href: "/tutoring", icon: GraduationCap, label: "Tutoring", hint: "Step-by-step help" },
 ];
 
-export function ChatHome() {
-  const messages = useChatMessages();
+/** "study" is study help on the home screen; "general" is the everyday Chat page. */
+export function ChatHome({ kind = "study" }: { kind?: "study" | "general" }) {
+  const general = kind === "general";
+  const store = general ? generalChatStore : chatStore;
+  const messages = useChatMessages(store);
+  const { tutoring } = useMyPlan();
+  const tools = TOOLS.filter((t) => tutoring || t.href !== "/tutoring");
+  const starters = general ? GENERAL_STARTERS : STARTERS;
   const { mutate } = useSWRConfig();
   const { data: me } = useSWR(keys.me, getMe);
   const { allowedIds, fallback } = useTierOptions();
@@ -42,12 +72,12 @@ export function ChatHome() {
   async function send(text: string) {
     if (!tier) return;
     setError(null);
-    const history = chatStore.get();
-    chatStore.add({ id: crypto.randomUUID(), role: "user", text });
+    const history = store.get();
+    store.add({ id: crypto.randomUUID(), role: "user", text });
     setPending(true);
     try {
-      const reply = await sendMessage({ mode: "chat", tier, effort, text, history });
-      chatStore.add(reply);
+      const reply = await sendMessage({ mode: general ? "general" : "chat", tier, effort, text, history });
+      store.add(reply);
       mutate(keys.myUsage);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
@@ -70,7 +100,7 @@ export function ChatHome() {
             <h1 className="font-display text-[clamp(30px,5.4vw,46px)] leading-[1.05] font-semibold text-balance">
               Welcome back{me ? `, ${me.name.split(/\s+/)[0]}` : ""}
             </h1>
-            <p className="text-[16.5px] text-muted">What are we working on tonight?</p>
+            <p className="text-[16.5px] text-muted">{general ? "Ask me anything, not just schoolwork." : "What are we working on tonight?"}</p>
           </div>
           <div className="rise-in flex flex-col gap-2.5 [--i:1]">
             <Composer onSend={send} disabled={pending || !tier} allowFiles={false} />
@@ -80,7 +110,7 @@ export function ChatHome() {
           <div className="rise-in flex flex-col gap-3 [--i:2]">
             <span className="eyebrow text-center text-silver-dim">Try asking</span>
             <ul className="grid gap-2 sm:grid-cols-2">
-              {STARTERS.map(({ icon: Icon, subject, text }) => (
+              {starters.map(({ icon: Icon, subject, text }) => (
                 <li key={text}>
                   <button
                     type="button"
@@ -100,8 +130,9 @@ export function ChatHome() {
               ))}
             </ul>
           </div>
-          <nav aria-label="Study tools" className="rise-in grid grid-cols-3 gap-2 [--i:3]">
-            {TOOLS.map(({ href, icon: Icon, label, hint }) => (
+          {!general && (
+          <nav aria-label="Study tools" className={`rise-in grid gap-2 [--i:3] ${tools.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+            {tools.map(({ href, icon: Icon, label, hint }) => (
               <Link
                 key={href}
                 href={href}
@@ -113,6 +144,7 @@ export function ChatHome() {
               </Link>
             ))}
           </nav>
+          )}
         </div>
       </div>
     );
@@ -122,7 +154,15 @@ export function ChatHome() {
     <div className="flex flex-1 flex-col">
       <div className="flex-1 px-5 pt-8 pb-6 sm:px-6">
         <div className="mx-auto w-full max-w-[720px]">
-          <h1 className="sr-only">Chat</h1>
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <h1 className={general ? "font-display text-lg font-semibold" : "sr-only"}>Chat</h1>
+            {general && (
+              <Button variant="quiet" onClick={() => store.clear()} disabled={pending}>
+                <SquarePen size={16} aria-hidden="true" />
+                New chat
+              </Button>
+            )}
+          </div>
           <Thread messages={messages} pending={pending} />
         </div>
       </div>
