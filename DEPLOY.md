@@ -210,6 +210,26 @@ Caddy gets the HTTPS certificates for the new names by itself on the first visit
 
 When Worldbuilder or Tactical Simulator launch, they get their own subdomain (`worldbuilder.`, `tactical.`) and their own Caddy block.
 
+### 6b. Put the Chat site on `chat.`
+
+The same app also serves Nightfall Chat, the everyday-chat site, at `https://chat.nightfall-lightspeedai.xyz`. It shares the database, accounts and plans with Study; the old Chat page on `app.` (`/chat`) now sends people there.
+
+1. At your domain registrar (or in Cloudflare, if it's in front), add a DNS **A** record for `chat` pointing to `213.35.114.162`. Behind Cloudflare, turn its orange cloud on, like `app.`. Check it arrived with `getent hosts chat.nightfall-lightspeedai.xyz`.
+2. Add the site to the Caddyfile (only added once), check it and restart Caddy. If you did [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls), copy the `tls { client_auth … }` part from the `app.` block into this one too:
+
+```bash
+cd /opt/routing-stack
+grep -q '^chat\.nightfall-lightspeedai\.xyz' Caddyfile || printf '\nchat.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 1MB\n\t}\n\treverse_proxy web:3000\n}\n' >> Caddyfile
+docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose restart caddy
+```
+
+3. In Cloudflare, under **Turnstile → your widget → Hostname management**, add `chat.nightfall-lightspeedai.xyz`, or the bot check shows an error on the Chat site's sign-in.
+
+Open https://chat.nightfall-lightspeedai.xyz: you should see the **Nightfall Chat** sign-in. Each site has its own sign-in (the same email and password work on both). The admin panel stays on `app.`; `/admin` on `chat.` sends you there.
+
+To try the Chat site on your own computer, open http://chat.localhost:3000 (browsers send `*.localhost` to your computer).
+
 ### 7. Protect against floods (DDoS)
 
 The app limits how fast any one address or account can send requests (see `src/server/rate-limit.ts`): 300 a minute per address (kept high because a school or home network puts many students behind one address), 60 a minute per account, and 8 AI requests and 6 uploads or downloads a minute per account. Anyone who goes over is asked to wait a moment. That stops one person or script hammering the app, but it can't stop a real flood: by the time a request reaches the app, it has already used the server's bandwidth. These two steps add protection in front of the app.
@@ -360,6 +380,8 @@ cd /opt/routing-stack && docker compose up -d web
 | `RESEND_API_KEY` | The API key from [Resend](https://resend.com) (starts with `re_`), used to email password-reset links. Without it, "Forgot password?" says it sent an email but nothing goes out (see [password-reset email](#password-reset-email)). |
 | `MAIL_FROM` | Who reset emails come from, on a domain you verified in Resend, e.g. `Nightfall Study <no-reply@nightfall-lightspeedai.xyz>`. |
 | `APP_ORIGIN` | Optional. The app's public address, used for the link in reset emails. Defaults to `https://app.nightfall-lightspeedai.xyz`. |
+| `CHAT_ORIGIN` | Optional. The Chat site's public address, used for reset links asked for there and for Study's old `/chat` link. Defaults to `https://chat.nightfall-lightspeedai.xyz`. |
+| `CHAT_HOSTS` | Optional. Hosts that show the Chat site, comma-separated. Defaults to `chat.nightfall-lightspeedai.xyz,chat.localhost`. |
 | `APP_SECRET` | Optional. The secret that encrypts saved API keys. Leave it out and the app makes one and keeps it in the data volume, which is the simplest choice. |
 | `TURNSTILE_SECRET_KEY` | The Cloudflare Turnstile **secret** key, which checks that sign-ins and sign-ups come from a person, not a bot (see [Turnstile](#turnstile-bot-check-on-sign-in-and-sign-up)). Without it the check is skipped. |
 | `CLIENT_IP_HEADER` | Optional. Where to read a visitor's real address for rate limits. Leave it out behind Caddy alone; set it to `cf-connecting-ip` behind Cloudflare (see [step 7](#7-protect-against-floods-ddos)). |

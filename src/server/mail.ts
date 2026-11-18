@@ -7,7 +7,7 @@
  *                   e.g. "Nightfall Study <no-reply@nightfall-lightspeedai.xyz>"
  * Without them nothing is sent and the app says so in its log.
  */
-import { APP_NAME, MAIN_DOMAIN } from "@/lib/config";
+import { APP_NAME, CHAT_NAME, MAIN_DOMAIN } from "@/lib/config";
 
 /** Whether password-reset email can be sent. */
 export function mailConfigured() {
@@ -17,6 +17,11 @@ export function mailConfigured() {
 /** The app's public address, for links in emails. A fixed setting, never read from the request. */
 export function appOrigin() {
   return (process.env.APP_ORIGIN ?? `https://app.${MAIN_DOMAIN}`).replace(/\/+$/, "");
+}
+
+/** The Chat site's public address (CHAT_ORIGIN), for reset links asked for there. */
+export function chatOrigin() {
+  return (process.env.CHAT_ORIGIN ?? `https://chat.${MAIN_DOMAIN}`).replace(/\/+$/, "");
 }
 
 export async function sendMail(to: string, subject: string, text: string) {
@@ -39,12 +44,14 @@ export async function sendMail(to: string, subject: string, text: string) {
   return true;
 }
 
-export function resetEmail(name: string, link: string) {
+/** One account works on Study and the Chat site; the email names the site it was asked for on. */
+export function resetEmail(name: string, link: string, chat = false) {
+  const site = chat ? CHAT_NAME : APP_NAME;
   return {
-    subject: `Reset your ${APP_NAME} password`,
+    subject: `Reset your ${site} password`,
     text:
       `Hi ${name || "there"},\n\n` +
-      `Someone asked to reset the password for your ${APP_NAME} account. To choose a new one, open this link within the next hour:\n\n` +
+      `Someone asked to reset the password for your ${site} account. To choose a new one, open this link within the next hour:\n\n` +
       `${link}\n\n` +
       `If that wasn't you, ignore this email: your password stays the same.\n`,
   };

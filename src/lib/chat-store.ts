@@ -6,7 +6,7 @@ import type { ChatMessage } from "./types";
 /**
  * Keeps a conversation on screen while the student moves between pages.
  * There's one for study help on the home screen and one for the everyday
- * Chat page; "New chat" clears it. The server keeps the conversation the AI
+ * Chat site; "New chat" clears it. The server keeps the conversation the AI
  * sees; this only remembers its id.
  */
 const EMPTY: ChatMessage[] = [];
@@ -48,7 +48,7 @@ function createChatStore() {
 
 /** Study help on the home screen. */
 export const chatStore = createChatStore();
-/** The everyday Chat page. */
+/** The Chat site. */
 export const generalChatStore = createChatStore();
 
 export function useChatMessages(store: ChatStore = chatStore) {

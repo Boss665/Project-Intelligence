@@ -70,7 +70,7 @@ function noChanges() {
   return () => {};
 }
 
-/** "study" is study help on the home screen; "general" is the everyday Chat page. */
+/** "study" is study help on the Study home screen; "general" is the Chat site. */
 export function ChatHome({ kind = "study" }: { kind?: "study" | "general" }) {
   const general = kind === "general";
   const store = general ? generalChatStore : chatStore;
@@ -121,11 +121,14 @@ export function ChatHome({ kind = "study" }: { kind?: "study" | "general" }) {
         <div className="relative flex w-full max-w-[720px] flex-col gap-8">
           <div className="rise-in flex flex-col items-center gap-3 text-center">
             {/* The lamp comes on: the sun rises over the horizon once as the page opens. */}
-            <BrandMark className="mark-rise size-12 drop-shadow-[0_8px_24px_oklch(0.84_0.145_80/0.25)]" />
+            <BrandMark
+              className="mark-rise size-12 drop-shadow-[0_8px_24px_oklch(0.84_0.145_80/0.25)]"
+              accent={general ? "var(--color-chat)" : undefined}
+            />
             <h1 className="font-display text-[clamp(30px,5.4vw,46px)] leading-[1.05] font-semibold text-balance">
               Welcome back{me ? `, ${me.name.split(/\s+/)[0]}` : ""}
             </h1>
-            <p className="text-[16.5px] text-muted">{general ? "Ask me anything, not just schoolwork." : `What are we working on ${partOfDay}?`}</p>
+            <p className="text-[16.5px] text-muted">{general ? `What's on your mind ${partOfDay}?` : `What are we working on ${partOfDay}?`}</p>
           </div>
           <div className="rise-in flex flex-col gap-2.5 [--i:1]">
             <Composer onSend={send} disabled={pending || !tier} allowFiles={false} />

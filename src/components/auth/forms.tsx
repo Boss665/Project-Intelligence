@@ -6,14 +6,17 @@ import useSWR from "swr";
 import { Button, Card, ErrorNote } from "@/components/ui/core";
 import { Field, Input, Segmented } from "@/components/ui/form";
 import { LevelPicker } from "@/components/ui/level-picker";
-import { forgotPassword, getSession, go, resetPassword, signIn, signOut, signUp, type SessionInfo } from "@/lib/api";
+import { forgotPassword, getSession, go, resetPassword, signIn, signOut, signUp, type SessionInfo, type Site } from "@/lib/api";
 import { Turnstile } from "./turnstile";
 
-/** Where someone belongs once the server knows who they are. */
-function homeFor(session: SessionInfo) {
+/**
+ * Where someone belongs once the server knows who they are. On the Chat site
+ * everyone (the admin too) starts at the chat; parents go to their Family page on Study.
+ */
+function homeFor(session: SessionInfo, site: Site = "study") {
   if (session.status !== "active") return "/pending";
   if (session.role === "parent") return "/family";
-  return session.role === "admin" ? "/admin" : "/";
+  return session.role === "admin" && site === "study" ? "/admin" : "/";
 }
 
 function noChanges() {
@@ -42,7 +45,7 @@ function useHumanCheck() {
   };
 }
 
-export function SignInForm({ recovery = false }: { recovery?: boolean }) {
+export function SignInForm({ recovery = false, site = "study" }: { recovery?: boolean; site?: Site }) {
   // "backup" is the admin's way in when the password or phone is lost: email and recovery code only.
   const [mode, setMode] = useState<"password" | "backup">(recovery ? "backup" : "password");
   const [email, setEmail] = useState("");
@@ -65,7 +68,7 @@ export function SignInForm({ recovery = false }: { recovery?: boolean }) {
       const input = backup
         ? { email, backupCode, turnstileToken: human.token }
         : { email, password, totpCode: askTotp ? totpCode : undefined, turnstileToken: human.token };
-      go(homeFor(await signIn(input)));
+      go(homeFor(await signIn(input), site));
     } catch (e) {
       if ((e as { code?: string }).code === "totp") setAskTotp(true);
       setProblem(e instanceof Error ? e.message : "Couldn't sign in. Try again.");
@@ -147,8 +150,10 @@ export function SignInForm({ recovery = false }: { recovery?: boolean }) {
   );
 }
 
-export function SignUpForm() {
-  const [accountType, setAccountType] = useState<"student" | "parent">("student");
+export function SignUpForm({ site = "study" }: { site?: Site }) {
+  // Everyone who signs up on the Chat site is a chat member: no school level, and they choose their own plan.
+  const chat = site === "chat";
+  const [accountType, setAccountType] = useState<"student" | "parent" | "member">(chat ? "member" : "student");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -167,7 +172,7 @@ export function SignUpForm() {
     setBusy(true);
     setProblem("");
     try {
-      go(homeFor(await signUp({ name, email, password, level, accountType, turnstileToken: human.token })));
+      go(homeFor(await signUp({ name, email, password, level, accountType, turnstileToken: human.token }), site));
     } catch (e) {
       setProblem(e instanceof Error ? e.message : "Couldn't sign up. Try again.");
       human.reset();
@@ -179,10 +184,14 @@ export function SignUpForm() {
     <Card>
       <div className="flex flex-col gap-1.5">
         <h1 className="font-display text-2xl font-semibold">Ask for an account</h1>
-        <p className="text-[14px] text-muted">An admin approves each sign-up before you can start.</p>
+        <p className="text-[14px] text-muted">
+          {chat
+            ? "An admin approves each sign-up. Your free trial starts once you're approved. Already on Nightfall Study? Sign in with the same account."
+            : "An admin approves each sign-up before you can start."}
+        </p>
       </div>
       <form onSubmit={submit} className="flex flex-col gap-4">
-        <Segmented
+        {!chat && <Segmented
           label="I'm a"
           options={[
             { value: "student", label: "Student" },
@@ -193,7 +202,7 @@ export function SignUpForm() {
             setAccountType(v);
             setProblem("");
           }}
-        />
+        />}
         {accountType === "parent" && (
           <p className="text-[14px] text-muted">
             Once you&apos;re approved you can add your children, start their free trial and choose their plans.
@@ -232,14 +241,14 @@ export function SignUpForm() {
   );
 }
 
-export function PendingNotice() {
+export function PendingNotice({ site = "study" }: { site?: Site }) {
   const { data: session, isValidating: checking, mutate } = useSWR("session", getSession);
 
   useEffect(() => {
     if (!session) return;
     if (!session.signedIn) go("/login");
-    else if (session.status === "active") go(homeFor(session));
-  }, [session]);
+    else if (session.status === "active") go(homeFor(session, site));
+  }, [session, site]);
 
   const suspended = session?.status === "suspended";
   return (
@@ -267,7 +276,7 @@ export function PendingNotice() {
 }
 
 /** Asks for a reset link by email. Says the same thing whether or not the address has an account. */
-export function ForgotForm() {
+export function ForgotForm({ site = "study" }: { site?: Site }) {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
@@ -280,7 +289,7 @@ export function ForgotForm() {
     setBusy(true);
     setProblem("");
     try {
-      await forgotPassword({ email, turnstileToken: human.token });
+      await forgotPassword({ email, turnstileToken: human.token, site });
       setSent(true);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : "Couldn't send that. Try again.");

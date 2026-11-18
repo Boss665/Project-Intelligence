@@ -4,15 +4,24 @@
  */
 
 export type TierId = "lite" | "standard" | "pro";
-/** "trial" is the free-trial plan; parents can't buy it. "max5" is Max (x5). */
-export type PlanId = "trial" | "basic" | "pro" | "max" | "max5";
+/**
+ * The app ships with "trial" (the free trial; nobody buys it), "basic",
+ * "pro", "max" and "max5" (Max x5). The admin can add more on Plans & limits.
+ */
+export type PlanId = string;
+/** The Nightfall products a plan can cover: Study (app.) and Chat (chat.). */
+export type Product = "study" | "chat";
 /** The usage limits each plan has. "total" never resets (used by the free trial). */
 export type LimitWindow = "fiveHour" | "daily" | "weekly" | "total";
 export type Effort = "quick" | "balanced" | "deep";
 /** chat is study help on the home screen; general is the everyday chat. */
 export type Mode = "chat" | "general" | "study" | "worksheets" | "tutoring";
 export type HelpLevel = "hints" | "steps" | "walkthrough";
-export type Role = "student" | "admin" | "parent";
+/**
+ * student: signed up on Study, with a school level; a parent pays.
+ * member: signed up on the Chat site; pays for themselves.
+ */
+export type Role = "student" | "admin" | "parent" | "member";
 
 /* ---------- Shared ---------- */
 
@@ -48,6 +57,8 @@ export interface Plan {
   tutoring: boolean;
   /** Most saved Chat conversations at once. Missing on older saved plans: DEFAULT_OPEN_CHATS then. */
   openChats?: number;
+  /** Which products the plan covers. Missing on older saved plans: both. */
+  products?: Product[];
 }
 
 /** A saved Chat conversation, as listed in the sidebar. */
@@ -144,6 +155,8 @@ export interface BillingSettings {
   trialDays: number;
   /** The plan a student is on during the free trial. */
   trialPlan: PlanId;
+  /** The plan someone who signed up on the Chat site is on during the free trial. */
+  chatTrialPlan: PlanId;
   /** Days of access each confirmed payment adds. */
   paidDays: number;
   payNowName: string;
@@ -276,14 +289,16 @@ export interface PendingRequest {
   id: string;
   name: string;
   email: string;
-  /** School level the student picked when signing up; empty for parents. */
+  /** School level the student picked when signing up; empty for parents and chat members. */
   level: string;
-  role: "student" | "parent";
+  role: "student" | "parent" | "member";
   requestedOn: string;
 }
 
+/** Someone who uses the AI: a student (from Study) or a chat member (from the Chat site). */
 export interface Student {
   id: string;
+  role: "student" | "member";
   name: string;
   email: string;
   planId: PlanId;
@@ -331,14 +346,15 @@ export interface ProviderDraft extends Provider {
 }
 
 /**
- * shared goes first everywhere; teaching (study tools) or general (everyday
- * chat) follows; then the tier block; the primary_* blocks add mode-specific
- * rules for Primary 1–6.
+ * shared goes first in Study (chat_shared on the Chat site); teaching (study
+ * tools) or general (the Chat site) follows; then the tier block; the
+ * primary_* blocks add mode-specific rules for Primary 1–6.
  */
 export type PromptBlock =
   | "shared"
   | "teaching"
   | "general"
+  | "chat_shared"
   | "lite"
   | "standard"
   | "pro"
@@ -399,12 +415,23 @@ export interface StudentUsageRow {
   windows: UsageWindow[];
 }
 
+export interface ProductUsageRow {
+  product: Product;
+  name: string;
+  messages: number;
+  /** People who sent at least one message in the period. */
+  people: number;
+  units: number;
+  cost: number;
+}
+
 export interface UsageSummary {
   period: UsagePeriod;
   messages: number;
   activeStudents: number;
   estimatedCost: number;
   atCap: number;
+  byProduct: ProductUsageRow[];
   byTier: UsageRow[];
   byProvider: ProviderUsageRow[];
   byPlan: PlanUsageRow[];

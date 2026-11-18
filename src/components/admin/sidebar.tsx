@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, ChartColumn, CreditCard, KeyRound, Layers, LogOut, ScrollText, User, Users, Wallet, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, BookOpen, ChartColumn, CreditCard, KeyRound, Layers, LogOut, MessageCircle, ScrollText, User, Users, Wallet, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -9,6 +9,7 @@ import { Brand } from "@/components/brand";
 import { TwoFactorDialog } from "@/components/two-factor";
 import { getMe, keys, signOut } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { CHAT_URL } from "@/lib/config";
 
 const NAV: Array<{ href: string; label: string; icon: LucideIcon }> = [
   { href: "/admin/users", label: "Users & access", icon: Users },
@@ -43,7 +44,8 @@ export function AdminSidebar() {
         className="glass flex shrink-0 flex-col gap-1 border-b border-line p-3 md:sticky md:top-0 md:h-dvh md:w-[252px] md:border-r md:border-b-0"
       >
         <div className="flex min-h-11 items-center justify-between gap-2 pb-1 pl-2 md:pb-2">
-          <Brand tag="Admin" />
+          {/* One admin panel for every Nightfall product: Study and the Chat site. */}
+          <Brand name="Nightfall" tag="Admin" />
           <button
             type="button"
             aria-label="Sign out"
@@ -80,10 +82,16 @@ export function AdminSidebar() {
           <span className="flex-1 text-left">Two-step sign-in</span>
           <span className="text-xs text-muted">{me?.twoFactor ? "On" : "Off"}</span>
         </button>
+        <span className="eyebrow hidden px-3 pt-2 pb-1 text-silver-dim md:block">Open</span>
         <Link href="/" className={cn(rowClass, "hidden md:flex")}>
-          <ArrowLeft size={18} className="text-muted" aria-hidden="true" />
-          <span>Back to the app</span>
+          <BookOpen size={18} className="text-muted" aria-hidden="true" />
+          <span>Study</span>
         </Link>
+        <a href={CHAT_URL} className={cn(rowClass, "hidden md:flex")}>
+          <MessageCircle size={18} className="text-muted" aria-hidden="true" />
+          <span className="flex-1">Chat site</span>
+          <ArrowUpRight size={15} className="text-muted" aria-hidden="true" />
+        </a>
         <div className="mt-1 hidden min-h-[52px] items-center gap-3 border-t border-line px-2 pt-1 font-medium md:flex">
           <span aria-hidden="true" className="flex size-[34px] items-center justify-center rounded-full bg-[linear-gradient(150deg,var(--color-dusk),var(--color-dusk-deep))] text-ink ring-1 ring-white/15">
             <User size={18} />

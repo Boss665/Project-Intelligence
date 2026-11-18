@@ -1,43 +1,77 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { MAIN_DOMAIN } from "@/lib/config";
 
+const hostList = (value: string) =>
+  value
+    .split(",")
+    .map((host) => host.trim().toLowerCase())
+    .filter(Boolean);
+
 /**
  * Hosts that show the main website instead of the app. Set SITE_HOSTS
  * (comma-separated) to override, e.g. for a staging domain.
  */
-const SITE_HOSTS = (process.env.SITE_HOSTS ?? `${MAIN_DOMAIN},www.${MAIN_DOMAIN}`)
-  .split(",")
-  .map((host) => host.trim().toLowerCase())
-  .filter(Boolean);
+const SITE_HOSTS = hostList(process.env.SITE_HOSTS ?? `${MAIN_DOMAIN},www.${MAIN_DOMAIN}`);
 
-/** The address of the Study app, where the main website sends app paths. */
-const APP_ORIGIN = process.env.APP_ORIGIN ?? `https://app.${MAIN_DOMAIN}`;
+/**
+ * Hosts that show the Chat site (src/app/chat-app). chat.localhost works on
+ * your own computer: browsers send *.localhost to this machine.
+ */
+const CHAT_HOSTS = hostList(process.env.CHAT_HOSTS ?? `chat.${MAIN_DOMAIN},chat.localhost`);
+
+/** The address of the Study app, where the main website and the Chat site send Study paths. */
+const APP_ORIGIN = (process.env.APP_ORIGIN ?? `https://app.${MAIN_DOMAIN}`).replace(/\/+$/, "");
+/** The address of the Chat site, where Study sends its old Chat page. */
+const CHAT_ORIGIN = (process.env.CHAT_ORIGIN ?? `https://chat.${MAIN_DOMAIN}`).replace(/\/+$/, "");
 
 /** Pages anyone can open without signing in. */
 const OPEN_PATHS = ["/login", "/login/recovery", "/signup", "/forgot", "/reset", "/site"];
 
+/** Where the Chat site's pages live in src/app. */
+const CHAT_DIR = "/chat-app";
+
+/** Study pages: on the Chat site they go to the same page on Study. */
+const STUDY_ONLY = ["/admin", "/family", "/study", "/worksheets", "/tutoring", "/syllabus", "/login/recovery"];
+
+const under = (path: string, prefixes: string[]) => prefixes.some((p) => path === p || path.startsWith(`${p}/`));
+
 /**
- * Two jobs:
+ * Three jobs:
  * 1. On the main domain, show the product website (src/app/site) at "/" and
  *    send any other path to the same path on the app's subdomain.
- * 2. On the app, send visitors without a sign-in cookie to the sign-in page.
- *    This only saves them a blank screen: the real checks happen in
- *    src/server, on every request for data.
+ * 2. On the Chat site's host, show the pages in src/app/chat-app at the same
+ *    paths ("/" is the chat, "/plans" its plans), and send Study's own pages
+ *    (and the admin panel) to Study.
+ * 3. Send visitors without a sign-in cookie to the sign-in page. This only
+ *    saves them a blank screen: the real checks happen in src/server, on
+ *    every request for data.
  */
 export function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
+  const search = request.nextUrl.search;
   const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? request.nextUrl.host;
   const hostname = host.split(":")[0].toLowerCase();
+  const scheme = request.headers.get("x-forwarded-proto") ?? request.nextUrl.protocol.replace(":", "");
 
   if (SITE_HOSTS.includes(hostname)) {
     if (path === "/") return NextResponse.rewrite(new URL("/site", request.url));
     if (path === "/site") return NextResponse.redirect(new URL("/", request.url));
-    return NextResponse.redirect(`${APP_ORIGIN}${path}${request.nextUrl.search}`);
+    return NextResponse.redirect(`${APP_ORIGIN}${path}${search}`);
   }
 
-  if (OPEN_PATHS.includes(path) || request.cookies.has("sid")) return NextResponse.next();
+  if (CHAT_HOSTS.includes(hostname)) {
+    if (under(path, STUDY_ONLY) || path === "/site") return NextResponse.redirect(`${APP_ORIGIN}${path}${search}`);
+    // Old links to the Chat page and to the folder itself land on the chat.
+    if (path === "/chat" || under(path, [CHAT_DIR])) return NextResponse.redirect(`${scheme}://${host}/`);
+    if (!OPEN_PATHS.includes(path) && !request.cookies.has("sid")) return NextResponse.redirect(`${scheme}://${host}/login`);
+    return NextResponse.rewrite(new URL(`${CHAT_DIR}${path === "/" ? "" : path}${search}`, request.url));
+  }
 
-  const scheme = request.headers.get("x-forwarded-proto") ?? request.nextUrl.protocol.replace(":", "");
+  // Study: Chat moved to its own site. The folder that holds the Chat site's pages isn't served here.
+  if (path === "/chat") return NextResponse.redirect(`${CHAT_ORIGIN}/`);
+  if (under(path, [CHAT_DIR])) return NextResponse.redirect(`${CHAT_ORIGIN}${path.slice(CHAT_DIR.length) || "/"}${search}`);
+
+  if (OPEN_PATHS.includes(path) || request.cookies.has("sid")) return NextResponse.next();
   return NextResponse.redirect(`${scheme}://${host}/login`);
 }
 

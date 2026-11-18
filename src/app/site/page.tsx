@@ -21,7 +21,7 @@ import { StudyPreview } from "@/components/site/study-preview";
 import { WarpField } from "@/components/site/warp-field";
 import { buttonClass } from "@/components/ui/core";
 import { cn } from "@/lib/cn";
-import { APP_NAME, COMPANY_NAME, MAIN_DOMAIN, STUDY_URL } from "@/lib/config";
+import { APP_NAME, CHAT_NAME, CHAT_URL, COMPANY_NAME, MAIN_DOMAIN, STUDY_URL } from "@/lib/config";
 
 export const metadata: Metadata = {
   title: { absolute: `${COMPANY_NAME}: Study, Worldbuilder and Tactical Simulator` },
@@ -42,6 +42,7 @@ export const metadata: Metadata = {
 
 const PRODUCTS = [
   { name: "Study", status: "Live", host: `app.${MAIN_DOMAIN}`, colour: "var(--color-accent)", href: "#study" },
+  { name: "Chat", status: "Live", host: `chat.${MAIN_DOMAIN}`, colour: "var(--color-chat)", href: "#chat" },
   { name: "Worldbuilder", status: "Coming soon", host: `worldbuilder.${MAIN_DOMAIN}`, colour: "var(--color-world)", href: "#worldbuilder" },
   { name: "Tactical Simulator", status: "Coming soon", host: `tactical.${MAIN_DOMAIN}`, colour: "var(--color-tactical)", href: "#tactical" },
 ];
@@ -139,7 +140,7 @@ function Hero() {
 
         {/* The product line-up, like a departures board. */}
         <div className="rise-in flex flex-col gap-3 [--i:7]">
-          <ul className="grid gap-px overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.06] sm:grid-cols-3">
+          <ul className="grid gap-px overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.06] sm:grid-cols-2 lg:grid-cols-4">
             {PRODUCTS.map((product) => (
               <li key={product.name} className="glass">
                 <a href={product.href} className="group flex h-full flex-col gap-1.5 px-5 py-4 transition-colors hover:bg-white/[0.03]">
@@ -236,13 +237,14 @@ function Products() {
     <section id="products" className="relative scroll-mt-16">
       <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-10 px-5 py-20 sm:px-8 sm:py-28">
         <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
-          <SectionHeading title="Three tools, one night sky.">
-            Each product has its own address under {MAIN_DOMAIN}. One is ready; two are being built.
+          <SectionHeading title="Every tool, one night sky.">
+            Each product has its own address under {MAIN_DOMAIN}, and one account works on all of them. Two are ready; two are being built.
           </SectionHeading>
           <Constellation className="shrink-0 self-center lg:-mb-2 lg:self-end" />
         </div>
 
         <StudyCard />
+        <ChatCard />
 
         <div className="grid gap-5 lg:grid-cols-2">
           <ComingSoonCard
@@ -329,6 +331,50 @@ function StudyCard() {
           </div>
         </div>
         <StudyPreview />
+      </div>
+    </article>
+  );
+}
+
+const CHAT_POINTS = ["Questions, explanations and everyday advice", "Drafts of messages, emails and stories", "Your recent chats, kept for a week"];
+
+/** The Chat site: live, so it has buttons, but no product art. */
+function ChatCard() {
+  return (
+    <article id="chat" className="surface relative flex scroll-mt-24 flex-col gap-6 overflow-hidden rounded-[24px] border border-line p-6 sm:p-8 lg:flex-row lg:items-center lg:gap-10">
+      <div className="flex flex-1 flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <BrandMark className="size-10" accent="var(--color-chat)" />
+          <div className="flex flex-col">
+            <h3 className="font-display text-[24px] leading-tight font-semibold">{CHAT_NAME}</h3>
+            <span className="font-mono text-[12px] text-muted">chat.{MAIN_DOMAIN}</span>
+          </div>
+          <span className="ml-auto">
+            <StatusLight colour="var(--color-chat)" live>
+              Live
+            </StatusLight>
+          </span>
+        </div>
+        <p className="max-w-[56ch] text-[15.5px] leading-relaxed text-ink/85">
+          Everyday AI chat for anything that isn&apos;t homework. Same account and plans as Study.
+        </p>
+        <ul className="flex flex-col gap-2">
+          {CHAT_POINTS.map((point) => (
+            <li key={point} className="flex items-start gap-2.5 text-[14.5px] text-ink/85">
+              <span aria-hidden="true" className="mt-[7px] size-1.5 shrink-0 rotate-45 bg-[var(--color-chat)]" />
+              {point}
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div className="flex flex-wrap gap-3 lg:flex-col">
+        <a href={CHAT_URL} className={cn(buttonClass("primary"), "min-h-12 px-5")}>
+          Open {CHAT_NAME}
+          <ArrowRight size={18} aria-hidden="true" />
+        </a>
+        <a href={`${CHAT_URL}/signup`} className={cn(buttonClass("ghost"), "min-h-12 px-5")}>
+          Ask for an account
+        </a>
       </div>
     </article>
   );

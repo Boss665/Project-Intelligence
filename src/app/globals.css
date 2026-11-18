@@ -47,6 +47,7 @@
   */
   --color-world: oklch(0.83 0.1 182);
   --color-tactical: oklch(0.75 0.155 32);
+  --color-chat: oklch(0.82 0.1 228);
 
   /* Status */
   --color-info-bg: oklch(0.31 0.05 255);

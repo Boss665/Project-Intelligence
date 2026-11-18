@@ -24,6 +24,7 @@ import { LevelPicker } from "@/components/ui/level-picker";
 import { Dialog } from "@/components/ui/overlay";
 import { accessLabel, accessTone, formatDay } from "@/lib/access";
 import { addChild, cancelPayment, getFamily, getMe, getPlans, go, keys, linkChild, requestPayment, signOut } from "@/lib/api";
+import { planIncludes } from "@/lib/products";
 import { formatReset } from "@/lib/limits";
 import type { BillingSettings, FamilyChild, Payment, Plan } from "@/lib/types";
 
@@ -287,7 +288,8 @@ function PlanForm({
   onDone: () => void;
 }) {
   const { mutate } = useSWRConfig();
-  const priced = plans.filter((p) => p.price);
+  // Plans that cover Study, with a price (free trials have none).
+  const priced = plans.filter((p) => p.price && planIncludes(p, "study"));
   const [planId, setPlanId] = useState(priced.find((p) => p.id === child.planId)?.id ?? priced[0]?.id ?? "");
   const [payment, setPayment] = useState<Payment | null>(existing ?? null);
   const [busy, setBusy] = useState(false);

@@ -24,9 +24,10 @@ import { buildSystemPrompt, PROMPT_VALUES, SYLLABUS_WORD_LIMIT } from "@/lib/pro
 import type { Mode, PromptBlock, TierId } from "@/lib/types";
 
 const BLOCKS = [
-  { value: "shared", label: "Shared rules" },
-  { value: "teaching", label: "Study help" },
-  { value: "general", label: "Everyday chat" },
+  { value: "shared", label: "Study · Shared rules" },
+  { value: "teaching", label: "Study · Study help" },
+  { value: "chat_shared", label: "Chat site · Rules" },
+  { value: "general", label: "Chat site · Everyday chat" },
   { value: "lite", label: "Lite" },
   { value: "standard", label: "Standard" },
   { value: "pro", label: "Pro" },
@@ -39,12 +40,13 @@ const PRIMARY_NOTE = (mode: string) =>
   `Sent after the tier block when a Primary 1–6 student uses ${mode}. The app then adds the syllabus topics for their level and subject (from src/lib/syllabus-primary.ts).`;
 
 const NOTES: Record<PromptBlock, string> = {
-  shared: "Sent first, in every mode.",
-  teaching: "Sent after the shared rules for study help on the home screen and in Study, Worksheets and Tutoring.",
-  general: "Sent after the shared rules in the everyday Chat, instead of the study help block.",
-  lite: "Sent after the study help or everyday chat block when a student picks Lite.",
-  standard: "Sent after the study help or everyday chat block when a student picks Standard.",
-  pro: "Sent after the study help or everyday chat block when a student picks Pro.",
+  shared: "Sent first in every Study mode (the Chat site has its own rules).",
+  teaching: "Sent after the shared rules for study help on the Study home screen and in Study, Worksheets and Tutoring.",
+  chat_shared: "Sent first on the Chat site, instead of Study's shared rules. Chat members and students both use it.",
+  general: "Sent after the Chat site rules, instead of the study help block.",
+  lite: "Sent after the study help or everyday chat block when someone picks Lite.",
+  standard: "Sent after the study help or everyday chat block when someone picks Standard.",
+  pro: "Sent after the study help or everyday chat block when someone picks Pro.",
   primary_study: PRIMARY_NOTE("Study"),
   primary_worksheets: PRIMARY_NOTE("Worksheets"),
   primary_tutoring: PRIMARY_NOTE("Tutoring"),
@@ -131,7 +133,7 @@ export function PromptsScreen() {
         <Card>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <CardTitle description={NOTES[block]}>
-              {block === "shared" ? "Shared rules" : `${BLOCKS.find((b) => b.value === block)?.label} block`}
+              {`${BLOCKS.find((b) => b.value === block)?.label} block`}
             </CardTitle>
             <Tag tone={dirty ? "warn" : "info"}>{dirty ? "Unsaved changes" : "Saved"}</Tag>
           </div>
@@ -202,7 +204,7 @@ const TIERS: ReadonlyArray<{ value: TierId; label: string }> = [
 
 const MODES: ReadonlyArray<{ value: Mode; label: string }> = [
   { value: "chat", label: "Study chat" },
-  { value: "general", label: "Everyday chat" },
+  { value: "general", label: "Chat site" },
   { value: "study", label: "Study" },
   { value: "worksheets", label: "Worksheets" },
   { value: "tutoring", label: "Tutoring" },

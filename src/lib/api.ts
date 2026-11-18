@@ -48,6 +48,7 @@ import type {
 export const keys = {
   me: "me",
   myUsage: "my-usage",
+  myBilling: "my-billing",
   chats: "chats",
   tiers: "tiers",
   plans: "plans",
@@ -118,9 +119,12 @@ const get = <T,>(path: string) => call<T>("GET", path);
 
 /* ---------- signing in and out ---------- */
 
+/** Which site a screen is on: Study (app.) or the Chat site (chat.). */
+export type Site = "study" | "chat";
+
 export interface SessionInfo {
   signedIn: boolean;
-  role?: "student" | "admin" | "parent";
+  role?: "student" | "admin" | "parent" | "member";
   status?: "waiting" | "active" | "suspended";
   name?: string;
 }
@@ -131,7 +135,7 @@ export const getSession = () => get<SessionInfo>("/auth/session");
 export const signIn = (input: { email: string; password?: string; totpCode?: string; backupCode?: string; turnstileToken: string }) => call<SessionInfo>("POST", "/auth/login", input, true);
 
 /** Emails a password-reset link. The answer is the same whether or not the address has an account. */
-export const forgotPassword = (input: { email: string; turnstileToken: string }) => call<{ ok: true }>("POST", "/auth/forgot", input, true);
+export const forgotPassword = (input: { email: string; turnstileToken: string; site?: Site }) => call<{ ok: true }>("POST", "/auth/forgot", input, true);
 export const resetPassword = (input: { token: string; password: string }) => call<{ ok: true }>("POST", "/auth/reset", input, true);
 
 export const signUp = (input: {
@@ -139,7 +143,8 @@ export const signUp = (input: {
   email: string;
   password: string;
   level: string;
-  accountType: "student" | "parent";
+  /** "member" signs up on the Chat site. */
+  accountType: "student" | "parent" | "member";
   turnstileToken: string;
 }) =>
   call<SessionInfo>("POST", "/auth/signup", input, true);
@@ -168,6 +173,22 @@ export const linkChild = (code: string) => call<void>("POST", "/family/link", { 
 export const requestPayment = (childId: string, planId: string) => call<Payment>("POST", "/family/payments", { childId, planId });
 export const cancelPayment = (id: string) => call<void>("DELETE", `/family/payments/${id}`);
 
+/* ---------- chat members: paying for themselves ---------- */
+
+export interface MyBilling {
+  payNowName: string;
+  payNowNumber: string;
+  note: string;
+  paidDays: number;
+  /** A payment the member has asked to make that an admin hasn't confirmed yet. */
+  waiting: Payment | null;
+}
+
+export const getMyBilling = () => get<MyBilling>("/billing");
+/** Records that a chat member is paying for a plan; returns the PayNow reference to use. */
+export const payForSelf = (planId: string) => call<Payment>("POST", "/billing/payments", { planId });
+export const cancelOwnPayment = (id: string) => call<void>("DELETE", `/billing/payments/${id}`);
+
 /* ---------- student: account ---------- */
 
 export const getMe = () => get<CurrentUser>("/me");
@@ -194,7 +215,7 @@ export interface SendMessageInput {
 /** Sends a message and returns the AI's reply. */
 export const sendMessage = (input: SendMessageInput) => call<ChatMessage>("POST", "/chat", input, true);
 
-/** The Chat page's saved conversations (kept 7 days) and how many the plan allows. */
+/** The Chat site's saved conversations (kept 7 days) and how many the plan allows. */
 export const listChats = () => get<ChatList>("/chats");
 export const getChat = (id: string) => get<ChatMessage[]>(`/chats/${id}`);
 export const deleteChat = (id: string) => call<void>("DELETE", `/chats/${id}`);

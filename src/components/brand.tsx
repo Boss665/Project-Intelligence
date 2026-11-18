@@ -47,12 +47,13 @@ export function BrandMark({ className, accent = "var(--color-accent)" }: { class
   );
 }
 
-export function Brand({ tag }: { tag?: string }) {
+/** The mark and a product's name. Study is the default; the Chat site passes its name and light. */
+export function Brand({ tag, name = APP_NAME, accent }: { tag?: string; name?: string; accent?: string }) {
   return (
     <div className="flex min-w-0 items-center gap-2.5">
-      <BrandMark className="size-8" />
+      <BrandMark className="size-8" accent={accent} />
       <span className="flex min-w-0 flex-col leading-tight">
-        <span className="truncate font-display text-[15px] font-semibold [font-stretch:108%]">{APP_NAME}</span>
+        <span className="truncate font-display text-[15px] font-semibold [font-stretch:108%]">{name}</span>
         <span className="eyebrow text-[10px] text-info-ink">Beta</span>
       </span>
       {tag && <Tag>{tag}</Tag>}

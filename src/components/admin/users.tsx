@@ -15,7 +15,7 @@ import {
   Section,
   Tag,
 } from "@/components/ui/core";
-import { Input } from "@/components/ui/form";
+import { Input, Segmented } from "@/components/ui/form";
 import { accessLabel, accessTone } from "@/lib/access";
 import {
   approveRequest,
@@ -29,6 +29,13 @@ import {
   updateStudent,
 } from "@/lib/api";
 import type { PlanId, Student } from "@/lib/types";
+
+/** Who's on which site: everyone shares one account across Study and the Chat site. */
+const SHOW = [
+  { value: "all", label: "Everyone" },
+  { value: "student", label: "Students" },
+  { value: "member", label: "Chat members" },
+] as const;
 import { AddSyllabusDialog } from "./add-syllabus";
 
 export function UsersScreen() {
@@ -41,6 +48,7 @@ export function UsersScreen() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [syllabusFor, setSyllabusFor] = useState<Student | null>(null);
+  const [show, setShow] = useState<(typeof SHOW)[number]["value"]>("all");
 
   async function run(id: string, action: () => Promise<void>, refresh: string[]) {
     setBusyId(id);
@@ -56,13 +64,15 @@ export function UsersScreen() {
 
 
   const q = query.trim().toLowerCase();
-  const shown = students.data?.filter((s) => !q || s.name.toLowerCase().includes(q) || s.email.toLowerCase().includes(q));
+  const shown = students.data?.filter(
+    (s) => (show === "all" || s.role === show) && (!q || s.name.toLowerCase().includes(q) || s.email.toLowerCase().includes(q))
+  );
 
   return (
     <Page wide>
       <PageHeader eyebrow="Admin"
         title="Users & access"
-        description="Students and parents sign up, then wait here until you approve them. Approving a student starts their free trial."
+        description="Everyone who signs up, on Study or the Chat site, waits here until you approve them. Approving a student or chat member starts their free trial. One account works on both sites."
       />
 
       <Section title="Waiting for approval" count={pending.data?.length}>
@@ -78,6 +88,7 @@ export function UsersScreen() {
                   <span className="flex items-center gap-2">
                     {r.name}
                     {r.role === "parent" && <Tag tone="info">Parent</Tag>}
+                    {r.role === "member" && <Tag tone="info">Chat site</Tag>}
                   </span>
                 }
                 meta={`${r.email}${r.role === "student" ? ` · ${r.level || "Level not set"}` : ""} · Requested ${r.requestedOn}`}
@@ -86,6 +97,7 @@ export function UsersScreen() {
                   variant="primary"
                   disabled={busyId === r.id}
                   onClick={() => run(r.id, () => approveRequest(r.id), [keys.pending, keys.students, keys.parents])}
+                  title={r.role === "member" ? "Signed up on the Chat site" : undefined}
                 >
                   Approve
                 </Button>
@@ -99,9 +111,11 @@ export function UsersScreen() {
       </Section>
 
       <Section
-        title="Students"
-        count={students.data?.length}
+        title="Students and chat members"
+        count={shown?.length}
         actions={
+          <div className="flex flex-wrap items-center gap-2">
+          <Segmented label="Show" hideLabel options={SHOW} value={show} onChange={setShow} />
           <label className="relative block">
             <span className="sr-only">Search students</span>
             <Search size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" aria-hidden="true" />
@@ -113,11 +127,12 @@ export function UsersScreen() {
               className="w-[260px] pl-9"
             />
           </label>
+          </div>
         }
       >
-        {students.error && <ErrorNote>Couldn&apos;t load students.</ErrorNote>}
+        {students.error && <ErrorNote>Couldn&apos;t load people.</ErrorNote>}
         {students.isLoading && <LoadingRows count={4} />}
-        {shown && shown.length === 0 && <EmptyState>{q ? "No students match that search." : "No students yet."}</EmptyState>}
+        {shown && shown.length === 0 && <EmptyState>{q ? "No one matches that search." : "No one here yet."}</EmptyState>}
         {shown && shown.length > 0 && (
           <div className="relative overflow-x-auto rounded-xl border border-line bg-panel">
             <table className="stack-table w-full border-collapse text-left text-sm md:min-w-[960px]">
@@ -140,12 +155,15 @@ export function UsersScreen() {
                   const busy = busyId === s.id;
                   return (
                     <tr key={s.id} className="border-b border-hover last:border-b-0">
-                      <td className="stack-title px-4 py-2 font-medium whitespace-nowrap">{s.name}</td>
+                      <td className="stack-title px-4 py-2 font-medium whitespace-nowrap">
+                        {s.name}
+                        {s.role === "member" && <Tag tone="info" className="ml-2">Chat</Tag>}
+                      </td>
                       <td data-label="Email" className="min-w-0 px-4 py-2 break-all text-muted">
                         {s.email}
                         {s.parentEmail && <span className="block text-xs">Parent: {s.parentEmail}</span>}
                       </td>
-                      <td data-label="Level" className="px-4 py-2 whitespace-nowrap">{s.level || "Not set"}</td>
+                      <td data-label="Level" className="px-4 py-2 whitespace-nowrap">{s.role === "member" ? <span className="text-muted">n/a</span> : s.level || "Not set"}</td>
                       <td data-label="Plan" className="px-4 py-2">
                         <select
                           aria-label={`Plan for ${s.name}`}
@@ -187,7 +205,7 @@ export function UsersScreen() {
                       <td data-label="Joined" className="px-4 py-2 whitespace-nowrap text-muted">{s.joinedOn}</td>
                       <td className="stack-actions px-4 py-2">
                         <div className="flex justify-end gap-2 whitespace-nowrap">
-                          {confirmId !== s.id && (
+                          {confirmId !== s.id && s.role === "student" && (
                             <Button size="sm" onClick={() => setSyllabusFor(s)}>
                               Add syllabus
                             </Button>
