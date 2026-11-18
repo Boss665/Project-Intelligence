@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import {
   ArrowRight,
-  ArrowUp,
   ArrowUpRight,
   BookOpen,
   FileText,
@@ -12,10 +11,13 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { Fragment, type CSSProperties, type ReactNode } from "react";
 import { BrandMark } from "@/components/brand";
 import { NightSky } from "@/components/night-sky";
+import { ShootingStars } from "@/components/shooting-stars";
+import { ArtStage, BackToStars, Constellation, LightspeedButton } from "@/components/site/motion";
 import { ContourMap, HexRadar } from "@/components/site/product-art";
+import { StudyPreview } from "@/components/site/study-preview";
 import { WarpField } from "@/components/site/warp-field";
 import { buttonClass } from "@/components/ui/core";
 import { cn } from "@/lib/cn";
@@ -31,6 +33,11 @@ export const metadata: Metadata = {
   The main website, shown at the root of the main domain (see src/proxy.ts).
   Layout: a night-sky hero with the warp starfield, then one card per
   product: Study across the full width, the two coming products side by side.
+
+  Motion (see components/site/motion.tsx): the starfield steers with the
+  mouse and can jump back to lightspeed; the headline rises word by word
+  with a comet under "lightspeed"; the product constellation draws itself
+  on scroll; the Study chat plays out; the product maps come alive and tilt.
 */
 
 const PRODUCTS = [
@@ -111,20 +118,15 @@ function Hero() {
     <section id="top" className="relative isolate overflow-hidden border-b border-line">
       <NightSky stars={40} seed={3} horizon={0.86} className="absolute inset-0 -z-20 size-full" />
       <WarpField className="absolute inset-0 -z-10 size-full [mask-image:linear-gradient(to_bottom,black_62%,transparent_84%)]" />
-      <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-10 px-5 pt-20 pb-28 sm:px-8 sm:pt-28 sm:pb-36">
-        <div className="flex max-w-[780px] flex-col gap-6">
-          <span className="eyebrow rise-in flex items-center gap-2.5 text-accent-ink">
-            <span className="h-px w-8 bg-accent/70" aria-hidden="true" />
-            {COMPANY_NAME}
-          </span>
-          <h1 className="rise-in font-display text-[clamp(40px,7.4vw,84px)] leading-[0.98] font-semibold text-balance [--i:1] [font-stretch:122%]">
-            Learn, imagine and plan at <span className="text-accent">lightspeed</span>.
-          </h1>
-          <p className="rise-in max-w-[58ch] text-[17px] leading-relaxed text-ink/80 [--i:2] sm:text-[18.5px]">
+      <ShootingStars className="-z-10 [mask-image:linear-gradient(to_bottom,black_55%,transparent_80%)]" minGap={3500} maxGap={7500} />
+      <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-10 px-5 pt-20 pb-20 sm:px-8 sm:pt-28 sm:pb-24">
+        <div className="flex max-w-[800px] flex-col gap-6">
+          <HeroHeading />
+          <p className="rise-in max-w-[58ch] text-[17px] leading-relaxed text-ink/80 [--i:5] sm:text-[18.5px]">
             Nightfall makes focused AI tools that do one job well. Study is open now for students in Singapore, from Primary 1 to
             JC&nbsp;2. Worldbuilder and Tactical Simulator are on their way.
           </p>
-          <div className="rise-in flex flex-wrap gap-3 pt-2 [--i:3]">
+          <div className="rise-in flex flex-wrap gap-3 pt-2 [--i:6]">
             <a href={STUDY_URL} className={cn(buttonClass("primary"), "min-h-12 px-5 text-[15.5px]")}>
               Open {APP_NAME}
               <ArrowRight size={18} aria-hidden="true" />
@@ -136,23 +138,79 @@ function Hero() {
         </div>
 
         {/* The product line-up, like a departures board. */}
-        <ul className="rise-in grid gap-px overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.06] [--i:4] sm:grid-cols-3">
-          {PRODUCTS.map((product) => (
-            <li key={product.name} className="glass">
-              <a href={product.href} className="group flex h-full flex-col gap-1.5 px-5 py-4 transition-colors hover:bg-white/[0.03]">
-                <span className="flex items-center justify-between gap-3">
-                  <span className="font-display text-[16px] font-semibold">{product.name}</span>
-                  <StatusLight colour={product.colour} live={product.status === "Live"}>
-                    {product.status}
-                  </StatusLight>
-                </span>
-                <span className="truncate font-mono text-[12px] text-muted">{product.host}</span>
-              </a>
-            </li>
-          ))}
-        </ul>
+        <div className="rise-in flex flex-col gap-3 [--i:7]">
+          <ul className="grid gap-px overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.06] sm:grid-cols-3">
+            {PRODUCTS.map((product) => (
+              <li key={product.name} className="glass">
+                <a href={product.href} className="group flex h-full flex-col gap-1.5 px-5 py-4 transition-colors hover:bg-white/[0.03]">
+                  <span className="flex items-center justify-between gap-3">
+                    <span className="font-display text-[16px] font-semibold">{product.name}</span>
+                    <StatusLight colour={product.colour} live={product.status === "Live"}>
+                      {product.status}
+                    </StatusLight>
+                  </span>
+                  <span className="truncate font-mono text-[12px] text-muted">{product.host}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+          <LightspeedButton className="self-end" />
+        </div>
       </div>
     </section>
+  );
+}
+
+const HEADLINE = ["Learn,", "imagine", "and", "plan", "at"];
+
+/** The headline rises word by word; a comet streaks under "lightspeed" as the warp settles. */
+function HeroHeading() {
+  return (
+    <h1 className="font-display text-[clamp(40px,7.4vw,84px)] leading-[0.98] font-semibold text-balance [font-stretch:122%]">
+      {HEADLINE.map((word, i) => (
+        <Fragment key={word}>
+          <span className="word-mask">
+            <span className="word-rise" style={{ "--w": i } as CSSProperties}>
+              {word}
+            </span>
+          </span>{" "}
+        </Fragment>
+      ))}
+      <span className="relative inline-block whitespace-nowrap">
+        <span className="word-mask">
+          <span className="word-rise" style={{ "--w": HEADLINE.length } as CSSProperties}>
+            <span className="text-accent">lightspeed</span>.
+          </span>
+        </span>
+        <svg
+          viewBox="0 0 300 20"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-[0.16em] left-0 h-[0.22em] w-[calc(100%-0.4em)] overflow-visible"
+        >
+          <defs>
+            <linearGradient id="comet" x1="0" x2="300" y1="0" y2="0" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stopColor="oklch(0.97 0.01 260)" stopOpacity="0" />
+              <stop offset="0.55" stopColor="oklch(0.97 0.01 260)" stopOpacity="0.5" />
+              <stop offset="1" stopColor="oklch(0.97 0.03 85)" stopOpacity="1" />
+            </linearGradient>
+          </defs>
+          <path
+            className="comet-trail"
+            d="M2 16Q150 2 298 9"
+            pathLength={1}
+            fill="none"
+            stroke="url(#comet)"
+            strokeWidth="4"
+            strokeLinecap="round"
+          />
+        </svg>
+        <span
+          aria-hidden="true"
+          className="comet-head pointer-events-none absolute right-[0.4em] -bottom-[0.1em] size-[0.1em] min-h-2 min-w-2 translate-x-1/2 translate-y-1/4 rounded-full bg-[oklch(0.99_0.02_85)] shadow-[0_0_12px_4px_oklch(0.95_0.06_85/0.6)]"
+        />
+      </span>
+    </h1>
   );
 }
 
@@ -177,9 +235,12 @@ function Products() {
   return (
     <section id="products" className="relative scroll-mt-16">
       <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-10 px-5 py-20 sm:px-8 sm:py-28">
-        <SectionHeading eyebrow="Products" title="Three tools, one night sky.">
-          Each product has its own address under {MAIN_DOMAIN}. One is ready; two are being built.
-        </SectionHeading>
+        <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
+          <SectionHeading title="Three tools, one night sky.">
+            Each product has its own address under {MAIN_DOMAIN}. One is ready; two are being built.
+          </SectionHeading>
+          <Constellation className="shrink-0 self-center lg:-mb-2 lg:self-end" />
+        </div>
 
         <StudyCard />
 
@@ -208,10 +269,9 @@ function Products() {
   );
 }
 
-function SectionHeading({ eyebrow, title, children }: { eyebrow: string; title: string; children: ReactNode }) {
+function SectionHeading({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex max-w-[640px] flex-col gap-3">
-      <span className="eyebrow text-silver-dim">{eyebrow}</span>
+    <div className="flex max-w-[640px] flex-col gap-4">
       <h2 className="font-display text-[clamp(30px,4.4vw,48px)] leading-[1.04] font-semibold text-balance">{title}</h2>
       <p className="text-[16.5px] leading-relaxed text-muted">{children}</p>
     </div>
@@ -274,50 +334,6 @@ function StudyCard() {
   );
 }
 
-/** A still of the Study chat, built from the app's own pieces. */
-function StudyPreview() {
-  return (
-    <figure className="flex flex-col gap-3 self-center" aria-label="A sample Study conversation">
-      <div className="relative overflow-hidden rounded-2xl border border-line-strong/40 bg-canvas shadow-[0_30px_80px_-20px_oklch(0_0_0/0.7)]">
-        <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5">
-          <span className="eyebrow truncate text-[10.5px] text-silver-dim">Primary 5 · Maths</span>
-          <span className="shrink-0 rounded-full bg-hover px-2.5 py-0.5 text-[11px] whitespace-nowrap text-silver">Standard · Balanced</span>
-        </div>
-        <div className="flex flex-col gap-3 p-4 text-[13.5px] leading-snug">
-          <div className="ml-auto max-w-[86%] rounded-2xl rounded-br-md border border-line-strong/40 bg-selected px-3.5 py-2.5">
-            The ratio of boys to girls is 3 : 5. There are 24 more girls than boys. How many pupils are there?
-          </div>
-          <div className="flex items-start gap-2.5">
-            <BrandMark className="mt-0.5 size-6" />
-            <div className="surface flex flex-col gap-2 rounded-2xl rounded-tl-md border border-line px-3.5 py-3">
-              <p>Let&apos;s use units.</p>
-              <ol className="flex flex-col gap-1.5 tabular-nums">
-                <li>
-                  <span className="text-accent-ink">1.</span> Girls − boys = 5 − 3 = <strong>2 units</strong>
-                </li>
-                <li>
-                  <span className="text-accent-ink">2.</span> 2 units = 24, so 1 unit = <strong>12</strong>
-                </li>
-                <li>
-                  <span className="text-accent-ink">3.</span> Total = 8 units = 8 × 12 = <strong>96 pupils</strong>
-                </li>
-              </ol>
-              <p className="text-muted">Want to try one like it on your own?</p>
-            </div>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 border-t border-line p-2.5">
-          <span className="flex-1 truncate px-2 text-[13px] text-muted">Reply…</span>
-          <span className="flex size-8 items-center justify-center rounded-full bg-accent text-on-accent">
-            <ArrowUp size={15} aria-hidden="true" />
-          </span>
-        </div>
-      </div>
-      <figcaption className="text-center text-[12.5px] text-muted">A sample conversation in Nightfall Study</figcaption>
-    </figure>
-  );
-}
-
 function ComingSoonCard({
   id,
   name,
@@ -337,8 +353,8 @@ function ComingSoonCard({
 }) {
   return (
     <article id={id} className="surface group relative flex scroll-mt-24 flex-col overflow-hidden rounded-[24px] border border-line">
-      <div className="relative h-[220px] border-b border-line bg-[oklch(0.13_0.024_275)] sm:h-[240px]">
-        {art}
+      <div className="relative h-[220px] overflow-hidden border-b border-line bg-[oklch(0.13_0.024_275)] sm:h-[240px]">
+        <ArtStage className="absolute inset-0">{art}</ArtStage>
         <span
           className="eyebrow glass absolute top-4 left-4 rounded-full border px-3 py-1.5 text-[10.5px]"
           style={{ borderColor: `color-mix(in oklch, ${colour} 45%, transparent)`, color: colour }}
@@ -378,7 +394,7 @@ function Families() {
     <section id="families" className="relative scroll-mt-16 overflow-hidden border-t border-line">
       <div className="starfield pointer-events-none absolute inset-0 opacity-60" aria-hidden="true" />
       <div className="relative mx-auto grid w-full max-w-[1180px] gap-10 px-5 py-20 sm:px-8 sm:py-24 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-16">
-        <SectionHeading eyebrow="For families" title="Made for how Singapore families study.">
+        <SectionHeading title="Made for how Singapore families study.">
           Nightfall Study covers Primary, Secondary and JC levels, and its Primary prompts follow the PSLE formats for English, Maths
           and Science.
         </SectionHeading>
@@ -414,6 +430,7 @@ function SiteFooter() {
               <span className="font-display text-[16px] font-semibold [font-stretch:112%]">Nightfall</span>
             </span>
             <p className="text-[14px] leading-relaxed text-muted">Focused AI tools for learning, imagining and planning.</p>
+            <BackToStars />
           </div>
           <nav aria-label="Products" className="flex flex-col gap-2.5 text-[14px]">
             <span className="eyebrow text-[10.5px] text-silver-dim">Products</span>

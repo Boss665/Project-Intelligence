@@ -16,9 +16,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { BrandMark } from "@/components/brand";
+import { ShootingStars } from "@/components/shooting-stars";
 import { Button, ErrorNote } from "@/components/ui/core";
 import { getMe, keys, sendMessage } from "@/lib/api";
 import { chatStore, generalChatStore, useChatMessages } from "@/lib/chat-store";
@@ -51,6 +52,24 @@ const TOOLS: Array<{ href: string; icon: LucideIcon; label: string; hint: string
   { href: "/tutoring", icon: GraduationCap, label: "Tutoring", hint: "Step-by-step help" },
 ];
 
+/** "this morning", "this afternoon" or "tonight", from the student's own clock. */
+function usePartOfDay() {
+  return useSyncExternalStore(
+    noChanges,
+    () => {
+      const hour = new Date().getHours();
+      if (hour >= 5 && hour < 12) return "this morning";
+      if (hour >= 12 && hour < 18) return "this afternoon";
+      return "tonight";
+    },
+    () => "tonight"
+  );
+}
+
+function noChanges() {
+  return () => {};
+}
+
 /** "study" is study help on the home screen; "general" is the everyday Chat page. */
 export function ChatHome({ kind = "study" }: { kind?: "study" | "general" }) {
   const general = kind === "general";
@@ -60,6 +79,7 @@ export function ChatHome({ kind = "study" }: { kind?: "study" | "general" }) {
   const tools = TOOLS.filter((t) => tutoring || t.href !== "/tutoring");
   const starters = general ? GENERAL_STARTERS : STARTERS;
   const { mutate } = useSWRConfig();
+  const partOfDay = usePartOfDay();
   const { data: me } = useSWR(keys.me, getMe);
   const { allowedIds, fallback } = useTierOptions();
   const [picked, setPicked] = useState<TierId | null>(null);
@@ -94,13 +114,15 @@ export function ChatHome({ kind = "study" }: { kind?: "study" | "general" }) {
     return (
       <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden px-5 py-12 sm:px-6">
         <div aria-hidden="true" className="starfield pointer-events-none absolute inset-x-0 top-0 h-[55%] opacity-80" />
+        <ShootingStars className="bottom-auto h-[45%] [mask-image:linear-gradient(to_bottom,black_60%,transparent)]" minGap={7000} maxGap={14000} />
         <div className="relative flex w-full max-w-[720px] flex-col gap-8">
           <div className="rise-in flex flex-col items-center gap-3 text-center">
-            <BrandMark className="size-12 drop-shadow-[0_8px_24px_oklch(0.84_0.145_80/0.25)]" />
+            {/* The lamp comes on: the sun rises over the horizon once as the page opens. */}
+            <BrandMark className="mark-rise size-12 drop-shadow-[0_8px_24px_oklch(0.84_0.145_80/0.25)]" />
             <h1 className="font-display text-[clamp(30px,5.4vw,46px)] leading-[1.05] font-semibold text-balance">
               Welcome back{me ? `, ${me.name.split(/\s+/)[0]}` : ""}
             </h1>
-            <p className="text-[16.5px] text-muted">{general ? "Ask me anything, not just schoolwork." : "What are we working on tonight?"}</p>
+            <p className="text-[16.5px] text-muted">{general ? "Ask me anything, not just schoolwork." : `What are we working on ${partOfDay}?`}</p>
           </div>
           <div className="rise-in flex flex-col gap-2.5 [--i:1]">
             <Composer onSend={send} disabled={pending || !tier} allowFiles={false} />
@@ -118,7 +140,7 @@ export function ChatHome({ kind = "study" }: { kind?: "study" | "general" }) {
                     onClick={() => send(text)}
                     className="surface group flex min-h-14 w-full items-center gap-3 rounded-xl border border-line px-3.5 py-2.5 text-left transition-[border-color,transform] duration-150 hover:-translate-y-px hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0"
                   >
-                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-raised text-silver ring-1 ring-line transition-colors group-hover:text-accent">
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-raised text-silver ring-1 ring-line transition-[color,transform] duration-300 ease-out group-hover:-rotate-6 group-hover:scale-110 group-hover:text-accent group-active:scale-95 group-disabled:rotate-0 group-disabled:scale-100">
                       <Icon size={17} aria-hidden="true" />
                     </span>
                     <span className="flex min-w-0 flex-col">
@@ -136,9 +158,13 @@ export function ChatHome({ kind = "study" }: { kind?: "study" | "general" }) {
               <Link
                 key={href}
                 href={href}
-                className="flex flex-col items-center gap-1 rounded-xl px-2 py-3 text-center transition-colors duration-150 hover:bg-hover"
+                className="group flex flex-col items-center gap-1 rounded-xl px-2 py-3 text-center transition-colors duration-150 hover:bg-hover"
               >
-                <Icon size={18} className="text-silver" aria-hidden="true" />
+                <Icon
+                  size={18}
+                  className="text-silver transition-transform duration-300 ease-out group-hover:-translate-y-0.5 group-hover:scale-110"
+                  aria-hidden="true"
+                />
                 <span className="text-[14px] font-medium">{label}</span>
                 <span className="hidden text-xs text-muted sm:block">{hint}</span>
               </Link>

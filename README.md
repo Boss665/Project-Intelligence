@@ -90,7 +90,8 @@ src/
     crypto.ts           Password hashing and API key encryption
     extract.ts          Reads text from uploaded PDF, Word and text files
   app/site/             The main website (products page)
-  components/site/      The website's starfield and product art
+  components/site/      The website's starfield, product art, chat preview and motion
+  lib/motion.ts         GSAP, registered once (use it inside useGSAP only)
   proxy.ts              Shows the website on the main domain; sends signed-out visitors to /login
 ```
 

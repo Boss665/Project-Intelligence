@@ -1,7 +1,9 @@
+import type { CSSProperties } from "react";
+
 /**
  * A night sky drawn in SVG: deterministic stars over a dusk glow, with the
  * last light of the sun on the horizon. Fills its positioned parent.
- * Server-rendered, no script.
+ * Server-rendered, no script; some stars twinkle with CSS (.star-twinkle).
  */
 export function NightSky({
   stars = 90,
@@ -19,6 +21,8 @@ export function NightSky({
   className?: string;
 }) {
   const random = mulberry32(seed);
+  // A second generator for the twinkles, so adding them didn't move any star.
+  const beats = mulberry32(seed + 101);
   const h = 1000 * horizon;
   const points = Array.from({ length: stars }, () => {
     const y = Math.pow(random(), 1.4) * (h - 40);
@@ -28,6 +32,9 @@ export function NightSky({
       r: random() < 0.08 ? 2.2 : 0.7 + random() * 0.9,
       o: (0.25 + random() * 0.6) * (1 - (y / h) * 0.6),
       warm: random() < 0.12,
+      twinkle: beats() < 0.26,
+      beat: 2.8 + beats() * 3.6,
+      phase: beats() * 6,
     };
   });
   return (
@@ -57,7 +64,17 @@ export function NightSky({
       <rect width="1000" height="1000" fill={`url(#sky-${seed})`} />
       <ellipse cx="500" cy={h} rx="560" ry="300" fill={`url(#sun-${seed})`} clipPath={`url(#above-${seed})`} />
       {points.map((p, i) => (
-        <circle key={i} cx={p.x.toFixed(1)} cy={p.y.toFixed(1)} r={p.r.toFixed(2)} fill={p.warm ? "oklch(0.93 0.07 85)" : "oklch(0.97 0.01 260)"} opacity={p.o.toFixed(2)} />
+        <circle
+          key={i}
+          cx={p.x.toFixed(1)}
+          cy={p.y.toFixed(1)}
+          r={p.r.toFixed(2)}
+          fill={p.warm ? "oklch(0.93 0.07 85)" : "oklch(0.97 0.01 260)"}
+          opacity={p.o.toFixed(2)}
+          // Roughly one star in four twinkles, each on its own beat.
+          className={p.twinkle ? "star-twinkle" : undefined}
+          style={p.twinkle ? ({ "--o": p.o.toFixed(2), "--d": `${p.beat.toFixed(1)}s`, "--delay": `-${p.phase.toFixed(1)}s` } as CSSProperties) : undefined}
+        />
       ))}
       <rect x="0" y={h - 0.75} width="1000" height="1.5" fill={glow} opacity="0.7" />
       {[0.035, 0.08, 0.14].map((step, i) => (

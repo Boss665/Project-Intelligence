@@ -46,8 +46,9 @@ A meter turns red (`danger`) once it passes 90%, so it can't be mistaken for the
 
 ## Signature details
 
-- **The Nightfall mark** (`BrandMark` in `src/components/brand.tsx`): a sun half-set below the horizon on a dusk tile, with one star. It also marks the AI's replies in chat. Pass `accent` to recolour the sun for another product.
-- **Night sky** (`NightSky` in `src/components/night-sky.tsx`): seeded stars over a dusk glow and a lamplit horizon. Used on the sign-in panel and the website hero.
+- **The Nightfall mark** (`BrandMark` in `src/components/brand.tsx`): a sun half-set below the horizon on a dusk tile, with one star. It also marks the AI's replies in chat. Pass `accent` to recolour the sun for another product. Inside a hovered link or button the sun peeks up and the star flares; with the `mark-rise` class (the home welcome) the sun rises once as the page opens.
+- **Night sky** (`NightSky` in `src/components/night-sky.tsx`): seeded stars over a dusk glow and a lamplit horizon, about one star in four twinkling on its own beat. Used on the sign-in panel and the website hero.
+- **Shooting stars** (`ShootingStars` in `src/components/shooting-stars.tsx`): now and then a streak of starlight crosses the sky. On the website hero, the sign-in panel and the home welcome. Starlight is white, never gold.
 - **Horizon rule** (`.horizon-rule`): the gold-to-violet line under every page header.
 - **Surfaces** (`.surface`): panels with a faint moonlit top edge. **Glass** (`.glass`): sidebars and bars, slightly see-through over the sky.
 - **Ruler meters.** `ProgressBar` draws the fill over a silver ruler scale: a tick every tenth and a longer one at the middle (`.ruler-ticks`).
@@ -57,7 +58,12 @@ A meter turns red (`danger`) once it passes 90%, so it can't be mistaken for the
 
 `src/app/site` is the page for the main domain (see "Main website" in README.md). It uses the same tokens, plus:
 
-- A **warp starfield** (`src/components/site/warp-field.tsx`): the stars stream past at lightspeed for the first moment, then slow to a drift. It pauses off-screen and stays still for people who turn on reduced motion.
+- A **warp starfield** (`src/components/site/warp-field.tsx`): the stars stream past at lightspeed for the first moment, then slow to a drift. Moving the mouse steers the heading. **Jump to lightspeed** (under the product board) and **Back to the stars** (in the footer) punch it back up to lightspeed. It pauses off-screen and stays still for people who turn on reduced motion.
+- The **hero headline** rises word by word out of masks (`.word-mask` > `.word-rise`, numbered with `--w`), and a comet streaks under "lightspeed" as the warp settles. The sign-in panel's headline uses the same reveal.
+- A **constellation** (`Constellation` in `src/components/site/motion.tsx`) joins the three products beside "Three tools, one night sky." It draws itself as you scroll; each star links to its product.
+- The **Study sample chat** (`src/components/site/study-preview.tsx`) plays out when it scrolls into view: the question, the typing dots, then the working one step at a time, with a spark on the answer. "Play again" replays it.
+- The **product maps** (`ArtStage`) come alive when their card scrolls into view (contours draw in; units deploy onto the hex map) and tilt toward a mouse pointer. The card frame stays still.
+- Section headings stand on their own: no small label above them.
 - **Product art** drawn from code (`src/components/site/product-art.tsx`): a contour map for Worldbuilder and a hex map under a radar sweep for Tactical Simulator.
 - Each product shows its own address. A filled light means live; a ring means coming soon.
 
@@ -76,4 +82,7 @@ Use `LevelPicker` (in `src/components/ui/level-picker.tsx`) wherever a level is 
 
 - Corners: 12px for controls and rows, 16px for cards, 24–28px for website product cards, full round for the composer, pickers and tags.
 - Depth comes from the night steps, a faint top highlight on surfaces, and real offset shadows on menus, dialogs and the composer. The only glows are the soft gold under primary buttons and the dusk light in the sky.
-- Transitions run 150 to 200ms. Buttons press down 1px. Page headers and welcome content rise in once (`.rise-in`, staggered with `--i`). Looping animation is limited to the typing dots, the website's starfield, radar sweep and live light; all stop for people who turn on reduced motion.
+- Transitions run 150 to 200ms. Buttons press down 1px. Page headers and welcome content rise in once (`.rise-in`, staggered with `--i`). Icons in starter cards and tool links tip and grow a little on hover.
+- **GSAP** (with ScrollTrigger and `@gsap/react`) runs the website's scroll and sequence work. Import it from `src/lib/motion.ts`, which registers the plugins, and only use it inside `useGSAP` with a `scope`. Wrap animations in `gsap.matchMedia()` with `(prefers-reduced-motion: no-preference)`, and render everything complete on the server so the page reads fine without script. Simple entrances stay in CSS.
+- Looping animation is limited to the typing dots, twinkling and shooting stars, the website's starfield, radar sweep and live light. All of it stops for people who turn on reduced motion, and the website's jump button hides.
+- The student app stays calm: the welcome screen is the only place with shooting stars and the sunrise, and nothing moves while you work.
