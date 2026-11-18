@@ -182,6 +182,11 @@ const OLD_DEFAULT_PROMPT_HASHES = new Set([
   "483ece09554b1b644240ee62f1919fcef745772457ff3073562324a98aa4e50e",
   "12664a2d8eab6fc377aac0244e22a2f4f1348904c505b844254d2abea241bbd8",
   "0b3a371adb89172faef530d6f3668d0ead9ec3b7732cd9118359546c0e44b63f",
+  // The defaults before the level rules moved into their own blocks (Nov 2026).
+  "56804f4415e56104d5843e8c8756ef7e9d3215925e5861b707677c156489822e",
+  "457e915640d25c6c99c1de55651326d9644ee8e2369977b41e9fef9bfe554a9b",
+  "353274913fdfbcd0eb2d07ea01f90c14cf35049a047b2e0e20908e3373a49365",
+  "691912b3d0a35e91406c63e8236a2daf44771e7ce1858796826bb52224939cf1",
 ]);
 
 const DEFAULT_SPEND: SpendSettings = { monthlyLimit: "", alertPercent: "80", blockAtLimit: true };
