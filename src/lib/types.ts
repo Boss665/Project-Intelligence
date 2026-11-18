@@ -72,6 +72,8 @@ export interface CurrentUser {
   linkCode: string;
   /** The linked parent's name, or "" if no parent is linked. */
   parentName: string;
+  /** Whether signing in needs a code from an authenticator app. */
+  twoFactor: boolean;
 }
 
 /**
@@ -274,6 +276,8 @@ export interface Student {
   access: AccessInfo;
   /** The linked parent's email, or "" if none. */
   parentEmail: string;
+  /** Whether they sign in with a code from an authenticator app too. */
+  twoFactor: boolean;
 }
 
 export interface ParentAccount {
@@ -284,6 +288,8 @@ export interface ParentAccount {
   joinedOn: string;
   /** Names of linked children. */
   children: string[];
+  /** Whether they sign in with a code from an authenticator app too. */
+  twoFactor: boolean;
 }
 
 export interface GatewaySettings {

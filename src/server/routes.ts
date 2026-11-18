@@ -5,7 +5,7 @@
  */
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS, UPLOAD_FILE_TYPES } from "@/lib/config";
+import { APP_NAME, LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS, UPLOAD_FILE_TYPES } from "@/lib/config";
 import { PROMPT_BLOCKS } from "@/lib/prompts";
 import { cleanProfile } from "@/lib/profile";
 import { cleanQuestion, normaliseWorksheet } from "@/lib/worksheet";
@@ -40,6 +40,7 @@ import type {
   UsageSummary,
   Worksheet,
 } from "@/lib/types";
+import { renderSVG } from "uqr";
 import { RateLimited, rateLimit, type RateBucket } from "./rate-limit";
 import { checkHuman } from "./turnstile";
 import { apiBase, generate, parseJsonReply, planOf, testEndpoint } from "./ai";
@@ -61,6 +62,7 @@ import {
   type Access,
   clientIp,
   endAllSessions,
+  endOtherSessions,
   endSession,
   HttpError,
   readProfile,
@@ -75,6 +77,7 @@ import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, se
 import { extractText } from "./extract";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
+import { checkTotp, newTotpSecret, totpUri } from "./totp";
 
 interface Ctx {
   request: Request;
@@ -161,6 +164,7 @@ function toCurrentUser(user: UserRow): CurrentUser {
     access: accessOf(user),
     linkCode: linkCodeFor(user),
     parentName: parentNameOf(user),
+    twoFactor: Boolean(user.totp_secret),
   };
 }
 
@@ -211,42 +215,99 @@ const signIn: Handler = async ({ request }) => {
   const key = `login:${clientIp(request)}:${email}`;
   if (tooManyAttempts(key, 8)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
   await checkHuman(input.turnstileToken, "login", clientIp(request));
-
   const user = db().prepare("SELECT * FROM users WHERE email = ?").get(email) as UserRow | undefined;
+
+  // The admin's backup sign-in, for a lost password or phone: the backup code instead of password and app code.
+  if (input.backupCode !== undefined) {
+    if (!user || user.role !== "admin" || !backupCodeMatches(input.backupCode)) {
+      recordAttempt(key, WINDOW);
+      throw new HttpError(401, "That email or backup code isn't right.");
+    }
+    return withCookie({ role: user.role, status: user.status }, startSession(user.id));
+  }
+
   if (!user || !verifyPassword(password, user.password_hash)) {
     recordAttempt(key, WINDOW);
     throw new HttpError(401, "That email or password isn't right.");
   }
-  if (user.role === "admin") checkBackupCode(input.backupCode, key);
+  if (user.totp_secret) {
+    if (!input.totpCode) throw new HttpError(401, "Enter the 6-digit code from your authenticator app.", "totp");
+    const step = checkTotp(decrypt(user.totp_secret), input.totpCode, user.totp_last_step);
+    if (step === null) {
+      recordAttempt(key, WINDOW);
+      throw new HttpError(401, "That code isn't right. Try the newest code in your app.", "totp");
+    }
+    db().prepare("UPDATE users SET totp_last_step = ? WHERE id = ?").run(step, user.id);
+  }
   return withCookie({ role: user.role, status: user.status }, startSession(user.id));
 };
 
-let warnedNoBackupCode = false;
-
 /**
- * The admin's second sign-in step: a code whose hash is ADMIN_BACKUP_HASH in
- * the server's settings (DEPLOY.md shows how to make one). It isn't in the
- * database, so nobody can change it from the web, not even a signed-in admin.
+ * The admin's backup code: its hash is ADMIN_BACKUP_HASH in the server's
+ * settings (DEPLOY.md shows how to make one). It isn't in the database, so
+ * nobody can change it from the web, not even a signed-in admin.
  */
-function checkBackupCode(code: unknown, attemptKey: string) {
+function backupCodeMatches(code: unknown) {
   const hash = process.env.ADMIN_BACKUP_HASH?.trim();
-  if (!hash) {
-    if (!warnedNoBackupCode) console.warn("[admin] ADMIN_BACKUP_HASH isn't set, so the admin signs in with a password alone.");
-    warnedNoBackupCode = true;
-    return;
-  }
+  if (!hash) return false;
   if (!hash.startsWith("scrypt$")) {
     console.error("[admin] ADMIN_BACKUP_HASH doesn't look like a hash made by the command in DEPLOY.md.");
-    throw new HttpError(503, "The admin backup code isn't set up correctly on the server.");
+    return false;
   }
   // Codes are shown in groups like 1a2b-3c4d-…; accept them with or without the dashes.
   const typed = typeof code === "string" ? code.toLowerCase().replace(/[^0-9a-f]/g, "") : "";
-  if (!typed) throw new HttpError(401, "Enter your admin backup code.", "backup-code");
-  if (!verifyPassword(typed, hash)) {
-    recordAttempt(attemptKey, WINDOW);
-    throw new HttpError(401, "That backup code isn't right.", "backup-code");
+  return Boolean(typed) && verifyPassword(typed, hash);
+}
+
+/* ---------- two-step sign-in (any account, optional) ---------- */
+
+/**
+ * Two-step sign-in changes need the password, so someone using a device left
+ * signed in can't switch it on with their own phone and lock the owner out.
+ */
+async function checkOwnPassword(request: Request, user: UserRow) {
+  const input = await body(request);
+  const key = `totp:${user.id}`;
+  if (tooManyAttempts(key, 8)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  if (!verifyPassword(typeof input.password === "string" ? input.password : "", user.password_hash)) {
+    recordAttempt(key, WINDOW);
+    throw new HttpError(403, "That password isn't right.", "wrong-password");
   }
 }
+
+/** Makes a new secret and the QR code for it. Nothing changes until the first code confirms it. */
+const setupTwoFactor: Handler = async ({ request, user }) => {
+  await checkOwnPassword(request, user);
+  const secret = newTotpSecret();
+  db().prepare("UPDATE users SET totp_pending = ? WHERE id = ?").run(encrypt(secret), user.id);
+  const uri = totpUri(secret, user.email, APP_NAME);
+  return { secret, qrSvg: renderSVG(uri) };
+};
+
+const enableTwoFactor: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const key = `totp:${user.id}`;
+  if (tooManyAttempts(key, 8)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  if (!user.totp_pending) throw new HttpError(400, "Scan a new QR code first.");
+  const secret = decrypt(user.totp_pending);
+  const step = checkTotp(secret, input.code, 0);
+  if (step === null) {
+    recordAttempt(key, WINDOW);
+    throw new HttpError(400, "That code isn't right. Check the app shows Nightfall Study, then try the newest code.");
+  }
+  db()
+    .prepare("UPDATE users SET totp_secret = totp_pending, totp_pending = '', totp_last_step = ? WHERE id = ?")
+    .run(step, user.id);
+  // Other devices sign in again, this time with a code.
+  endOtherSessions(request, user.id);
+  return toCurrentUser({ ...user, totp_secret: user.totp_pending, totp_pending: "" });
+};
+
+const disableTwoFactor: Handler = async ({ request, user }) => {
+  await checkOwnPassword(request, user);
+  db().prepare("UPDATE users SET totp_secret = '', totp_pending = '' WHERE id = ?").run(user.id);
+  return toCurrentUser({ ...user, totp_secret: "", totp_pending: "" });
+};
 
 const signOut: Handler = ({ request }) => withCookie({ ok: true }, endSession(request));
 
@@ -723,6 +784,7 @@ const listStudents: Handler = () => {
       joinedOn: formatDate(u.created_at),
       access: accessOf(u),
       parentEmail: parentEmails.get(u.parent_id) ?? "",
+      twoFactor: Boolean(u.totp_secret),
     })
   );
 };
@@ -743,6 +805,7 @@ const listParents: Handler = () => {
       status: u.status === "suspended" ? "suspended" : "active",
       joinedOn: formatDate(u.created_at),
       children: children.filter((c) => c.parent_id === u.id).map((c) => c.name),
+      twoFactor: Boolean(u.totp_secret),
     })
   );
 };
@@ -760,6 +823,10 @@ const patchStudent: Handler = async ({ request, params }) => {
       .prepare("UPDATE users SET status = ? WHERE id = ? AND role IN ('student', 'parent') AND status != 'waiting'")
       .run(status, params.id);
     if (status === "suspended") endAllSessions(params.id);
+  }
+  // For someone who lost their phone: they sign in with just their password again.
+  if (input.twoFactor === false) {
+    db().prepare("UPDATE users SET totp_secret = '', totp_pending = '' WHERE id = ? AND role IN ('student', 'parent')").run(params.id);
   }
   if (input.addDays !== undefined) {
     const days = Math.round(Number(input.addDays));
@@ -1282,6 +1349,9 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/me", "active", getMe],
   ["PATCH", "/me", "active", patchMe],
   ["POST", "/me/delete", "signed-in", deleteMe],
+  ["POST", "/me/2fa/setup", "active", setupTwoFactor],
+  ["POST", "/me/2fa/enable", "active", enableTwoFactor],
+  ["POST", "/me/2fa/disable", "active", disableTwoFactor],
   ["GET", "/me/usage", "student", myUsage],
   ["GET", "/tiers", "active", getTiers],
   ["GET", "/plans", "active", getPlans],

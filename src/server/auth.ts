@@ -37,6 +37,12 @@ export interface UserRow {
   paid_until: number;
   /** Code a parent enters to link to this student; made on first use. */
   link_code: string;
+  /** The authenticator-app secret, encrypted; "" when two-step sign-in is off. */
+  totp_secret: string;
+  /** A secret being set up, encrypted, until the first code from the app confirms it. */
+  totp_pending: string;
+  /** The last 30-second step a code was used for, so no code works twice. */
+  totp_last_step: number;
   created_at: number;
 }
 
@@ -82,6 +88,12 @@ export function endSession(request: Request) {
   const token = readCookie(request, SESSION_COOKIE);
   if (token) db().prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha256(token));
   return cookieHeader("", 0);
+}
+
+/** Signs the user out on every device but this one. */
+export function endOtherSessions(request: Request, userId: string) {
+  const token = readCookie(request, SESSION_COOKIE) ?? "";
+  db().prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").run(userId, sha256(token));
 }
 
 export function endAllSessions(userId: string) {

@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Brand } from "@/components/brand";
 import { DeleteAccountDialog } from "@/components/delete-account";
+import { TwoFactorDialog } from "@/components/two-factor";
 import {
   Button,
   Card,
@@ -62,6 +63,8 @@ export function FamilyScreen() {
   const [adding, setAdding] = useState(false);
   const [paying, setPaying] = useState<{ child: FamilyChild; payment?: Payment } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [securing, setSecuring] = useState(false);
+  const { data: me } = useSWR(keys.me, getMe);
 
   return (
     <Page>
@@ -96,11 +99,15 @@ export function FamilyScreen() {
 
       {data && <HowPaymentWorks billing={data.billing} />}
 
-      <div className="flex justify-end">
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="quiet" onClick={() => setSecuring(true)} className="text-muted">
+          Two-step sign-in: {me?.twoFactor ? "on" : "off"}
+        </Button>
         <Button variant="quiet" onClick={() => setDeleting(true)} className="text-muted">
           Delete my parent account
         </Button>
       </div>
+      <TwoFactorDialog open={securing} onClose={() => setSecuring(false)} />
       <DeleteAccountDialog open={deleting} onClose={() => setDeleting(false)} role="parent" />
 
       <AddChildDialog open={adding} onClose={() => setAdding(false)} />

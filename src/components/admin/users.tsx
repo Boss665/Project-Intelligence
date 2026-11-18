@@ -177,9 +177,12 @@ export function UsersScreen() {
                         </div>
                       </td>
                       <td data-label="Status" className="px-4 py-2">
-                        <Tag tone={s.status === "active" ? "good" : "warn"}>
-                          {s.status === "active" ? "Active" : "Suspended"}
-                        </Tag>
+                        <span className="flex flex-wrap gap-1.5">
+                          <Tag tone={s.status === "active" ? "good" : "warn"}>
+                            {s.status === "active" ? "Active" : "Suspended"}
+                          </Tag>
+                          {s.twoFactor && <Tag>2FA</Tag>}
+                        </span>
                       </td>
                       <td data-label="Joined" className="px-4 py-2 whitespace-nowrap text-muted">{s.joinedOn}</td>
                       <td className="stack-actions px-4 py-2">
@@ -187,6 +190,11 @@ export function UsersScreen() {
                           {confirmId !== s.id && (
                             <Button size="sm" onClick={() => setSyllabusFor(s)}>
                               Add syllabus
+                            </Button>
+                          )}
+                          {confirmId !== s.id && s.twoFactor && (
+                            <Button size="sm" disabled={busy} onClick={() => run(s.id, () => updateStudent(s.id, { twoFactor: false }), [keys.students])}>
+                              Turn off 2FA
                             </Button>
                           )}
                           {confirmId !== s.id && (
@@ -247,6 +255,7 @@ export function UsersScreen() {
                   <span className="flex items-center gap-2">
                     {p.name}
                     {p.status === "suspended" && <Tag tone="warn">Suspended</Tag>}
+                    {p.twoFactor && <Tag>2FA</Tag>}
                   </span>
                 }
                 meta={`${p.email} · ${p.children.length ? `Children: ${p.children.join(", ")}` : "No children linked"} · Joined ${p.joinedOn}`}
@@ -260,6 +269,11 @@ export function UsersScreen() {
                 >
                   {p.status === "active" ? "Suspend" : "Restore"}
                 </Button>
+                {p.twoFactor && (
+                  <Button size="sm" disabled={busyId === p.id} onClick={() => run(p.id, () => updateStudent(p.id, { twoFactor: false }), [keys.parents])}>
+                    Turn off 2FA
+                  </Button>
+                )}
                 {confirmId === p.id ? (
                   <>
                     <Button

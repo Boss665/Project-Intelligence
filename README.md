@@ -110,7 +110,7 @@ DEPLOY.md has the Caddy and DNS steps.
 
 ## How the server works
 
-- **Accounts.** Students and parents sign up and wait; an admin approves them under Users & access. Parents can also make logins for their children, which are ready at once. Students and parents can delete their own account (Settings, or the Family page) after typing their password; the admin account can only be changed on the server.
+- **Accounts.** Students and parents sign up and wait; an admin approves them under Users & access. Parents can also make logins for their children, which are ready at once. Students and parents can delete their own account (Settings, or the Family page) after typing their password; the admin account can only be changed on the server. Anyone can turn on two-step sign-in with an authenticator app (`src/server/totp.ts`); the admin can turn it off for someone who lost their phone.
 - **Trials and payments.** Each student gets one free trial (3 days on the Free trial plan by default, with a usage limit that never resets). After it, the AI is locked until a parent pays: the parent pays by PayNow with a reference code and an admin confirms it, which adds 30 days. The rules are in `src/server/billing.ts`. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
 - **Every message is checked on the server** before anything is sent to a provider: signed in, approved, plan includes the tier, under the plan's 5-hour, daily and weekly usage limits (tokens x tier multiplier), under the monthly spend limit.
 - **Where requests go.** The gateway first, then each switched-on provider that has a key, in list order. Turning off "Switch providers automatically" uses only the first.
@@ -124,7 +124,7 @@ Settings the server reads:
 | --- | --- |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Creates the admin account, and resets its password on each start |
 | `ADMIN_NAME` | Name shown for the admin (default "Admin") |
-| `ADMIN_BACKUP_HASH` | Hash of the admin's backup code: with it set, the admin signs in with password and code (DEPLOY.md step 9) |
+| `ADMIN_BACKUP_HASH` | Hash of the admin's backup code, a second way to sign in as the admin if the password or phone is lost (DEPLOY.md step 9) |
 | `DATA_DIR` | Where the database and files are kept |
 | `APP_SECRET` | Secret used to encrypt saved API keys (optional) |
 | `APP_TIMEZONE` | Time zone for "today", the daily and weekly limits (default `Asia/Singapore`) |

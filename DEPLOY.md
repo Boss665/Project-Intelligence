@@ -264,9 +264,9 @@ Then check, in the Cloudflare dashboard under **Turnstile → your widget → Ho
 
 If the secret is ever leaked, use **Rotate secret key** on the widget in Cloudflare and update `web.env` the same way.
 
-### 9. Admin backup code (second sign-in step)
+### 9. Admin backup code (backup sign-in)
 
-With this set, signing in as the admin needs the password **and** a backup code. Only the code's hash is kept, in `web.env` on the server, so nobody can change it from the website, not even someone signed in as the admin. This makes a code, shows it once on screen, and saves its hash (it replaces any earlier one):
+The backup code is a second way into the admin account, for when the password or the phone with the authenticator app is lost: on the sign-in page, tap **Admin: use the backup code** and enter the admin email and the code. Only the code's hash is kept, in `web.env` on the server, so nobody can change it from the website, not even someone signed in as the admin. This makes a code, shows it once on screen, and saves its hash (it replaces any earlier one):
 
 ```bash
 cd /opt/routing-stack
@@ -275,10 +275,12 @@ docker run --rm node:24-alpine node -e 'const c=require("crypto");const code=c.r
 docker compose up -d web
 ```
 
-Write the code down (a password manager is ideal) before you close the terminal. The next time you sign in as the admin, the form asks for it after your password; the dashes are optional.
+Write the code down (a password manager or a printout in a safe place) before you close the terminal. The dashes are optional when you type it. Keep it as safe as the password: it opens the admin account on its own.
 
 - **Changing it, or if it's lost or leaked:** run the same four lines again. The old code stops working, and the admin is signed out everywhere.
-- **Turning it off:** run `sed -i '/^ADMIN_BACKUP_HASH=/d' web.env` and `docker compose up -d web`. The app logs a warning while it's off.
+- **Turning it off:** run `sed -i '/^ADMIN_BACKUP_HASH=/d' web.env` and `docker compose up -d web`.
+
+**Two-step sign-in (2FA).** Anyone can turn on two-step sign-in with an authenticator app: students under Settings, parents at the bottom of the Family page, the admin in the admin sidebar. Then signing in needs the password and the 6-digit code from the app. If a student or parent loses their phone, turn it off for them under **Users & access** (**Turn off 2FA**). If the admin loses theirs, sign in with the backup code and turn it off, or set it up again, in the admin sidebar.
 
 ---
 
@@ -304,7 +306,7 @@ cd /opt/routing-stack && docker compose up -d web
 | `ADMIN_EMAIL` | The admin's sign-in email. |
 | `ADMIN_PASSWORD` | The admin's password. Change it here; the new one works after `docker compose up -d web`. |
 | `ADMIN_NAME` | The name shown for the admin in the app (optional). |
-| `ADMIN_BACKUP_HASH` | The hash of the admin's backup code, the second sign-in step. Made by the command in [step 9](#9-admin-backup-code-second-sign-in-step); never type the code itself here. |
+| `ADMIN_BACKUP_HASH` | The hash of the admin's backup code, a second way to sign in as the admin. Made by the command in [step 9](#9-admin-backup-code-second-sign-in-step); never type the code itself here. |
 | `APP_SECRET` | Optional. The secret that encrypts saved API keys. Leave it out and the app makes one and keeps it in the data volume, which is the simplest choice. |
 | `TURNSTILE_SECRET_KEY` | The Cloudflare Turnstile **secret** key, which checks that sign-ins and sign-ups come from a person, not a bot (see [Turnstile](#turnstile-bot-check-on-sign-in-and-sign-up)). Without it the check is skipped. |
 | `CLIENT_IP_HEADER` | Optional. Where to read a visitor's real address for rate limits. Leave it out behind Caddy alone; set it to `cf-connecting-ip` behind Cloudflare (see [step 7](#7-protect-against-floods-ddos)). |

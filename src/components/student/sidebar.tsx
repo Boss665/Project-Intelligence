@@ -9,6 +9,7 @@ import {
   FileText,
   Globe,
   GraduationCap,
+  KeyRound,
   LifeBuoy,
   LogOut,
   Menu,
@@ -35,6 +36,7 @@ import { chatStore } from "@/lib/chat-store";
 import { cn } from "@/lib/cn";
 import { useMyPlan } from "@/lib/use-plan";
 import { DeleteAccountDialog } from "@/components/delete-account";
+import { TwoFactorDialog } from "@/components/two-factor";
 import { ProfileDialog } from "./profile-dialog";
 import { RegionDialog } from "./region-dialog";
 
@@ -77,6 +79,7 @@ export function StudentSidebar() {
   const [regionOpen, setRegionOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [twoFactorOpen, setTwoFactorOpen] = useState(false);
   const { tutoring } = useMyPlan();
   // Tutoring isn't on every plan (not on Basic).
   const mainNav = MAIN_NAV.filter((item) => tutoring || item.href !== "/tutoring");
@@ -139,6 +142,11 @@ export function StudentSidebar() {
             <Globe size={16} className="text-muted" aria-hidden="true" />
             <span className="flex-1">Region &amp; level</span>
             <ChevronRight size={16} className="text-muted" aria-hidden="true" />
+          </button>
+          <button type="button" onClick={() => setTwoFactorOpen(true)} className={cn(rowClass, "pl-[42px] text-sm")}>
+            <KeyRound size={16} className="text-muted" aria-hidden="true" />
+            <span className="flex-1">Two-step sign-in</span>
+            <span className="text-xs text-muted">{me?.twoFactor ? "On" : "Off"}</span>
           </button>
           {me?.role === "student" && (
             <button type="button" onClick={() => setDeleteOpen(true)} className={cn(rowClass, "pl-[42px] text-sm")}>
@@ -238,6 +246,7 @@ export function StudentSidebar() {
       <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
       <RegionDialog open={regionOpen} onClose={() => setRegionOpen(false)} />
       <DeleteAccountDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} role="student" />
+      <TwoFactorDialog open={twoFactorOpen} onClose={() => setTwoFactorOpen(false)} />
     </>
   );
 }

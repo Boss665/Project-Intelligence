@@ -125,7 +125,8 @@ export interface SessionInfo {
 
 export const getSession = () => get<SessionInfo>("/auth/session");
 
-export const signIn = (input: { email: string; password: string; backupCode?: string; turnstileToken: string }) => call<SessionInfo>("POST", "/auth/login", input, true);
+/** Signs in with a password (plus an app code once asked for it), or, for the admin, with the backup code alone. */
+export const signIn = (input: { email: string; password?: string; totpCode?: string; backupCode?: string; turnstileToken: string }) => call<SessionInfo>("POST", "/auth/login", input, true);
 
 export const signUp = (input: {
   name: string;
@@ -136,6 +137,12 @@ export const signUp = (input: {
   turnstileToken: string;
 }) =>
   call<SessionInfo>("POST", "/auth/signup", input, true);
+
+/* ---------- two-step sign-in (errors are shown in the dialog) ---------- */
+
+export const setupTwoFactor = (password: string) => call<{ secret: string; qrSvg: string }>("POST", "/me/2fa/setup", { password }, true);
+export const enableTwoFactor = (code: string) => call<CurrentUser>("POST", "/me/2fa/enable", { code }, true);
+export const disableTwoFactor = (password: string) => call<CurrentUser>("POST", "/me/2fa/disable", { password }, true);
 
 /** Deletes the signed-in student's or parent's own account. Wrong passwords are shown in the form, not as a toast. */
 export const deleteAccount = (password: string) => call<void>("POST", "/me/delete", { password }, true);
@@ -235,7 +242,7 @@ export const approveRequest = (id: string) => call<void>("POST", `/admin/pending
 export const declineRequest = (id: string) => call<void>("POST", `/admin/pending/${id}/decline`);
 export const listStudents = () => get<Student[]>("/admin/students");
 
-export const updateStudent = (id: string, changes: Partial<Pick<Student, "planId" | "status">> & { addDays?: number }) =>
+export const updateStudent = (id: string, changes: Partial<Pick<Student, "planId" | "status">> & { addDays?: number; twoFactor?: false }) =>
   call<void>("PATCH", `/admin/students/${id}`, changes);
 
 export const listParents = () => get<ParentAccount[]>("/admin/parents");

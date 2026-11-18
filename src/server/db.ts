@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS users (
   trial_ends_at INTEGER NOT NULL DEFAULT 0,
   paid_until INTEGER NOT NULL DEFAULT 0,
   link_code TEXT NOT NULL DEFAULT '',
+  totp_secret TEXT NOT NULL DEFAULT '',
+  totp_pending TEXT NOT NULL DEFAULT '',
+  totp_last_step INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS payments (
@@ -226,6 +229,10 @@ function upgrade(conn: DatabaseSync) {
     ["trial_ends_at", "INTEGER NOT NULL DEFAULT 0"],
     ["paid_until", "INTEGER NOT NULL DEFAULT 0"],
     ["link_code", "TEXT NOT NULL DEFAULT ''"],
+    // Two-step sign-in (see ./totp.ts). Secrets are encrypted, like API keys.
+    ["totp_secret", "TEXT NOT NULL DEFAULT ''"],
+    ["totp_pending", "TEXT NOT NULL DEFAULT ''"],
+    ["totp_last_step", "INTEGER NOT NULL DEFAULT 0"],
   ] as const) {
     if (columns.some((c) => c.name === name)) continue;
     conn.exec(`ALTER TABLE users ADD COLUMN ${name} ${type}`);
@@ -399,8 +406,8 @@ function seed(conn: DatabaseSync) {
     console.warn("[setup] No admin account yet. Set ADMIN_EMAIL and ADMIN_PASSWORD, then restart.");
   }
 
-  // A new or changed ADMIN_BACKUP_HASH signs the admin out everywhere, so every
-  // admin session from then on has passed the new code.
+  // A new or changed ADMIN_BACKUP_HASH signs the admin out everywhere, so a
+  // session made with an old (perhaps leaked) code ends with it.
   const backup = createHash("sha256").update(process.env.ADMIN_BACKUP_HASH?.trim() ?? "").digest("hex");
   const seen = conn.prepare("SELECT value FROM settings WHERE key = 'admin_backup_hash'").get() as { value: string } | undefined;
   if (seen?.value !== backup) {

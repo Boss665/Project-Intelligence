@@ -25,6 +25,7 @@ const { startSession } = await import("./auth");
 const { encrypt, hashPassword, newId } = await import("./crypto");
 const { generate } = await import("./ai");
 const { handle } = await import("./routes");
+const { checkTotp, currentStep, newTotpSecret, totpCode } = await import("./totp");
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -175,20 +176,69 @@ test("changing the admin password signs out old sessions; a plain restart doesn'
   assert.equal(sessions(), 0, "new password: old sessions are gone");
 });
 
-test("with a backup hash set, the admin needs the code as well as the password", async () => {
-  const signIn = (backupCode?: string) => api("POST", "auth/login", { json: { email: "admin@test.sg", password: process.env.ADMIN_PASSWORD, backupCode } });
+test("the admin can sign in with the backup code alone, and nobody else can", async () => {
+  const signIn = (email: string, backupCode: string) => api("POST", "auth/login", { json: { email, backupCode } });
+  const student = addStudent();
+  const studentEmail = (db().prepare("SELECT email FROM users WHERE id = ?").get(student) as { email: string }).email;
+
+  assert.equal((await signIn("admin@test.sg", "0123456789abcdef0123")).status, 401, "no backup hash set: no backup sign-in");
   process.env.ADMIN_BACKUP_HASH = hashPassword("0123456789abcdef0123");
   try {
-    const noCode = await signIn();
-    assert.equal(noCode.status, 401);
-    assert.equal(((await noCode.json()) as { code: string }).code, "backup-code");
-    assert.equal((await signIn("ffff-ffff-ffff-ffff-ffff")).status, 401);
-    const ok = await signIn("0123-4567-89AB-CDEF-0123");
+    assert.equal((await signIn("admin@test.sg", "ffff-ffff-ffff-ffff-ffff")).status, 401);
+    assert.equal((await signIn(studentEmail, "0123-4567-89ab-cdef-0123")).status, 401, "only for the admin account");
+    const ok = await signIn("admin@test.sg", "0123-4567-89AB-CDEF-0123");
     assert.equal(ok.status, 200, "dashes and capitals are fine");
     assert.match(ok.headers.get("set-cookie") ?? "", /^sid=/);
+    const withPassword = await api("POST", "auth/login", { json: { email: "admin@test.sg", password: process.env.ADMIN_PASSWORD } });
+    assert.equal(withPassword.status, 200, "the password still works on its own");
   } finally {
     delete process.env.ADMIN_BACKUP_HASH;
   }
+});
+
+/* ---------- two-step sign-in ---------- */
+
+test("authenticator codes match the RFC 6238 test vector", () => {
+  // The RFC's SHA-1 secret is the ASCII "12345678901234567890"; at 59 seconds the 8-digit code is 94287082.
+  assert.equal(totpCode("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 1), "287082");
+  const secret = newTotpSecret();
+  assert.match(secret, /^[A-Z2-7]{32}$/);
+  const now = Date.now();
+  const step = currentStep(now);
+  assert.equal(checkTotp(secret, totpCode(secret, step), 0, now), step);
+  assert.equal(checkTotp(secret, totpCode(secret, step - 1), 0, now), step - 1, "one step of clock drift is fine");
+  assert.equal(checkTotp(secret, totpCode(secret, step - 3), 0, now), null);
+  assert.equal(checkTotp(secret, totpCode(secret, step), step, now), null, "a used code can't be used again");
+});
+
+test("a student can turn on two-step sign-in, and then signing in needs the code", async () => {
+  const id = addStudent();
+  const email = (db().prepare("SELECT email FROM users WHERE id = ?").get(id) as { email: string }).email;
+  db().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword("student-pass"), id);
+  const cookie = cookieFor(id);
+  const other = cookieFor(id);
+
+  assert.equal((await api("POST", "me/2fa/setup", { cookie, json: { password: "wrong" } })).status, 403, "setup needs the password");
+  const { secret } = (await (await api("POST", "me/2fa/setup", { cookie, json: { password: "student-pass" } })).json()) as { secret: string };
+  assert.equal((await api("POST", "me/2fa/enable", { cookie, json: { code: "000000" } })).status, 400);
+  // One step for the whole test, so a 30-second boundary mid-test can't change the outcome.
+  const step = currentStep();
+  const enabled = await api("POST", "me/2fa/enable", { cookie, json: { code: totpCode(secret, step) } });
+  assert.equal(((await enabled.json()) as { twoFactor: boolean }).twoFactor, true);
+  assert.equal((await api("GET", "me", { cookie: other })).status, 401, "other devices are signed out");
+
+  const login = (totpCode?: string) => api("POST", "auth/login", { json: { email, password: "student-pass", totpCode } });
+  const asked = await login();
+  assert.equal(asked.status, 401);
+  assert.equal(((await asked.json()) as { code: string }).code, "totp");
+  // The code used to turn it on can't be reused; the next step's code works (one step ahead is allowed).
+  assert.equal((await login(totpCode(secret, step))).status, 401, "a used code is refused");
+  assert.equal((await login(totpCode(secret, step + 1))).status, 200);
+
+  // The admin can turn it off for someone who lost their phone.
+  const admin = db().prepare("SELECT id FROM users WHERE role = 'admin'").get() as { id: string };
+  await api("PATCH", `admin/students/${id}`, { cookie: cookieFor(admin.id), json: { twoFactor: false } });
+  assert.equal((await login()).status, 200, "password alone again");
 });
 
 test("a new or changed backup hash signs the admin out everywhere", () => {

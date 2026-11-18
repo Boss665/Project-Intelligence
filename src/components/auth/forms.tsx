@@ -39,14 +39,18 @@ function useHumanCheck() {
 }
 
 export function SignInForm() {
+  // "backup" is the admin's way in when the password or phone is lost: email and backup code only.
+  const [mode, setMode] = useState<"password" | "backup">("password");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  // The admin's second step: shown once the server asks for the backup code.
-  const [askCode, setAskCode] = useState(false);
+  // Shown once the server says this account uses an authenticator app.
+  const [askTotp, setAskTotp] = useState(false);
+  const [totpCode, setTotpCode] = useState("");
   const [backupCode, setBackupCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const human = useHumanCheck();
+  const backup = mode === "backup";
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -54,30 +58,34 @@ export function SignInForm() {
     setBusy(true);
     setProblem("");
     try {
-      go(homeFor(await signIn({ email, password, backupCode: askCode ? backupCode : undefined, turnstileToken: human.token })));
+      const input = backup
+        ? { email, backupCode, turnstileToken: human.token }
+        : { email, password, totpCode: askTotp ? totpCode : undefined, turnstileToken: human.token };
+      go(homeFor(await signIn(input)));
     } catch (e) {
-      if ((e as { code?: string }).code === "backup-code") setAskCode(true);
+      if ((e as { code?: string }).code === "totp") setAskTotp(true);
       setProblem(e instanceof Error ? e.message : "Couldn't sign in. Try again.");
       human.reset();
       setBusy(false);
     }
   }
 
+  function switchMode() {
+    setMode(backup ? "password" : "backup");
+    setProblem("");
+  }
+
   return (
     <Card>
-      <h1 className="font-display text-2xl font-semibold">Sign in</h1>
+      <h1 className="font-display text-2xl font-semibold">{backup ? "Admin backup sign-in" : "Sign in"}</h1>
       <form onSubmit={submit} className="flex flex-col gap-4">
         <Field label="Email">
           <Input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
-        <Field label="Password">
-          <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-        </Field>
-        {askCode && (
-          <Field label="Admin backup code" hint="The code that was made for this server. Dashes are optional.">
+        {backup ? (
+          <Field label="Backup code" hint="The code made on the server for the admin account. Dashes are optional.">
             <Input
-              autoFocus
-              autoComplete="one-time-code"
+              autoComplete="off"
               spellCheck={false}
               required
               value={backupCode}
@@ -85,6 +93,26 @@ export function SignInForm() {
               className="font-mono tracking-wider"
             />
           </Field>
+        ) : (
+          <>
+            <Field label="Password">
+              <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+            </Field>
+            {askTotp && (
+              <Field label="Code from your authenticator app" hint="Lost your phone? Ask the admin to turn off two-step sign-in for you.">
+                <Input
+                  autoFocus
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={7}
+                  required
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  className="font-mono tracking-[0.3em]"
+                />
+              </Field>
+            )}
+          </>
         )}
         <Turnstile key={human.key} action="login" onToken={human.setToken} />
         {problem && <ErrorNote>{problem}</ErrorNote>}
@@ -93,11 +121,24 @@ export function SignInForm() {
         </Button>
       </form>
       <p className="text-[14px] text-muted">
-        New here?{" "}
-        <Link href="/signup" className={linkClass}>
-          Ask for an account
-        </Link>
+        {backup ? (
+          <button type="button" onClick={switchMode} className={linkClass}>
+            Sign in with a password instead
+          </button>
+        ) : (
+          <>
+            New here?{" "}
+            <Link href="/signup" className={linkClass}>
+              Ask for an account
+            </Link>
+          </>
+        )}
       </p>
+      {!backup && (
+        <button type="button" onClick={switchMode} className="w-fit text-[13px] text-muted underline-offset-4 hover:text-ink hover:underline">
+          Admin: use the backup code
+        </button>
+      )}
     </Card>
   );
 }
