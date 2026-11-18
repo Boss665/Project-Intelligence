@@ -293,7 +293,132 @@
   animation: sweep 7s linear infinite;
 }
 
+
+/*
+  Headings that arrive word by word: each word rises out of its own mask.
+  Wrap each word in .word-mask > .word-rise and number them with --w.
+  The padding keeps descenders (p, g, y) inside the mask.
+*/
+.word-mask {
+  display: inline-block;
+  overflow: clip;
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
+  vertical-align: top;
+}
+@keyframes word-rise {
+  from { transform: translateY(110%); }
+  to { transform: none; }
+}
+.word-rise {
+  display: inline-block;
+  animation: word-rise 900ms var(--ease-out-expo) both;
+  animation-delay: calc(140ms + var(--w, 0) * 70ms);
+}
+
+/* The comet that streaks under "lightspeed" once the warp settles. */
+@keyframes comet-draw {
+  from { stroke-dashoffset: 1; opacity: 1; }
+  70% { opacity: 1; }
+  to { stroke-dashoffset: 0; opacity: 0.85; }
+}
+@keyframes comet-head {
+  0%, 55% { opacity: 0; transform: scale(0.4); }
+  75% { opacity: 1; transform: scale(1.5); }
+  to { opacity: 1; transform: none; }
+}
+.comet-trail {
+  stroke-dasharray: 1;
+  animation: comet-draw 1000ms var(--ease-out-expo) 1150ms both;
+}
+.comet-head {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: comet-head 1000ms var(--ease-out-expo) 1150ms both;
+}
+
+/* Bright stars in a NightSky breathe slowly, each on its own beat. */
+@keyframes twinkle {
+  0%, 100% { opacity: var(--o, 0.8); }
+  50% { opacity: calc(var(--o, 0.8) * 0.25); }
+}
+.star-twinkle {
+  animation: twinkle var(--d, 4s) ease-in-out var(--delay, 0s) infinite;
+}
+
+/* A shooting star (see ShootingStars): a short streak of starlight. */
+@keyframes shoot {
+  0% { opacity: 0; transform: rotate(var(--angle)) translateX(0) scaleX(0.25); }
+  14% { opacity: 1; }
+  72% { opacity: 1; }
+  to { opacity: 0; transform: rotate(var(--angle)) translateX(280px) scaleX(1); }
+}
+.shooting-star {
+  position: absolute;
+  width: var(--length, 120px);
+  height: 1.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, oklch(0.97 0.01 260 / 0.95));
+  transform-origin: 0 50%;
+  animation: shoot 1150ms cubic-bezier(0.3, 0, 0.2, 1) forwards;
+}
+.shooting-star::after {
+  content: "";
+  position: absolute;
+  right: -1.5px;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: 50%;
+  background: oklch(0.99 0.01 260);
+  box-shadow: 0 0 6px 1px oklch(0.97 0.02 85 / 0.7);
+}
+
+/*
+  The Nightfall mark wakes up: point at a link or button that holds it and
+  the sun peeks up over the horizon while the star flares.
+*/
+.brand-sun,
+.brand-star {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 480ms var(--ease-out-expo);
+}
+:is(a, button):hover .brand-sun {
+  transform: translateY(-2.5px);
+}
+:is(a, button):hover .brand-star {
+  transform: scale(1.6);
+}
+
+/* On the welcome screen the lamp comes on: the sun rises from below the horizon. */
+@keyframes sun-rise {
+  from { transform: translateY(9px); }
+}
+@keyframes star-flare {
+  0%, 60% { transform: scale(0); }
+  80% { transform: scale(1.9); }
+}
+.mark-rise .brand-sun {
+  animation: sun-rise 1200ms var(--ease-out-expo) 250ms both;
+}
+.mark-rise .brand-star {
+  animation: star-flare 1400ms var(--ease-out-expo) 250ms both;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .word-rise,
+  .comet-trail,
+  .comet-head,
+  .star-twinkle,
+  .mark-rise .brand-sun,
+  .mark-rise .brand-star {
+    animation: none;
+  }
+  .shooting-star {
+    display: none;
+  }
   .radar-sweep {
     animation: none;
   }

@@ -5,7 +5,7 @@
  */
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS } from "@/lib/config";
+import { APP_NAME, LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS, UPLOAD_FILE_TYPES } from "@/lib/config";
 import { PROMPT_BLOCKS } from "@/lib/prompts";
 import { cleanProfile } from "@/lib/profile";
 import { cleanQuestion, normaliseWorksheet } from "@/lib/worksheet";
@@ -26,7 +26,6 @@ import type {
   PromoCode,
   PromptBlock,
   PromptVersion,
-  Project,
   QuestionMix,
   Provider,
   ProviderDraft,
@@ -41,6 +40,7 @@ import type {
   UsageSummary,
   Worksheet,
 } from "@/lib/types";
+import { renderSVG } from "uqr";
 import { RateLimited, rateLimit, type RateBucket } from "./rate-limit";
 import { checkHuman } from "./turnstile";
 import { apiBase, generate, parseJsonReply, planOf, testEndpoint } from "./ai";
@@ -62,6 +62,7 @@ import {
   type Access,
   clientIp,
   endAllSessions,
+  endOtherSessions,
   endSession,
   HttpError,
   readProfile,
@@ -76,6 +77,7 @@ import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, se
 import { extractText } from "./extract";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
+import { checkTotp, newTotpSecret, totpUri } from "./totp";
 
 interface Ctx {
   request: Request;
@@ -162,6 +164,7 @@ function toCurrentUser(user: UserRow): CurrentUser {
     access: accessOf(user),
     linkCode: linkCodeFor(user),
     parentName: parentNameOf(user),
+    twoFactor: Boolean(user.totp_secret),
   };
 }
 
@@ -212,13 +215,98 @@ const signIn: Handler = async ({ request }) => {
   const key = `login:${clientIp(request)}:${email}`;
   if (tooManyAttempts(key, 8)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
   await checkHuman(input.turnstileToken, "login", clientIp(request));
-
   const user = db().prepare("SELECT * FROM users WHERE email = ?").get(email) as UserRow | undefined;
+
+  // The admin's backup sign-in, for a lost password or phone: the backup code instead of password and app code.
+  if (input.backupCode !== undefined) {
+    if (!user || user.role !== "admin" || !backupCodeMatches(input.backupCode)) {
+      recordAttempt(key, WINDOW);
+      throw new HttpError(401, "That email or backup code isn't right.");
+    }
+    return withCookie({ role: user.role, status: user.status }, startSession(user.id));
+  }
+
   if (!user || !verifyPassword(password, user.password_hash)) {
     recordAttempt(key, WINDOW);
     throw new HttpError(401, "That email or password isn't right.");
   }
+  if (user.totp_secret) {
+    if (!input.totpCode) throw new HttpError(401, "Enter the 6-digit code from your authenticator app.", "totp");
+    const step = checkTotp(decrypt(user.totp_secret), input.totpCode, user.totp_last_step);
+    if (step === null) {
+      recordAttempt(key, WINDOW);
+      throw new HttpError(401, "That code isn't right. Try the newest code in your app.", "totp");
+    }
+    db().prepare("UPDATE users SET totp_last_step = ? WHERE id = ?").run(step, user.id);
+  }
   return withCookie({ role: user.role, status: user.status }, startSession(user.id));
+};
+
+/**
+ * The admin's backup code: its hash is ADMIN_BACKUP_HASH in the server's
+ * settings (DEPLOY.md shows how to make one). It isn't in the database, so
+ * nobody can change it from the web, not even a signed-in admin.
+ */
+function backupCodeMatches(code: unknown) {
+  const hash = process.env.ADMIN_BACKUP_HASH?.trim();
+  if (!hash) return false;
+  if (!hash.startsWith("scrypt$")) {
+    console.error("[admin] ADMIN_BACKUP_HASH doesn't look like a hash made by the command in DEPLOY.md.");
+    return false;
+  }
+  // Codes are shown in groups like 1a2b-3c4d-…; accept them with or without the dashes.
+  const typed = typeof code === "string" ? code.toLowerCase().replace(/[^0-9a-f]/g, "") : "";
+  return Boolean(typed) && verifyPassword(typed, hash);
+}
+
+/* ---------- two-step sign-in (any account, optional) ---------- */
+
+/**
+ * Two-step sign-in changes need the password, so someone using a device left
+ * signed in can't switch it on with their own phone and lock the owner out.
+ */
+async function checkOwnPassword(request: Request, user: UserRow) {
+  const input = await body(request);
+  const key = `totp:${user.id}`;
+  if (tooManyAttempts(key, 8)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  if (!verifyPassword(typeof input.password === "string" ? input.password : "", user.password_hash)) {
+    recordAttempt(key, WINDOW);
+    throw new HttpError(403, "That password isn't right.", "wrong-password");
+  }
+}
+
+/** Makes a new secret and the QR code for it. Nothing changes until the first code confirms it. */
+const setupTwoFactor: Handler = async ({ request, user }) => {
+  await checkOwnPassword(request, user);
+  const secret = newTotpSecret();
+  db().prepare("UPDATE users SET totp_pending = ? WHERE id = ?").run(encrypt(secret), user.id);
+  const uri = totpUri(secret, user.email, APP_NAME);
+  return { secret, qrSvg: renderSVG(uri) };
+};
+
+const enableTwoFactor: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const key = `totp:${user.id}`;
+  if (tooManyAttempts(key, 8)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  if (!user.totp_pending) throw new HttpError(400, "Scan a new QR code first.");
+  const secret = decrypt(user.totp_pending);
+  const step = checkTotp(secret, input.code, 0);
+  if (step === null) {
+    recordAttempt(key, WINDOW);
+    throw new HttpError(400, "That code isn't right. Check the app shows Nightfall Study, then try the newest code.");
+  }
+  db()
+    .prepare("UPDATE users SET totp_secret = totp_pending, totp_pending = '', totp_last_step = ? WHERE id = ?")
+    .run(step, user.id);
+  // Other devices sign in again, this time with a code.
+  endOtherSessions(request, user.id);
+  return toCurrentUser({ ...user, totp_secret: user.totp_pending, totp_pending: "" });
+};
+
+const disableTwoFactor: Handler = async ({ request, user }) => {
+  await checkOwnPassword(request, user);
+  db().prepare("UPDATE users SET totp_secret = '', totp_pending = '' WHERE id = ?").run(user.id);
+  return toCurrentUser({ ...user, totp_secret: "", totp_pending: "" });
 };
 
 const signOut: Handler = ({ request }) => withCookie({ ok: true }, endSession(request));
@@ -246,6 +334,21 @@ const patchMe: Handler = async ({ request, user }) => {
   return toCurrentUser({ ...user, region, level, name, profile: profileJson });
 };
 
+/** A student or parent deletes their own account. The admin account lives in the server's settings, so it can't. */
+const deleteMe: Handler = async ({ request, user }) => {
+  if (user.role === "admin") throw new HttpError(400, "The admin account is set on the server, so it can't be deleted here.");
+  const input = await body(request);
+  const password = typeof input.password === "string" ? input.password : "";
+  const key = `delete:${user.id}`;
+  if (tooManyAttempts(key, 5)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  if (!verifyPassword(password, user.password_hash)) {
+    recordAttempt(key, WINDOW);
+    throw new HttpError(403, "That password isn't right.", "wrong-password");
+  }
+  await deleteAccount(user.id);
+  return withCookie({ ok: true }, endSession(request));
+};
+
 const myUsage: Handler = ({ user }) => ({ windows: usageWindows(user.id, planOf(user)) });
 
 const getTiers: Handler = ({ user }) => {
@@ -262,25 +365,47 @@ const getPlans: Handler = () => getSetting<Plan[]>("plans");
 
 /* ---------- student: chat ---------- */
 
-function history(value: unknown): Array<Pick<ChatMessage, "role" | "text">> {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((m): m is { role: string; text: string } => m && typeof m.text === "string" && (m.role === "user" || m.role === "assistant"))
-    .map((m) => ({ role: m.role as ChatMessage["role"], text: m.text }));
+/**
+ * A conversation, kept on the server. The browser only sends the new
+ * message and the conversation's id, so nobody can hand the AI a made-up
+ * history (fake AI replies are a common way to steer it) or use the app as
+ * a general AI service by sending whole conversations of their own.
+ */
+interface SavedChat {
+  id: string;
+  mode: "chat" | "general";
+  messages: Array<Pick<ChatMessage, "role" | "text">>;
 }
+
+/** How long a conversation is kept after its last message. */
+const CHAT_KEEP_MS = 7 * 86_400_000;
+/** Most messages kept per conversation (the AI sees fewer: see MAX_HISTORY in ./ai.ts). */
+const MAX_SAVED_MESSAGES = 40;
+let chatsSweptAt = 0;
 
 const chat: Handler = async ({ request, user }) => {
   const input = await body(request);
   const message = text(input.text, 20_000);
   if (!message) throw new HttpError(400, "Type a message first.");
-  const reply = await generate(user, {
-    // "chat" is study help on the home screen; "general" is the everyday chat.
-    mode: oneOf(input.mode ?? "chat", ["chat", "general"] as const, "Unknown chat mode."),
-    tier: oneOf(input.tier, TIER_IDS, "Pick an AI mode."),
-    effort: oneOf(input.effort ?? "balanced", ["quick", "balanced", "deep"] as Effort[], "Pick an effort level."),
-    messages: [...history(input.history), { role: "user", text: message }],
-  });
-  return { id: newId("m"), role: "assistant", text: reply } satisfies ChatMessage;
+  // "chat" is study help on the home screen; "general" is the everyday chat.
+  const mode = oneOf(input.mode ?? "chat", ["chat", "general"] as const, "Unknown chat mode.");
+  const tier = oneOf(input.tier, TIER_IDS, "Pick an AI mode.");
+  const effort = oneOf(input.effort ?? "balanced", ["quick", "balanced", "deep"] as Effort[], "Pick an effort level.");
+
+  // Old conversations go once an hour at most.
+  if (Date.now() - chatsSweptAt > 3_600_000) {
+    chatsSweptAt = Date.now();
+    db().prepare("DELETE FROM items WHERE kind = 'chat' AND updated_at < ?").run(Date.now() - CHAT_KEEP_MS);
+  }
+  const saved = typeof input.chatId === "string" ? getItem<SavedChat>(user.id, "chat", input.chatId) : undefined;
+  const conversation: SavedChat = saved?.mode === mode ? saved : { id: newId("c"), mode, messages: [] };
+  conversation.messages.push({ role: "user", text: message });
+
+  const reply = await generate(user, { mode, tier, effort, messages: conversation.messages });
+  conversation.messages.push({ role: "assistant", text: reply });
+  conversation.messages = conversation.messages.slice(-MAX_SAVED_MESSAGES);
+  saveItem(user.id, "chat", conversation);
+  return { id: newId("m"), role: "assistant", text: reply, chatId: conversation.id } satisfies ChatMessage;
 };
 
 /* ---------- student: study sets ---------- */
@@ -290,7 +415,7 @@ async function upload(form: FormData, field = "file") {
   if (!(file instanceof File) || file.size === 0) return null;
   if (file.size > MAX_UPLOAD_MB * 1024 * 1024) throw new HttpError(413, `Files must be ${MAX_UPLOAD_MB} MB or smaller.`);
   const ext = file.name.toLowerCase().split(".").pop() ?? "";
-  if (!["pdf", "docx", "txt"].includes(ext)) throw new HttpError(400, "Use a PDF, Word (.docx) or text file.");
+  if (!UPLOAD_FILE_TYPES.split(",").includes(`.${ext}`)) throw new HttpError(400, "Use a PDF, Word (.docx) or text file.");
   return { name: file.name.slice(0, 200), bytes: new Uint8Array(await file.arrayBuffer()), size: file.size };
 }
 
@@ -336,6 +461,8 @@ const createStudy: Handler = async ({ request, user }) => {
 };
 
 const deleteStudy: Handler = ({ user, params }) => deleteItem(user.id, "study", params.id);
+const deleteSheet: Handler = ({ user, params }) => deleteItem(user.id, "worksheet", params.id);
+const deleteTutoring: Handler = ({ user, params }) => deleteItem(user.id, "tutoring", params.id);
 
 /* ---------- student: worksheets ---------- */
 
@@ -512,12 +639,20 @@ function toDoc(row: DocRow): SyllabusDoc {
 const listSyllabus: Handler = ({ user }) =>
   (db().prepare("SELECT * FROM syllabus_docs WHERE user_id = ? ORDER BY created_at DESC").all(user.id) as unknown as DocRow[]).map(toDoc);
 
-const addSyllabus: Handler = async ({ request, user }) => {
+/**
+ * The admin adds a syllabus document to a student's account. Students don't
+ * upload these themselves: they email them in (see the Syllabus screen), so
+ * a person looks at every file before the AI reads it.
+ */
+const addSyllabus: Handler = async ({ request, params }) => {
+  const student = db().prepare("SELECT id FROM users WHERE id = ? AND role = 'student'").get(params.id) as { id: string } | undefined;
+  if (!student) throw new HttpError(404, "Student not found.");
   const form = await request.formData();
   const file = await upload(form);
   if (!file) throw new HttpError(400, "Choose a file first.");
-  const count = db().prepare("SELECT COUNT(*) AS n FROM syllabus_docs WHERE user_id = ?").get(user.id) as { n: number };
-  if (count.n >= MAX_SYLLABUS_DOCS) throw new HttpError(400, `You can save up to ${MAX_SYLLABUS_DOCS} documents.`);
+  const full = () => (db().prepare("SELECT COUNT(*) AS n FROM syllabus_docs WHERE user_id = ?").get(student.id) as { n: number }).n >= MAX_SYLLABUS_DOCS;
+  const tooMany = `A student can have up to ${MAX_SYLLABUS_DOCS} documents.`;
+  if (full()) throw new HttpError(400, tooMany);
   const row: DocRow = {
     id: newId("d"),
     name: file.name,
@@ -526,11 +661,16 @@ const addSyllabus: Handler = async ({ request, user }) => {
     size: file.size,
     created_at: Date.now(),
   };
-  await writeFile(path.join(FILES_DIR, row.id), file.bytes);
   const extracted = await extractText(file.name, file.bytes);
+  await writeFile(path.join(FILES_DIR, row.id), file.bytes);
+  // Check again after the waits above: another upload may have landed meanwhile.
+  if (full()) {
+    await removeDocFiles([row.id]);
+    throw new HttpError(400, tooMany);
+  }
   db()
     .prepare("INSERT INTO syllabus_docs (id, user_id, name, subject, level, size, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(row.id, user.id, row.name, row.subject, row.level, row.size, extracted, row.created_at);
+    .run(row.id, student.id, row.name, row.subject, row.level, row.size, extracted, row.created_at);
   return toDoc({ ...row, text: extracted });
 };
 
@@ -546,7 +686,6 @@ const removeSyllabus: Handler = async ({ user, params }) => {
 const FILE_TYPES: Record<string, string> = {
   pdf: "application/pdf",
   txt: "text/plain; charset=utf-8",
-  doc: "application/msword",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 };
 
@@ -567,17 +706,7 @@ const openSyllabus: Handler = async ({ user, params }) => {
   });
 };
 
-/* ---------- student: projects and promo codes ---------- */
-
-const listProjects: Handler = ({ user }) => listItems<Project>(user.id, "project");
-
-const createProject: Handler = async ({ request, user }) => {
-  const name = text((await body(request)).name, 80);
-  if (!name) throw new HttpError(400, "Give the project a name.");
-  const project: Project = { id: newId("p"), name, chats: 0, updatedOn: formatDate(Date.now()) };
-  saveItem(user.id, "project", project);
-  return project;
-};
+/* ---------- student: promo codes ---------- */
 
 interface PromoRow {
   id: string;
@@ -598,7 +727,10 @@ const applyPromo: Handler = async ({ request, user }) => {
   const code = text((await body(request)).code, 60);
   const row = db().prepare("SELECT * FROM promo_codes WHERE code = ? COLLATE NOCASE").get(code) as PromoRow | undefined;
   if (!row) return { ok: false, message: "That code isn't valid. Check the spelling and try again." };
-  const redeemed = db().prepare("SELECT 1 FROM promo_redemptions WHERE code_id = ? AND user_id = ?").get(row.id, user.id);
+  const redeemed = db().prepare("SELECT payment_id FROM promo_redemptions WHERE code_id = ? AND user_id = ?").get(row.id, user.id) as
+    | { payment_id: string }
+    | undefined;
+  if (redeemed?.payment_id) return { ok: false, message: "You've already used this code." };
   const applied = { ok: true, message: `Code applied: ${row.discount_percent}% off your next bill.` };
   if (redeemed) return applied;
   if (!row.active || row.used >= row.uses_allowed || promoExpired(row.expires)) {
@@ -632,7 +764,8 @@ const approve: Handler = ({ params }) => {
   if (result.changes > 0) startTrial(params.id);
 };
 
-async function deleteStudent(id: string) {
+/** Removes a student or parent account and everything that belongs only to it. */
+async function deleteAccount(id: string) {
   const user = db().prepare("SELECT id, role FROM users WHERE id = ? AND role IN ('student', 'parent')").get(id) as
     | { id: string; role: string }
     | undefined;
@@ -654,7 +787,7 @@ async function deleteStudent(id: string) {
   await removeDocFiles(docs.map((d) => d.id));
 }
 
-const decline: Handler = ({ params }) => deleteStudent(params.id);
+const decline: Handler = ({ params }) => deleteAccount(params.id);
 
 const listStudents: Handler = () => {
   const parentEmails = new Map(
@@ -673,6 +806,7 @@ const listStudents: Handler = () => {
       joinedOn: formatDate(u.created_at),
       access: accessOf(u),
       parentEmail: parentEmails.get(u.parent_id) ?? "",
+      twoFactor: Boolean(u.totp_secret),
     })
   );
 };
@@ -693,6 +827,7 @@ const listParents: Handler = () => {
       status: u.status === "suspended" ? "suspended" : "active",
       joinedOn: formatDate(u.created_at),
       children: children.filter((c) => c.parent_id === u.id).map((c) => c.name),
+      twoFactor: Boolean(u.totp_secret),
     })
   );
 };
@@ -711,6 +846,10 @@ const patchStudent: Handler = async ({ request, params }) => {
       .run(status, params.id);
     if (status === "suspended") endAllSessions(params.id);
   }
+  // For someone who lost their phone: they sign in with just their password again.
+  if (input.twoFactor === false) {
+    db().prepare("UPDATE users SET totp_secret = '', totp_pending = '' WHERE id = ? AND role IN ('student', 'parent')").run(params.id);
+  }
   if (input.addDays !== undefined) {
     const days = Math.round(Number(input.addDays));
     if (!Number.isFinite(days) || days < 1 || days > 366) throw new HttpError(400, "Add between 1 and 366 days.");
@@ -718,7 +857,7 @@ const patchStudent: Handler = async ({ request, params }) => {
   }
 };
 
-const removeStudent: Handler = ({ params }) => deleteStudent(params.id);
+const removeStudent: Handler = ({ params }) => deleteAccount(params.id);
 
 /* ---------- admin: gateway and providers ---------- */
 
@@ -1231,6 +1370,10 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
 
   ["GET", "/me", "active", getMe],
   ["PATCH", "/me", "active", patchMe],
+  ["POST", "/me/delete", "signed-in", deleteMe],
+  ["POST", "/me/2fa/setup", "active", setupTwoFactor],
+  ["POST", "/me/2fa/enable", "active", enableTwoFactor],
+  ["POST", "/me/2fa/disable", "active", disableTwoFactor],
   ["GET", "/me/usage", "student", myUsage],
   ["GET", "/tiers", "active", getTiers],
   ["GET", "/plans", "active", getPlans],
@@ -1241,15 +1384,14 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/worksheets", "student", listSheets],
   ["POST", "/worksheets", "student", createSheet],
   ["GET", "/worksheets/:id/export", "student", exportSheet],
+  ["DELETE", "/worksheets/:id", "student", deleteSheet],
   ["GET", "/tutoring", "student", listTutoring],
   ["POST", "/tutoring", "student", startTutoring],
   ["POST", "/tutoring/:id/reply", "student", replyTutoring],
+  ["DELETE", "/tutoring/:id", "student", deleteTutoring],
   ["GET", "/syllabus", "student", listSyllabus],
-  ["POST", "/syllabus", "student", addSyllabus],
   ["DELETE", "/syllabus/:id", "student", removeSyllabus],
   ["GET", "/syllabus/:id/file", "student", openSyllabus],
-  ["GET", "/projects", "student", listProjects],
-  ["POST", "/projects", "student", createProject],
   ["POST", "/promo", "student", applyPromo],
 
   ["GET", "/family", "parent", getFamily],
@@ -1269,6 +1411,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/admin/billing", "admin", getBilling],
   ["PUT", "/admin/billing", "admin", putBilling],
   ["PATCH", "/admin/students/:id", "admin", patchStudent],
+  ["POST", "/admin/students/:id/syllabus", "admin", addSyllabus],
   ["DELETE", "/admin/students/:id", "admin", removeStudent],
   ["GET", "/admin/gateway", "admin", getGateway],
   ["PUT", "/admin/gateway", "admin", putGateway],
@@ -1296,7 +1439,7 @@ const HEAVY: Record<string, RateBucket> = {
   "POST /worksheets": "ai",
   "POST /tutoring": "ai",
   "POST /tutoring/:id/reply": "ai",
-  "POST /syllabus": "files",
+  "POST /admin/students/:id/syllabus": "files",
   "GET /worksheets/:id/export": "files",
 };
 
@@ -1330,6 +1473,8 @@ export async function handle(request: Request, segments: string[]): Promise<Resp
   try {
     rateLimit("ip", clientIp(request));
     // Refuse oversized bodies before reading them, so a huge upload can't fill the server's memory.
+    // A body sent in chunks has no stated size to check, and the app's own pages never send one.
+    if (request.headers.has("transfer-encoding")) throw new HttpError(411, "That request couldn't be read.");
     if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) {
       throw new HttpError(413, `Files must be ${MAX_UPLOAD_MB} MB or smaller.`);
     }

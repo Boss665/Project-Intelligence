@@ -3,9 +3,10 @@
 import { ArrowLeft, ChartColumn, CreditCard, KeyRound, Layers, LogOut, ScrollText, User, Users, Wallet, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { Brand } from "@/components/brand";
+import { TwoFactorDialog } from "@/components/two-factor";
 import { getMe, keys, signOut } from "@/lib/api";
 import { cn } from "@/lib/cn";
 
@@ -33,64 +34,73 @@ export function AdminSidebar() {
     activeRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [pathname]);
   const { data: me } = useSWR(keys.me, getMe);
+  const [twoFactorOpen, setTwoFactorOpen] = useState(false);
 
   return (
-    <nav
-      aria-label="Admin"
-      className="glass flex shrink-0 flex-col gap-1 border-b border-line p-3 md:sticky md:top-0 md:h-dvh md:w-[252px] md:border-r md:border-b-0"
-    >
-      <div className="flex min-h-11 items-center justify-between gap-2 pb-1 pl-2 md:pb-2">
-        <Brand tag="Admin" />
-        <button
-          type="button"
-          aria-label="Sign out"
-          onClick={signOut}
-          className="flex size-11 items-center justify-center rounded-[10px] text-muted hover:bg-hover hover:text-ink md:hidden"
-        >
-          <LogOut size={18} aria-hidden="true" />
-        </button>
-      </div>
+    <>
+      <nav
+        aria-label="Admin"
+        className="glass flex shrink-0 flex-col gap-1 border-b border-line p-3 md:sticky md:top-0 md:h-dvh md:w-[252px] md:border-r md:border-b-0"
+      >
+        <div className="flex min-h-11 items-center justify-between gap-2 pb-1 pl-2 md:pb-2">
+          <Brand tag="Admin" />
+          <button
+            type="button"
+            aria-label="Sign out"
+            onClick={signOut}
+            className="flex size-11 items-center justify-center rounded-[10px] text-muted hover:bg-hover hover:text-ink md:hidden"
+          >
+            <LogOut size={18} aria-hidden="true" />
+          </button>
+        </div>
 
-      <span className="eyebrow hidden px-3 pt-1 pb-1 text-silver-dim md:block">Manage</span>
-      <div className="-mx-3 flex gap-1 overflow-x-auto px-3 pb-1 md:mx-0 md:flex-col md:overflow-visible md:px-0 md:pb-0">
-        {NAV.map((item) => {
-          const active = pathname === item.href;
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              ref={active ? activeRef : undefined}
-              aria-current={active ? "page" : undefined}
-              className={cn(rowClass, active && activeRow)}
-            >
-              <Icon size={18} className={active ? "text-accent" : "text-muted"} aria-hidden="true" />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
-      </div>
+        <span className="eyebrow hidden px-3 pt-1 pb-1 text-silver-dim md:block">Manage</span>
+        <div className="-mx-3 flex gap-1 overflow-x-auto px-3 pb-1 md:mx-0 md:flex-col md:overflow-visible md:px-0 md:pb-0">
+          {NAV.map((item) => {
+            const active = pathname === item.href;
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                ref={active ? activeRef : undefined}
+                aria-current={active ? "page" : undefined}
+                className={cn(rowClass, active && activeRow)}
+              >
+                <Icon size={18} className={active ? "text-accent" : "text-muted"} aria-hidden="true" />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
+        </div>
 
-      <div aria-hidden="true" className="hidden flex-1 md:block" />
-      <Link href="/" className={cn(rowClass, "hidden md:flex")}>
-        <ArrowLeft size={18} className="text-muted" aria-hidden="true" />
-        <span>Back to the app</span>
-      </Link>
-      <div className="mt-1 hidden min-h-[52px] items-center gap-3 border-t border-line px-2 pt-1 font-medium md:flex">
-        <span aria-hidden="true" className="flex size-[34px] items-center justify-center rounded-full bg-[linear-gradient(150deg,var(--color-dusk),var(--color-dusk-deep))] text-ink ring-1 ring-white/15">
-          <User size={18} />
-        </span>
-        <span className="min-w-0 flex-1 truncate">{me?.name ?? "…"}</span>
-        <button
-          type="button"
-          aria-label="Sign out"
-          title="Sign out"
-          onClick={signOut}
-          className="flex size-11 shrink-0 items-center justify-center rounded-[10px] text-muted hover:bg-hover hover:text-ink"
-        >
-          <LogOut size={18} aria-hidden="true" />
+        <div aria-hidden="true" className="hidden flex-1 md:block" />
+        <button type="button" onClick={() => setTwoFactorOpen(true)} className={cn(rowClass, "hidden md:flex")}>
+          <KeyRound size={18} className="text-muted" aria-hidden="true" />
+          <span className="flex-1 text-left">Two-step sign-in</span>
+          <span className="text-xs text-muted">{me?.twoFactor ? "On" : "Off"}</span>
         </button>
-      </div>
-    </nav>
+        <Link href="/" className={cn(rowClass, "hidden md:flex")}>
+          <ArrowLeft size={18} className="text-muted" aria-hidden="true" />
+          <span>Back to the app</span>
+        </Link>
+        <div className="mt-1 hidden min-h-[52px] items-center gap-3 border-t border-line px-2 pt-1 font-medium md:flex">
+          <span aria-hidden="true" className="flex size-[34px] items-center justify-center rounded-full bg-[linear-gradient(150deg,var(--color-dusk),var(--color-dusk-deep))] text-ink ring-1 ring-white/15">
+            <User size={18} />
+          </span>
+          <span className="min-w-0 flex-1 truncate">{me?.name ?? "…"}</span>
+          <button
+            type="button"
+            aria-label="Sign out"
+            title="Sign out"
+            onClick={signOut}
+            className="flex size-11 shrink-0 items-center justify-center rounded-[10px] text-muted hover:bg-hover hover:text-ink"
+          >
+            <LogOut size={18} aria-hidden="true" />
+          </button>
+        </div>
+      </nav>
+      <TwoFactorDialog open={twoFactorOpen} onClose={() => setTwoFactorOpen(false)} />
+    </>
   );
 }

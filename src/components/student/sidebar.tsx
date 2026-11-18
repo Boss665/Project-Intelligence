@@ -7,9 +7,9 @@ import {
   ChevronRight,
   CreditCard,
   FileText,
-  Folder,
   Globe,
   GraduationCap,
+  KeyRound,
   LifeBuoy,
   LogOut,
   Menu,
@@ -20,6 +20,7 @@ import {
   SquarePen,
   User,
   UserPen,
+  UserX,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -34,6 +35,8 @@ import { formatReset } from "@/lib/limits";
 import { chatStore } from "@/lib/chat-store";
 import { cn } from "@/lib/cn";
 import { useMyPlan } from "@/lib/use-plan";
+import { DeleteAccountDialog } from "@/components/delete-account";
+import { TwoFactorDialog } from "@/components/two-factor";
 import { ProfileDialog } from "./profile-dialog";
 import { RegionDialog } from "./region-dialog";
 
@@ -48,7 +51,6 @@ const MAIN_NAV: NavItem[] = [
   { href: "/worksheets", label: "Worksheets", icon: FileText },
   { href: "/tutoring", label: "Tutoring", icon: GraduationCap },
   { href: "/syllabus", label: "Syllabus", icon: Bookmark },
-  { href: "/projects", label: "Projects", icon: Folder },
 ];
 
 /** Everyday chat, not just schoolwork. */
@@ -76,6 +78,8 @@ export function StudentSidebar() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [regionOpen, setRegionOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [twoFactorOpen, setTwoFactorOpen] = useState(false);
   const { tutoring } = useMyPlan();
   // Tutoring isn't on every plan (not on Basic).
   const mainNav = MAIN_NAV.filter((item) => tutoring || item.href !== "/tutoring");
@@ -139,6 +143,18 @@ export function StudentSidebar() {
             <span className="flex-1">Region &amp; level</span>
             <ChevronRight size={16} className="text-muted" aria-hidden="true" />
           </button>
+          <button type="button" onClick={() => setTwoFactorOpen(true)} className={cn(rowClass, "pl-[42px] text-sm")}>
+            <KeyRound size={16} className="text-muted" aria-hidden="true" />
+            <span className="flex-1">Two-step sign-in</span>
+            <span className="text-xs text-muted">{me?.twoFactor ? "On" : "Off"}</span>
+          </button>
+          {me?.role === "student" && (
+            <button type="button" onClick={() => setDeleteOpen(true)} className={cn(rowClass, "pl-[42px] text-sm")}>
+              <UserX size={16} className="text-muted" aria-hidden="true" />
+              <span className="flex-1">Delete account</span>
+              <ChevronRight size={16} className="text-muted" aria-hidden="true" />
+            </button>
+          )}
         </>
       )}
 
@@ -229,6 +245,8 @@ export function StudentSidebar() {
 
       <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
       <RegionDialog open={regionOpen} onClose={() => setRegionOpen(false)} />
+      <DeleteAccountDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} role="student" />
+      <TwoFactorDialog open={twoFactorOpen} onClose={() => setTwoFactorOpen(false)} />
     </>
   );
 }

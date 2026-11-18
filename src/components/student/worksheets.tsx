@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, FileText, FileType } from "lucide-react";
+import { Download, FileText, FileType, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import {
@@ -20,7 +20,7 @@ import {
 import { Field, Input, Segmented, Select, SwitchRow } from "@/components/ui/form";
 import { LevelPicker } from "@/components/ui/level-picker";
 import { Markdown } from "@/components/ui/markdown";
-import { createWorksheet, getMe, keys, listWorksheets, worksheetFileUrl } from "@/lib/api";
+import { createWorksheet, deleteWorksheet, getMe, keys, listWorksheets, worksheetFileUrl } from "@/lib/api";
 import { SUBJECTS } from "@/lib/config";
 import type { QuestionMix, Worksheet, WorksheetQuestion } from "@/lib/types";
 import { MIX_OPTIONS, totalMarks, TYPE_LABEL } from "@/lib/worksheet";
@@ -59,6 +59,11 @@ export function WorksheetsScreen() {
     } finally {
       setCreating(false);
     }
+  }
+
+  async function remove(id: string) {
+    await deleteWorksheet(id);
+    mutate(keys.worksheets);
   }
 
   return (
@@ -108,6 +113,9 @@ export function WorksheetsScreen() {
                   <DownloadMenu sheet={sheet} />
                   <Button aria-expanded={openId === sheet.id} onClick={() => setOpenId(openId === sheet.id ? null : sheet.id)}>
                     {openId === sheet.id ? "Close" : "Open"}
+                  </Button>
+                  <Button variant="quiet" aria-label={`Delete ${sheet.title}`} onClick={() => remove(sheet.id)}>
+                    <Trash2 size={16} aria-hidden="true" />
                   </Button>
                 </ListRow>
               );

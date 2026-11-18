@@ -7,16 +7,23 @@
  */
 import { HttpError } from "./auth";
 
-/** How many requests each bucket allows per minute. */
+/**
+ * How many requests each bucket allows per minute. Measured on the built app:
+ * opening a page makes 4 requests and moving between pages about 1.5, so
+ * clicking around non-stop comes to about 120 a minute.
+ */
 export const RATE_LIMITS = {
-  /** Every /api request from one address, signed in or not. */
+  /**
+   * Every /api request from one address, signed in or not. Kept high on
+   * purpose: a school or home network puts many students behind one address.
+   */
   ip: 300,
-  /** Every /api request from one signed-in account. */
-  user: 120,
-  /** AI requests (chat, study sets, worksheets, tutoring) per account. */
-  ai: 20,
+  /** Every /api request from one signed-in account: twice a busy student's pace. */
+  user: 60,
+  /** AI requests (chat, study sets, worksheets, tutoring) per account: one every 7 seconds or so. */
+  ai: 8,
   /** File uploads and worksheet downloads per account: these are heavy to process. */
-  files: 10,
+  files: 6,
 } as const;
 
 export type RateBucket = keyof typeof RATE_LIMITS;

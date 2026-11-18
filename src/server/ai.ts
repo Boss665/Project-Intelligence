@@ -147,6 +147,31 @@ function systemPrompt(user: UserRow, tier: TierId, input: GenerateInput) {
 /** Most earlier messages sent back to the AI with each request, to keep prompts small. */
 const MAX_HISTORY = 20;
 
+/**
+ * Most characters of conversation one request sends (about 10k tokens). The
+ * newest messages are kept. Limits are checked before a request and counted
+ * after it, so this bounds how far one request can run past them.
+ */
+const MAX_INPUT_CHARS = 40_000;
+
+/**
+ * Accounts with an AI request running. One at a time each, so a burst of
+ * parallel requests can't all pass the limit check before any is counted.
+ * shortcut: per process, like the rate limits; fine for one container.
+ */
+const running = new Set<string>();
+
+function recentMessages(messages: GenerateInput["messages"]): WireMessage[] {
+  let room = MAX_INPUT_CHARS;
+  const kept: WireMessage[] = [];
+  for (const m of messages.slice(-MAX_HISTORY).reverse()) {
+    if (room <= 0) break;
+    kept.unshift({ role: m.role, content: m.text.slice(-room) });
+    room -= m.text.length;
+  }
+  return kept;
+}
+
 export interface GenerateInput {
   mode: Mode;
   /** Leave out to use the default tier (or the best one the plan allows). */
@@ -175,6 +200,16 @@ function pickTier(user: UserRow, wanted?: TierId): Tier {
 }
 
 export async function generate(user: UserRow, input: GenerateInput): Promise<string> {
+  if (running.has(user.id)) throw new HttpError(429, "Wait for your last answer to finish, then try again.", "busy");
+  running.add(user.id);
+  try {
+    return await answer(user, input);
+  } finally {
+    running.delete(user.id);
+  }
+}
+
+async function answer(user: UserRow, input: GenerateInput): Promise<string> {
   checkAccess(user);
   const tier = pickTier(user, input.tier);
   if (!tier.modelId.trim()) throw new HttpError(503, `${tier.name} isn't set up yet. Ask your admin to choose its model.`);
@@ -191,7 +226,7 @@ export async function generate(user: UserRow, input: GenerateInput): Promise<str
 
   const messages: WireMessage[] = [
     { role: "system", content: systemPrompt(user, tier.id, input) },
-    ...input.messages.slice(-MAX_HISTORY).map((m) => ({ role: m.role, content: m.text.slice(0, 20_000) })),
+    ...recentMessages(input.messages),
   ];
   const maxTokens = Number.parseInt(tier.maxReplyTokens, 10);
   const record = db().prepare(

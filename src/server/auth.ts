@@ -6,6 +6,12 @@ import { newToken, sha256 } from "./crypto";
 
 export const SESSION_COOKIE = "sid";
 const SESSION_DAYS = 30;
+/**
+ * Devices one account can be signed in on at once; signing in on another
+ * signs out the oldest. Makes sharing one account among many people (or
+ * behind a script that resells it) a nuisance.
+ */
+const MAX_SESSIONS = 3;
 
 export class HttpError extends Error {
   constructor(
@@ -37,6 +43,12 @@ export interface UserRow {
   paid_until: number;
   /** Code a parent enters to link to this student; made on first use. */
   link_code: string;
+  /** The authenticator-app secret, encrypted; "" when two-step sign-in is off. */
+  totp_secret: string;
+  /** A secret being set up, encrypted, until the first code from the app confirms it. */
+  totp_pending: string;
+  /** The last 30-second step a code was used for, so no code works twice. */
+  totp_last_step: number;
   created_at: number;
 }
 
@@ -53,7 +65,12 @@ function readCookie(request: Request, name: string) {
   const header = request.headers.get("cookie") ?? "";
   for (const part of header.split(";")) {
     const [key, ...rest] = part.trim().split("=");
-    if (key === name) return decodeURIComponent(rest.join("="));
+    if (key !== name) continue;
+    try {
+      return decodeURIComponent(rest.join("="));
+    } catch {
+      return null; // a mangled cookie is the same as none, not a server error
+    }
   }
   return null;
 }
@@ -69,6 +86,12 @@ export function startSession(userId: string) {
   const expires = Date.now() + SESSION_DAYS * 86_400_000;
   db().prepare("DELETE FROM sessions WHERE expires_at < ?").run(Date.now());
   db().prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(sha256(token), userId, expires);
+  // Every session lasts the same time, so the latest expiries are the newest sign-ins (rowid breaks ties).
+  db()
+    .prepare(
+      "DELETE FROM sessions WHERE user_id = ? AND token_hash NOT IN (SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY expires_at DESC, rowid DESC LIMIT ?)"
+    )
+    .run(userId, userId, MAX_SESSIONS);
   return cookieHeader(token, SESSION_DAYS * 86_400);
 }
 
@@ -77,6 +100,12 @@ export function endSession(request: Request) {
   const token = readCookie(request, SESSION_COOKIE);
   if (token) db().prepare("DELETE FROM sessions WHERE token_hash = ?").run(sha256(token));
   return cookieHeader("", 0);
+}
+
+/** Signs the user out on every device but this one. */
+export function endOtherSessions(request: Request, userId: string) {
+  const token = readCookie(request, SESSION_COOKIE) ?? "";
+  db().prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").run(userId, sha256(token));
 }
 
 export function endAllSessions(userId: string) {
@@ -115,6 +144,9 @@ export function requireAccess(request: Request, access: Access): UserRow | null 
 
 const attempts = new Map<string, { count: number; resetAt: number }>();
 
+/** Most sign-in keys remembered at once (each is about 100 bytes). */
+const MAX_TRACKED = 50_000;
+
 export function tooManyAttempts(key: string, max: number) {
   const now = Date.now();
   const entry = attempts.get(key);
@@ -128,6 +160,11 @@ export function recordAttempt(key: string, windowMs: number) {
   if (!entry || entry.resetAt < now) attempts.set(key, { count: 1, resetAt: now + windowMs });
   else entry.count += 1;
   if (attempts.size > 5000) for (const [k, v] of attempts) if (v.resetAt < now) attempts.delete(k);
+  // Still too many (guesses spread over many addresses): drop the oldest, so memory stays bounded.
+  for (const k of attempts.keys()) {
+    if (attempts.size <= MAX_TRACKED) break;
+    attempts.delete(k);
+  }
 }
 
 /**

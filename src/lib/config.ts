@@ -36,8 +36,8 @@ export const MAX_UPLOAD_MB = 20;
 /** How much saved syllabus text is sent to the AI with each message, in characters. */
 export const MAX_SYLLABUS_PROMPT_CHARS = 4000;
 
-/** File types accepted on the Syllabus screen. */
-export const SYLLABUS_FILE_TYPES = ".pdf,.docx,.txt";
+/** File types students can upload (study notes and syllabus documents). The server checks the same list. */
+export const UPLOAD_FILE_TYPES = ".pdf,.docx,.txt";
 
 export const SUBJECTS = ["Mathematics", "Science", "English", "[Your subject]"];
 /** Regions students can pick. Singapore only for now. */

@@ -27,7 +27,6 @@ import type {
   PromoResult,
   PromptBlock,
   PromptVersion,
-  Project,
   Provider,
   ProviderDraft,
   QuestionMix,
@@ -54,7 +53,6 @@ export const keys = {
   worksheets: "worksheets",
   sessions: "tutoring-sessions",
   syllabus: "syllabus",
-  projects: "projects",
   pending: "admin/pending",
   students: "admin/students",
   gateway: "admin/gateway",
@@ -108,7 +106,8 @@ async function call<T>(method: string, path: string, data?: unknown, quiet = fal
     if (method !== "GET" && !quiet && response.status !== 401 && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(ERROR_EVENT, { detail: message }));
     }
-    throw new Error(message);
+    // The server's code (e.g. "backup-code") rides along for screens that need it.
+    throw Object.assign(new Error(message), { code: problem.code });
   }
   return (await response.json()) as T;
 }
@@ -126,7 +125,8 @@ export interface SessionInfo {
 
 export const getSession = () => get<SessionInfo>("/auth/session");
 
-export const signIn = (input: { email: string; password: string; turnstileToken: string }) => call<SessionInfo>("POST", "/auth/login", input, true);
+/** Signs in with a password (plus an app code once asked for it), or, for the admin, with the backup code alone. */
+export const signIn = (input: { email: string; password?: string; totpCode?: string; backupCode?: string; turnstileToken: string }) => call<SessionInfo>("POST", "/auth/login", input, true);
 
 export const signUp = (input: {
   name: string;
@@ -137,6 +137,15 @@ export const signUp = (input: {
   turnstileToken: string;
 }) =>
   call<SessionInfo>("POST", "/auth/signup", input, true);
+
+/* ---------- two-step sign-in (errors are shown in the dialog) ---------- */
+
+export const setupTwoFactor = (password: string) => call<{ secret: string; qrSvg: string }>("POST", "/me/2fa/setup", { password }, true);
+export const enableTwoFactor = (code: string) => call<CurrentUser>("POST", "/me/2fa/enable", { code }, true);
+export const disableTwoFactor = (password: string) => call<CurrentUser>("POST", "/me/2fa/disable", { password }, true);
+
+/** Deletes the signed-in student's or parent's own account. Wrong passwords are shown in the form, not as a toast. */
+export const deleteAccount = (password: string) => call<void>("POST", "/me/delete", { password }, true);
 
 export async function signOut() {
   await call("POST", "/auth/logout").catch(() => undefined);
@@ -172,7 +181,8 @@ export interface SendMessageInput {
   tier: TierId;
   effort: Effort;
   text: string;
-  history: ChatMessage[];
+  /** The conversation so far, kept on the server; leave out to start a new one. */
+  chatId?: string;
 }
 
 /** Sends a message and returns the AI's reply. */
@@ -199,6 +209,8 @@ export const listWorksheets = () => get<Worksheet[]>("/worksheets");
 export const createWorksheet = (input: { subject: string; level: string; topic: string; count: number; answerKey: boolean; mix: QuestionMix }) =>
   call<Worksheet>("POST", "/worksheets", input);
 
+export const deleteWorksheet = (id: string) => call<void>("DELETE", `/worksheets/${id}`);
+
 /** Address that downloads a worksheet as a PDF or Word file. */
 export const worksheetFileUrl = (id: string, format: "pdf" | "docx", withKey: boolean) =>
   `/api/worksheets/${encodeURIComponent(id)}/export?format=${format}${withKey ? "&key=1" : ""}`;
@@ -212,24 +224,16 @@ export const startSession = (input: { subject: string; help: HelpLevel; question
 
 export const replyInSession = (id: string, text: string) => call<TutoringSession>("POST", `/tutoring/${id}/reply`, { text });
 
+export const deleteSession = (id: string) => call<void>("DELETE", `/tutoring/${id}`);
+
 /* ---------- student: syllabus ---------- */
 
 export const listSyllabus = () => get<SyllabusDoc[]>("/syllabus");
 
-export function addSyllabusDoc(input: { file: File; subject: string; level: string }) {
-  const form = new FormData();
-  form.set("file", input.file);
-  form.set("subject", input.subject);
-  form.set("level", input.level);
-  return call<SyllabusDoc>("POST", "/syllabus", form);
-}
-
 export const removeSyllabusDoc = (id: string) => call<void>("DELETE", `/syllabus/${id}`);
 
-/* ---------- student: projects and plans ---------- */
+/* ---------- student: plans ---------- */
 
-export const listProjects = () => get<Project[]>("/projects");
-export const createProject = (name: string) => call<Project>("POST", "/projects", { name });
 export const applyPromoCode = (code: string) => call<PromoResult>("POST", "/promo", { code });
 
 /* ---------- admin: users ---------- */
@@ -239,7 +243,7 @@ export const approveRequest = (id: string) => call<void>("POST", `/admin/pending
 export const declineRequest = (id: string) => call<void>("POST", `/admin/pending/${id}/decline`);
 export const listStudents = () => get<Student[]>("/admin/students");
 
-export const updateStudent = (id: string, changes: Partial<Pick<Student, "planId" | "status">> & { addDays?: number }) =>
+export const updateStudent = (id: string, changes: Partial<Pick<Student, "planId" | "status">> & { addDays?: number; twoFactor?: false }) =>
   call<void>("PATCH", `/admin/students/${id}`, changes);
 
 export const listParents = () => get<ParentAccount[]>("/admin/parents");
@@ -251,6 +255,15 @@ export const getBillingSettings = () => get<BillingSettings>("/admin/billing");
 export const saveBillingSettings = (settings: BillingSettings) => call<BillingSettings>("PUT", "/admin/billing", settings);
 
 export const removeStudent = (id: string) => call<void>("DELETE", `/admin/students/${id}`);
+
+/** The admin adds a syllabus document a student emailed in. Errors are shown in the dialog. */
+export function addStudentSyllabus(studentId: string, input: { file: File; subject: string; level: string }) {
+  const form = new FormData();
+  form.set("file", input.file);
+  form.set("subject", input.subject);
+  form.set("level", input.level);
+  return call<SyllabusDoc>("POST", `/admin/students/${studentId}/syllabus`, form, true);
+}
 
 /* ---------- admin: gateway and providers ---------- */
 

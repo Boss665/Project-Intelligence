@@ -201,7 +201,7 @@ Both lines should show `213.35.114.162`. Then add the website to the Caddyfile (
 
 ```bash
 cd /opt/routing-stack
-grep -q '^nightfall-lightspeedai.xyz' Caddyfile || printf '\nnightfall-lightspeedai.xyz, www.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\treverse_proxy web:3000\n}\n' >> Caddyfile
+grep -q '^nightfall-lightspeedai.xyz' Caddyfile || printf '\nnightfall-lightspeedai.xyz, www.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 1MB\n\t}\n\treverse_proxy web:3000\n}\n' >> Caddyfile
 docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker compose restart caddy
 ```
@@ -212,13 +212,14 @@ When Worldbuilder or Tactical Simulator launch, they get their own subdomain (`w
 
 ### 7. Protect against floods (DDoS)
 
-The app limits how fast any one address or account can send requests (see `src/server/rate-limit.ts`): 300 a minute per address, 120 a minute per account, 20 AI requests and 10 uploads or downloads a minute per account. Anyone who goes over is asked to wait a moment. That stops one person or script hammering the app, but it can't stop a real flood: by the time a request reaches the app, it has already used the server's bandwidth. These two steps add protection in front of the app.
+The app limits how fast any one address or account can send requests (see `src/server/rate-limit.ts`): 300 a minute per address (kept high because a school or home network puts many students behind one address), 60 a minute per account, and 8 AI requests and 6 uploads or downloads a minute per account. Anyone who goes over is asked to wait a moment. That stops one person or script hammering the app, but it can't stop a real flood: by the time a request reaches the app, it has already used the server's bandwidth. These two steps add protection in front of the app.
 
-**a. Cap upload size in Caddy.** New installs already have this from step 5. If your Caddyfile was made before it was added, run this once (it changes nothing if the cap is already there):
+**a. Cap request size in Caddy.** New installs already have this from steps 5 and 6: 25 MB on `app.` (for uploads) and 1 MB on the main website (it takes no uploads). If your Caddyfile was made before these were added, run this once (each line changes nothing if its cap is already there):
 
 ```bash
 cd /opt/routing-stack
-grep -q 'max_size' Caddyfile || sed -i '/^app\.nightfall-lightspeedai\.xyz {/a\\trequest_body {\n\t\tmax_size 25MB\n\t}' Caddyfile
+grep -A2 '^app\.nightfall-lightspeedai\.xyz {' Caddyfile | grep -q request_body || sed -i '/^app\.nightfall-lightspeedai\.xyz {/a\\trequest_body {\n\t\tmax_size 25MB\n\t}' Caddyfile
+grep -A2 '^nightfall-lightspeedai\.xyz, ' Caddyfile | grep -q request_body || sed -i '/^nightfall-lightspeedai\.xyz, /a\\trequest_body {\n\t\tmax_size 1MB\n\t}' Caddyfile
 docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker compose restart caddy
 ```
@@ -263,6 +264,57 @@ Then check, in the Cloudflare dashboard under **Turnstile → your widget → Ho
 
 If the secret is ever leaked, use **Rotate secret key** on the widget in Cloudflare and update `web.env` the same way.
 
+### 9. Admin backup code (backup sign-in)
+
+The backup code is a second way into the admin account, for when the password or the phone with the authenticator app is lost: on the sign-in page, tap **Admin: use the backup code** and enter the admin email and the code. Only the code's hash is kept, in `web.env` on the server, so nobody can change it from the website, not even someone signed in as the admin. This makes a code, shows it once on screen, and saves its hash (it replaces any earlier one):
+
+```bash
+cd /opt/routing-stack
+sed -i '/^ADMIN_BACKUP_HASH=/d' web.env
+docker run --rm node:24-alpine node -e 'const c=require("crypto");const code=c.randomBytes(10).toString("hex");const salt=c.randomBytes(16);console.error("Your admin backup code: "+code.match(/.{4}/g).join("-")+"  (write it down; it is shown only once)");console.log("ADMIN_BACKUP_HASH=\x27scrypt$"+salt.toString("hex")+"$"+c.scryptSync(code,salt,64).toString("hex")+"\x27");' >> web.env
+docker compose up -d web
+```
+
+Write the code down (a password manager or a printout in a safe place) before you close the terminal. The dashes are optional when you type it. Keep it as safe as the password: it opens the admin account on its own.
+
+- **Changing it, or if it's lost or leaked:** run the same four lines again. The old code stops working, and the admin is signed out everywhere.
+- **Turning it off:** run `sed -i '/^ADMIN_BACKUP_HASH=/d' web.env` and `docker compose up -d web`.
+
+**Two-step sign-in (2FA).** Anyone can turn on two-step sign-in with an authenticator app: students under Settings, parents at the bottom of the Family page, the admin in the admin sidebar. Then signing in needs the password and the 6-digit code from the app. If a student or parent loses their phone, turn it off for them under **Users & access** (**Turn off 2FA**). If the admin loses theirs, sign in with the backup code and turn it off, or set it up again, in the admin sidebar.
+
+### 10. Only accept traffic from Cloudflare (Authenticated Origin Pulls)
+
+Step 7's firewall closes the back door at the network. This closes it in Caddy as well, in case the firewall is ever missed or changed: Cloudflare shows Caddy a certificate on every request, and Caddy refuses any connection without it. Someone who finds the server's address and connects directly gets an error instead of the app. Do this only once Cloudflare is in front (step 7b), and in this order:
+
+1. In Cloudflare, open **SSL/TLS → Origin Server** and turn on **Authenticated Origin Pulls**. Nothing changes yet: Cloudflare starts showing its certificate, and Caddy doesn't ask for it until the next step.
+2. On the server, add the check to both sites in the Caddyfile (it keeps a copy first, and changes nothing if the check is already there), then check and restart Caddy:
+
+```bash
+cd /opt/routing-stack
+cp Caddyfile Caddyfile.before-origin-lock
+CA=$(curl -fsS https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem | grep -v -- '-----' | tr -d '\n')
+echo "${CA:0:4}"
+grep -q client_auth Caddyfile || sed -i -E '/^(app\.nightfall-lightspeedai\.xyz \{|nightfall-lightspeedai\.xyz, )/a\\ttls {\n\t\tclient_auth {\n\t\t\tmode require_and_verify\n\t\t\ttrust_pool inline {\n\t\t\t\ttrust_der '"$CA"'\n\t\t\t}\n\t\t}\n\t}' Caddyfile
+docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose restart caddy
+```
+
+The `echo` line should print `MII` and a letter (the start of the certificate); if it prints nothing, the download failed, so stop and run it again. `validate` should end with `Valid configuration`; if it doesn't, don't restart, and put the copy back (below).
+
+3. Check both ways. Through Cloudflare, https://app.nightfall-lightspeedai.xyz and https://nightfall-lightspeedai.xyz should open as before. Straight to the server, this should **fail** with an SSL or "certificate required" error (run it on your own computer):
+
+```bash
+curl -sS --resolve app.nightfall-lightspeedai.xyz:443:213.35.114.162 https://app.nightfall-lightspeedai.xyz/api/health
+```
+
+To undo it (say, to leave Cloudflare), put the copy back and restart Caddy, then turn the switch off in Cloudflare:
+
+```bash
+cd /opt/routing-stack && cp Caddyfile.before-origin-lock Caddyfile && docker compose restart caddy
+```
+
+Certificate renewals keep working: Caddy renews over plain HTTP on port 80, which this doesn't touch.
+
 ---
 
 ## Updating after a change on GitHub
@@ -287,6 +339,7 @@ cd /opt/routing-stack && docker compose up -d web
 | `ADMIN_EMAIL` | The admin's sign-in email. |
 | `ADMIN_PASSWORD` | The admin's password. Change it here; the new one works after `docker compose up -d web`. |
 | `ADMIN_NAME` | The name shown for the admin in the app (optional). |
+| `ADMIN_BACKUP_HASH` | The hash of the admin's backup code, a second way to sign in as the admin. Made by the command in [step 9](#9-admin-backup-code-second-sign-in-step); never type the code itself here. |
 | `APP_SECRET` | Optional. The secret that encrypts saved API keys. Leave it out and the app makes one and keeps it in the data volume, which is the simplest choice. |
 | `TURNSTILE_SECRET_KEY` | The Cloudflare Turnstile **secret** key, which checks that sign-ins and sign-ups come from a person, not a bot (see [Turnstile](#turnstile-bot-check-on-sign-in-and-sign-up)). Without it the check is skipped. |
 | `CLIENT_IP_HEADER` | Optional. Where to read a visitor's real address for rate limits. Leave it out behind Caddy alone; set it to `cf-connecting-ip` behind Cloudflare (see [step 7](#7-protect-against-floods-ddos)). |

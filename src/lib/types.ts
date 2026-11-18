@@ -52,6 +52,8 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
+  /** On the AI's chat replies: the conversation it belongs to, sent back with the next message. */
+  chatId?: string;
 }
 
 /* ---------- Student ---------- */
@@ -72,6 +74,8 @@ export interface CurrentUser {
   linkCode: string;
   /** The linked parent's name, or "" if no parent is linked. */
   parentName: string;
+  /** Whether signing in needs a code from an authenticator app. */
+  twoFactor: boolean;
 }
 
 /**
@@ -246,13 +250,6 @@ export interface SyllabusDoc {
   url?: string;
 }
 
-export interface Project {
-  id: string;
-  name: string;
-  chats: number;
-  updatedOn: string;
-}
-
 export interface PromoResult {
   ok: boolean;
   message: string;
@@ -281,6 +278,8 @@ export interface Student {
   access: AccessInfo;
   /** The linked parent's email, or "" if none. */
   parentEmail: string;
+  /** Whether they sign in with a code from an authenticator app too. */
+  twoFactor: boolean;
 }
 
 export interface ParentAccount {
@@ -291,6 +290,8 @@ export interface ParentAccount {
   joinedOn: string;
   /** Names of linked children. */
   children: string[];
+  /** Whether they sign in with a code from an authenticator app too. */
+  twoFactor: boolean;
 }
 
 export interface GatewaySettings {

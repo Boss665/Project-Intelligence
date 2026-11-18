@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { DEFAULT_MULTIPLIERS } from "@/lib/limits";
 import { DEFAULT_PROMPTS, PROMPT_BLOCKS } from "@/lib/prompts";
 import type { Plan, SpendSettings, TierId, TierSettings } from "@/lib/types";
-import { hashPassword, newId } from "./crypto";
+import { hashPassword, newId, verifyPassword } from "./crypto";
 
 export const DATA_DIR = path.resolve(/*turbopackIgnore: true*/ process.env.DATA_DIR || "./data");
 export const FILES_DIR = path.join(DATA_DIR, "files");
@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS users (
   trial_ends_at INTEGER NOT NULL DEFAULT 0,
   paid_until INTEGER NOT NULL DEFAULT 0,
   link_code TEXT NOT NULL DEFAULT '',
+  totp_secret TEXT NOT NULL DEFAULT '',
+  totp_pending TEXT NOT NULL DEFAULT '',
+  totp_last_step INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS payments (
@@ -51,6 +54,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   user_id TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions (user_id);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -225,6 +229,10 @@ function upgrade(conn: DatabaseSync) {
     ["trial_ends_at", "INTEGER NOT NULL DEFAULT 0"],
     ["paid_until", "INTEGER NOT NULL DEFAULT 0"],
     ["link_code", "TEXT NOT NULL DEFAULT ''"],
+    // Two-step sign-in (see ./totp.ts). Secrets are encrypted, like API keys.
+    ["totp_secret", "TEXT NOT NULL DEFAULT ''"],
+    ["totp_pending", "TEXT NOT NULL DEFAULT ''"],
+    ["totp_last_step", "INTEGER NOT NULL DEFAULT 0"],
   ] as const) {
     if (columns.some((c) => c.name === name)) continue;
     conn.exec(`ALTER TABLE users ADD COLUMN ${name} ${type}`);
@@ -375,11 +383,18 @@ function seed(conn: DatabaseSync) {
   const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
   const password = process.env.ADMIN_PASSWORD;
   if (email && password) {
-    const existing = conn.prepare("SELECT id FROM users WHERE email = ?").get(email) as { id: string } | undefined;
+    const existing = conn.prepare("SELECT id, role, password_hash FROM users WHERE email = ?").get(email) as
+      | { id: string; role: string; password_hash: string }
+      | undefined;
     if (existing) {
-      conn
-        .prepare("UPDATE users SET password_hash = ?, role = 'admin', status = 'active', plan_id = 'max5' WHERE id = ?")
-        .run(hashPassword(password), existing.id);
+      // Only when something changed: a new password, or an account becoming the admin. Its old
+      // sessions end, so whoever held them (say, after a password leak) is signed out.
+      if (existing.role !== "admin" || !verifyPassword(password, existing.password_hash)) {
+        conn
+          .prepare("UPDATE users SET password_hash = ?, role = 'admin', status = 'active', plan_id = 'max5' WHERE id = ?")
+          .run(hashPassword(password), existing.id);
+        conn.prepare("DELETE FROM sessions WHERE user_id = ?").run(existing.id);
+      }
     } else {
       conn
         .prepare(
@@ -389,6 +404,17 @@ function seed(conn: DatabaseSync) {
     }
   } else if (!conn.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
     console.warn("[setup] No admin account yet. Set ADMIN_EMAIL and ADMIN_PASSWORD, then restart.");
+  }
+
+  // A new or changed ADMIN_BACKUP_HASH signs the admin out everywhere, so a
+  // session made with an old (perhaps leaked) code ends with it.
+  const backup = createHash("sha256").update(process.env.ADMIN_BACKUP_HASH?.trim() ?? "").digest("hex");
+  const seen = conn.prepare("SELECT value FROM settings WHERE key = 'admin_backup_hash'").get() as { value: string } | undefined;
+  if (seen?.value !== backup) {
+    conn.exec("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE role = 'admin')");
+    conn
+      .prepare("INSERT INTO settings (key, value) VALUES ('admin_backup_hash', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(backup);
   }
 }
 
@@ -403,7 +429,7 @@ export function setSetting(key: string, value: unknown) {
     .run(key, JSON.stringify(value));
 }
 
-/* ---------- per-student saved things (study sets, worksheets, sessions, projects) ---------- */
+/* ---------- per-student saved things (study sets, worksheets, tutoring sessions) ---------- */
 
 export function listItems<T>(userId: string, kind: string): T[] {
   const rows = db()

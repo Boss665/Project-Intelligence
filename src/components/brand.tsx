@@ -6,6 +6,8 @@ import { Tag } from "./ui/core";
 /**
  * The Nightfall mark: a sun half-set below the horizon on a dusk tile, with
  * one star above. `accent` recolours the sun for the other products.
+ * Inside a hovered link or button the sun peeks up and the star flares;
+ * inside `.mark-rise` the sun rises once on load (see globals.css).
  */
 export function BrandMark({ className, accent = "var(--color-accent)" }: { className?: string; accent?: string }) {
   const id = useId();
@@ -30,11 +32,16 @@ export function BrandMark({ className, accent = "var(--color-accent)" }: { class
         </clipPath>
       </defs>
       <rect width="32" height="32" rx="8" fill={`url(#${sky})`} />
-      <circle cx="16" cy="20" r="11" fill={accent} opacity="0.16" clipPath={`url(#${clip})`} />
-      <circle cx="16" cy="20" r="6.5" fill={`url(#${sun})`} clipPath={`url(#${clip})`} />
+      {/* The clip stays put on the outer group so the sun can rise behind the horizon. */}
+      <g clipPath={`url(#${clip})`}>
+        <g className="brand-sun">
+          <circle cx="16" cy="20" r="11" fill={accent} opacity="0.16" />
+          <circle cx="16" cy="20" r="6.5" fill={`url(#${sun})`} />
+        </g>
+      </g>
       <rect x="4" y="19.8" width="24" height="1.1" rx="0.55" fill="oklch(0.86 0.018 262)" opacity="0.85" />
       <rect x="9" y="23.4" width="14" height="0.9" rx="0.45" fill="oklch(0.86 0.018 262)" opacity="0.35" />
-      <circle cx="24.5" cy="8" r="1.15" fill="oklch(0.97 0.01 260)" />
+      <circle className="brand-star" cx="24.5" cy="8" r="1.15" fill="oklch(0.97 0.01 260)" />
       <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="none" stroke="oklch(1 0 0 / 0.14)" />
     </svg>
   );

@@ -63,6 +63,9 @@ export function ContourMap() {
               strokeWidth={level === 0 ? 1.4 : 0.9}
               strokeOpacity={level === 0 ? 0.75 : 0.22 + (level / peak.levels) * 0.5}
               strokeDasharray={level === 0 ? "4 3" : undefined}
+              // ArtStage draws the solid contours in as the card scrolls into view.
+              pathLength={level === 0 ? undefined : 1}
+              data-draw={level === 0 ? undefined : ""}
             />
           );
         })
@@ -137,6 +140,7 @@ export function HexRadar() {
           })
         )}
         <polyline
+          data-route=""
           points={path.map((p) => `${p.x},${p.y}`).join(" ")}
           fill="none"
           stroke="oklch(0.86 0.018 262)"
@@ -144,6 +148,7 @@ export function HexRadar() {
           strokeDasharray="3 4"
         />
         <path
+          data-route=""
           d={`M${path[3].x - 6} ${path[3].y - 5}L${path[3].x} ${path[3].y}L${path[3].x - 6} ${path[3].y + 5}`}
           fill="none"
           stroke="oklch(0.86 0.018 262)"
@@ -154,6 +159,8 @@ export function HexRadar() {
           const red = unit.side === "red";
           return (
             <g key={unit.label} transform={`translate(${x} ${y})`}>
+              {/* ArtStage deploys the units onto the map as the card scrolls into view. */}
+              <g data-pop="">
               {red ? (
                 <path d="M0 -9L9 0L0 9L-9 0Z" fill="var(--color-tactical)" fillOpacity="0.2" stroke="var(--color-tactical)" strokeWidth="1.4" />
               ) : (
@@ -162,6 +169,7 @@ export function HexRadar() {
               <text y="3.2" textAnchor="middle" fontSize="8" fontFamily="var(--font-mono)" fill={red ? "var(--color-tactical)" : "oklch(0.95 0.01 262)"}>
                 {unit.label}
               </text>
+              </g>
             </g>
           );
         })}

@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/core";
 import { Field, Segmented, Textarea } from "@/components/ui/form";
 import { createStudySet, deleteStudySet, keys, listStudySets } from "@/lib/api";
+import { UPLOAD_FILE_TYPES } from "@/lib/config";
 import type { StudySet } from "@/lib/types";
 
 const KINDS = [
@@ -84,7 +85,7 @@ export function StudyScreen() {
             <input
               ref={fileRef}
               type="file"
-              accept=".pdf,.doc,.docx,.txt"
+              accept={UPLOAD_FILE_TYPES}
               className="hidden"
               tabIndex={-1}
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}

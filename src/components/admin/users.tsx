@@ -28,7 +28,8 @@ import {
   removeStudent,
   updateStudent,
 } from "@/lib/api";
-import type { PlanId } from "@/lib/types";
+import type { PlanId, Student } from "@/lib/types";
+import { AddSyllabusDialog } from "./add-syllabus";
 
 export function UsersScreen() {
   const pending = useSWR(keys.pending, listPending);
@@ -39,6 +40,7 @@ export function UsersScreen() {
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [syllabusFor, setSyllabusFor] = useState<Student | null>(null);
 
   async function run(id: string, action: () => Promise<void>, refresh: string[]) {
     setBusyId(id);
@@ -175,13 +177,26 @@ export function UsersScreen() {
                         </div>
                       </td>
                       <td data-label="Status" className="px-4 py-2">
-                        <Tag tone={s.status === "active" ? "good" : "warn"}>
-                          {s.status === "active" ? "Active" : "Suspended"}
-                        </Tag>
+                        <span className="flex flex-wrap gap-1.5">
+                          <Tag tone={s.status === "active" ? "good" : "warn"}>
+                            {s.status === "active" ? "Active" : "Suspended"}
+                          </Tag>
+                          {s.twoFactor && <Tag>2FA</Tag>}
+                        </span>
                       </td>
                       <td data-label="Joined" className="px-4 py-2 whitespace-nowrap text-muted">{s.joinedOn}</td>
                       <td className="stack-actions px-4 py-2">
                         <div className="flex justify-end gap-2 whitespace-nowrap">
+                          {confirmId !== s.id && (
+                            <Button size="sm" onClick={() => setSyllabusFor(s)}>
+                              Add syllabus
+                            </Button>
+                          )}
+                          {confirmId !== s.id && s.twoFactor && (
+                            <Button size="sm" disabled={busy} onClick={() => run(s.id, () => updateStudent(s.id, { twoFactor: false }), [keys.students])}>
+                              Turn off 2FA
+                            </Button>
+                          )}
                           {confirmId !== s.id && (
                           <Button
                             size="sm"
@@ -240,6 +255,7 @@ export function UsersScreen() {
                   <span className="flex items-center gap-2">
                     {p.name}
                     {p.status === "suspended" && <Tag tone="warn">Suspended</Tag>}
+                    {p.twoFactor && <Tag>2FA</Tag>}
                   </span>
                 }
                 meta={`${p.email} · ${p.children.length ? `Children: ${p.children.join(", ")}` : "No children linked"} · Joined ${p.joinedOn}`}
@@ -253,6 +269,11 @@ export function UsersScreen() {
                 >
                   {p.status === "active" ? "Suspend" : "Restore"}
                 </Button>
+                {p.twoFactor && (
+                  <Button size="sm" disabled={busyId === p.id} onClick={() => run(p.id, () => updateStudent(p.id, { twoFactor: false }), [keys.parents])}>
+                    Turn off 2FA
+                  </Button>
+                )}
                 {confirmId === p.id ? (
                   <>
                     <Button
@@ -277,6 +298,7 @@ export function UsersScreen() {
           </List>
         )}
       </Section>
+      <AddSyllabusDialog student={syllabusFor} onClose={() => setSyllabusFor(null)} />
     </Page>
   );
 }
