@@ -201,7 +201,7 @@ Both lines should show `213.35.114.162`. Then add the website to the Caddyfile (
 
 ```bash
 cd /opt/routing-stack
-grep -q '^nightfall-lightspeedai.xyz' Caddyfile || printf '\nnightfall-lightspeedai.xyz, www.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\treverse_proxy web:3000\n}\n' >> Caddyfile
+grep -q '^nightfall-lightspeedai.xyz' Caddyfile || printf '\nnightfall-lightspeedai.xyz, www.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 1MB\n\t}\n\treverse_proxy web:3000\n}\n' >> Caddyfile
 docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker compose restart caddy
 ```
@@ -214,11 +214,12 @@ When Worldbuilder or Tactical Simulator launch, they get their own subdomain (`w
 
 The app limits how fast any one address or account can send requests (see `src/server/rate-limit.ts`): 300 a minute per address, 120 a minute per account, 20 AI requests and 10 uploads or downloads a minute per account. Anyone who goes over is asked to wait a moment. That stops one person or script hammering the app, but it can't stop a real flood: by the time a request reaches the app, it has already used the server's bandwidth. These two steps add protection in front of the app.
 
-**a. Cap upload size in Caddy.** New installs already have this from step 5. If your Caddyfile was made before it was added, run this once (it changes nothing if the cap is already there):
+**a. Cap request size in Caddy.** New installs already have this from steps 5 and 6: 25 MB on `app.` (for uploads) and 1 MB on the main website (it takes no uploads). If your Caddyfile was made before these were added, run this once (each line changes nothing if its cap is already there):
 
 ```bash
 cd /opt/routing-stack
-grep -q 'max_size' Caddyfile || sed -i '/^app\.nightfall-lightspeedai\.xyz {/a\\trequest_body {\n\t\tmax_size 25MB\n\t}' Caddyfile
+grep -A2 '^app\.nightfall-lightspeedai\.xyz {' Caddyfile | grep -q request_body || sed -i '/^app\.nightfall-lightspeedai\.xyz {/a\\trequest_body {\n\t\tmax_size 25MB\n\t}' Caddyfile
+grep -A2 '^nightfall-lightspeedai\.xyz, ' Caddyfile | grep -q request_body || sed -i '/^nightfall-lightspeedai\.xyz, /a\\trequest_body {\n\t\tmax_size 1MB\n\t}' Caddyfile
 docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker compose restart caddy
 ```

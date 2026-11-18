@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { DEFAULT_MULTIPLIERS } from "@/lib/limits";
 import { DEFAULT_PROMPTS, PROMPT_BLOCKS } from "@/lib/prompts";
 import type { Plan, SpendSettings, TierId, TierSettings } from "@/lib/types";
-import { hashPassword, newId } from "./crypto";
+import { hashPassword, newId, verifyPassword } from "./crypto";
 
 export const DATA_DIR = path.resolve(/*turbopackIgnore: true*/ process.env.DATA_DIR || "./data");
 export const FILES_DIR = path.join(DATA_DIR, "files");
@@ -375,11 +375,18 @@ function seed(conn: DatabaseSync) {
   const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
   const password = process.env.ADMIN_PASSWORD;
   if (email && password) {
-    const existing = conn.prepare("SELECT id FROM users WHERE email = ?").get(email) as { id: string } | undefined;
+    const existing = conn.prepare("SELECT id, role, password_hash FROM users WHERE email = ?").get(email) as
+      | { id: string; role: string; password_hash: string }
+      | undefined;
     if (existing) {
-      conn
-        .prepare("UPDATE users SET password_hash = ?, role = 'admin', status = 'active', plan_id = 'max5' WHERE id = ?")
-        .run(hashPassword(password), existing.id);
+      // Only when something changed: a new password, or an account becoming the admin. Its old
+      // sessions end, so whoever held them (say, after a password leak) is signed out.
+      if (existing.role !== "admin" || !verifyPassword(password, existing.password_hash)) {
+        conn
+          .prepare("UPDATE users SET password_hash = ?, role = 'admin', status = 'active', plan_id = 'max5' WHERE id = ?")
+          .run(hashPassword(password), existing.id);
+        conn.prepare("DELETE FROM sessions WHERE user_id = ?").run(existing.id);
+      }
     } else {
       conn
         .prepare(
@@ -403,7 +410,7 @@ export function setSetting(key: string, value: unknown) {
     .run(key, JSON.stringify(value));
 }
 
-/* ---------- per-student saved things (study sets, worksheets, sessions, projects) ---------- */
+/* ---------- per-student saved things (study sets, worksheets, tutoring sessions) ---------- */
 
 export function listItems<T>(userId: string, kind: string): T[] {
   const rows = db()

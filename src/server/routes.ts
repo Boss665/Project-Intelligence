@@ -5,7 +5,7 @@
  */
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS } from "@/lib/config";
+import { LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS, UPLOAD_FILE_TYPES } from "@/lib/config";
 import { PROMPT_BLOCKS } from "@/lib/prompts";
 import { cleanProfile } from "@/lib/profile";
 import { cleanQuestion, normaliseWorksheet } from "@/lib/worksheet";
@@ -26,7 +26,6 @@ import type {
   PromoCode,
   PromptBlock,
   PromptVersion,
-  Project,
   QuestionMix,
   Provider,
   ProviderDraft,
@@ -290,7 +289,7 @@ async function upload(form: FormData, field = "file") {
   if (!(file instanceof File) || file.size === 0) return null;
   if (file.size > MAX_UPLOAD_MB * 1024 * 1024) throw new HttpError(413, `Files must be ${MAX_UPLOAD_MB} MB or smaller.`);
   const ext = file.name.toLowerCase().split(".").pop() ?? "";
-  if (!["pdf", "docx", "txt"].includes(ext)) throw new HttpError(400, "Use a PDF, Word (.docx) or text file.");
+  if (!UPLOAD_FILE_TYPES.split(",").includes(`.${ext}`)) throw new HttpError(400, "Use a PDF, Word (.docx) or text file.");
   return { name: file.name.slice(0, 200), bytes: new Uint8Array(await file.arrayBuffer()), size: file.size };
 }
 
@@ -516,8 +515,9 @@ const addSyllabus: Handler = async ({ request, user }) => {
   const form = await request.formData();
   const file = await upload(form);
   if (!file) throw new HttpError(400, "Choose a file first.");
-  const count = db().prepare("SELECT COUNT(*) AS n FROM syllabus_docs WHERE user_id = ?").get(user.id) as { n: number };
-  if (count.n >= MAX_SYLLABUS_DOCS) throw new HttpError(400, `You can save up to ${MAX_SYLLABUS_DOCS} documents.`);
+  const full = () => (db().prepare("SELECT COUNT(*) AS n FROM syllabus_docs WHERE user_id = ?").get(user.id) as { n: number }).n >= MAX_SYLLABUS_DOCS;
+  const tooMany = `You can save up to ${MAX_SYLLABUS_DOCS} documents.`;
+  if (full()) throw new HttpError(400, tooMany);
   const row: DocRow = {
     id: newId("d"),
     name: file.name,
@@ -526,8 +526,13 @@ const addSyllabus: Handler = async ({ request, user }) => {
     size: file.size,
     created_at: Date.now(),
   };
-  await writeFile(path.join(FILES_DIR, row.id), file.bytes);
   const extracted = await extractText(file.name, file.bytes);
+  await writeFile(path.join(FILES_DIR, row.id), file.bytes);
+  // Check again after the waits above: another upload may have landed meanwhile.
+  if (full()) {
+    await removeDocFiles([row.id]);
+    throw new HttpError(400, tooMany);
+  }
   db()
     .prepare("INSERT INTO syllabus_docs (id, user_id, name, subject, level, size, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run(row.id, user.id, row.name, row.subject, row.level, row.size, extracted, row.created_at);
@@ -546,7 +551,6 @@ const removeSyllabus: Handler = async ({ user, params }) => {
 const FILE_TYPES: Record<string, string> = {
   pdf: "application/pdf",
   txt: "text/plain; charset=utf-8",
-  doc: "application/msword",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 };
 
@@ -567,17 +571,7 @@ const openSyllabus: Handler = async ({ user, params }) => {
   });
 };
 
-/* ---------- student: projects and promo codes ---------- */
-
-const listProjects: Handler = ({ user }) => listItems<Project>(user.id, "project");
-
-const createProject: Handler = async ({ request, user }) => {
-  const name = text((await body(request)).name, 80);
-  if (!name) throw new HttpError(400, "Give the project a name.");
-  const project: Project = { id: newId("p"), name, chats: 0, updatedOn: formatDate(Date.now()) };
-  saveItem(user.id, "project", project);
-  return project;
-};
+/* ---------- student: promo codes ---------- */
 
 interface PromoRow {
   id: string;
@@ -598,7 +592,10 @@ const applyPromo: Handler = async ({ request, user }) => {
   const code = text((await body(request)).code, 60);
   const row = db().prepare("SELECT * FROM promo_codes WHERE code = ? COLLATE NOCASE").get(code) as PromoRow | undefined;
   if (!row) return { ok: false, message: "That code isn't valid. Check the spelling and try again." };
-  const redeemed = db().prepare("SELECT 1 FROM promo_redemptions WHERE code_id = ? AND user_id = ?").get(row.id, user.id);
+  const redeemed = db().prepare("SELECT payment_id FROM promo_redemptions WHERE code_id = ? AND user_id = ?").get(row.id, user.id) as
+    | { payment_id: string }
+    | undefined;
+  if (redeemed?.payment_id) return { ok: false, message: "You've already used this code." };
   const applied = { ok: true, message: `Code applied: ${row.discount_percent}% off your next bill.` };
   if (redeemed) return applied;
   if (!row.active || row.used >= row.uses_allowed || promoExpired(row.expires)) {
@@ -1248,8 +1245,6 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/syllabus", "student", addSyllabus],
   ["DELETE", "/syllabus/:id", "student", removeSyllabus],
   ["GET", "/syllabus/:id/file", "student", openSyllabus],
-  ["GET", "/projects", "student", listProjects],
-  ["POST", "/projects", "student", createProject],
   ["POST", "/promo", "student", applyPromo],
 
   ["GET", "/family", "parent", getFamily],
@@ -1330,6 +1325,8 @@ export async function handle(request: Request, segments: string[]): Promise<Resp
   try {
     rateLimit("ip", clientIp(request));
     // Refuse oversized bodies before reading them, so a huge upload can't fill the server's memory.
+    // A body sent in chunks has no stated size to check, and the app's own pages never send one.
+    if (request.headers.has("transfer-encoding")) throw new HttpError(411, "That request couldn't be read.");
     if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) {
       throw new HttpError(413, `Files must be ${MAX_UPLOAD_MB} MB or smaller.`);
     }

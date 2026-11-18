@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/core";
 import { Field, Select } from "@/components/ui/form";
 import { addSyllabusDoc, getMe, keys, listSyllabus, removeSyllabusDoc } from "@/lib/api";
-import { MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, SUBJECTS, SYLLABUS_FILE_TYPES } from "@/lib/config";
+import { MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, SUBJECTS, UPLOAD_FILE_TYPES } from "@/lib/config";
 import { LevelPicker } from "@/components/ui/level-picker";
 import { cn } from "@/lib/cn";
 
@@ -110,7 +110,7 @@ export function SyllabusScreen() {
           <input
             ref={fileRef}
             type="file"
-            accept={SYLLABUS_FILE_TYPES}
+            accept={UPLOAD_FILE_TYPES}
             className="hidden"
             tabIndex={-1}
             onChange={(e) => upload(e.target.files?.[0])}

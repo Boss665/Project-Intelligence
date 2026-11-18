@@ -1,6 +1,6 @@
 # Nightfall Study
 
-A student AI study app for Singapore, primary to JC: a chat home screen, Study, Worksheets, Tutoring, Syllabus, Projects and Plans for students, and an admin panel for access, providers and API keys, AI tiers, system prompts, plans and usage.
+A student AI study app for Singapore, primary to JC: a chat home screen, Study, Worksheets, Tutoring, Syllabus and Plans for students, and an admin panel for access, providers and API keys, AI tiers, system prompts, plans and usage.
 
 The app has its own server built in: sign-up with admin approval, a database, and the calls to your AI gateway. Nothing is sample data any more.
 
@@ -34,6 +34,7 @@ Other commands:
 | `npm run build` | Builds the production version |
 | `npm start` | Serves the production build (run `npm run build` first) |
 | `npm run lint` | Checks the code for common mistakes |
+| `npm test` | Runs the server tests (time windows, billing, AI limits, request checks) on a throwaway database |
 
 ## Screens
 
@@ -47,7 +48,6 @@ Other commands:
 | `/worksheets` | Make practice sheets by subject, level and topic (mixed MCQ, short-answer, structured and open-ended questions), downloadable as PDF or Word with working space and an optional answer key |
 | `/tutoring` | Step-by-step tutoring sessions |
 | `/syllabus` | Save syllabus documents |
-| `/projects` | Group chats into projects |
 | `/chat` | Everyday chat about anything, not just schoolwork |
 | `/contact` | Support email and beta notes |
 | `/plans` | Plans, the student's trial or paid status, their parent link code, and a promo code box |

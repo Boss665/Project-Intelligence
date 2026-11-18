@@ -7,7 +7,6 @@ import {
   ChevronRight,
   CreditCard,
   FileText,
-  Folder,
   Globe,
   GraduationCap,
   LifeBuoy,
@@ -48,7 +47,6 @@ const MAIN_NAV: NavItem[] = [
   { href: "/worksheets", label: "Worksheets", icon: FileText },
   { href: "/tutoring", label: "Tutoring", icon: GraduationCap },
   { href: "/syllabus", label: "Syllabus", icon: Bookmark },
-  { href: "/projects", label: "Projects", icon: Folder },
 ];
 
 /** Everyday chat, not just schoolwork. */

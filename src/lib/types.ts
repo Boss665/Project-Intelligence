@@ -246,13 +246,6 @@ export interface SyllabusDoc {
   url?: string;
 }
 
-export interface Project {
-  id: string;
-  name: string;
-  chats: number;
-  updatedOn: string;
-}
-
 export interface PromoResult {
   ok: boolean;
   message: string;

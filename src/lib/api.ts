@@ -27,7 +27,6 @@ import type {
   PromoResult,
   PromptBlock,
   PromptVersion,
-  Project,
   Provider,
   ProviderDraft,
   QuestionMix,
@@ -54,7 +53,6 @@ export const keys = {
   worksheets: "worksheets",
   sessions: "tutoring-sessions",
   syllabus: "syllabus",
-  projects: "projects",
   pending: "admin/pending",
   students: "admin/students",
   gateway: "admin/gateway",
@@ -226,10 +224,8 @@ export function addSyllabusDoc(input: { file: File; subject: string; level: stri
 
 export const removeSyllabusDoc = (id: string) => call<void>("DELETE", `/syllabus/${id}`);
 
-/* ---------- student: projects and plans ---------- */
+/* ---------- student: plans ---------- */
 
-export const listProjects = () => get<Project[]>("/projects");
-export const createProject = (name: string) => call<Project>("POST", "/projects", { name });
 export const applyPromoCode = (code: string) => call<PromoResult>("POST", "/promo", { code });
 
 /* ---------- admin: users ---------- */
