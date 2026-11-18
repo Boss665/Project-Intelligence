@@ -74,7 +74,8 @@ import {
   tooManyAttempts,
   type UserRow,
 } from "./auth";
-import { decrypt, encrypt, hashPassword, newId, verifyPassword } from "./crypto";
+import { decrypt, encrypt, hashPassword, newId, newToken, sha256, verifyPassword } from "./crypto";
+import { appOrigin, resetEmail, sendMail } from "./mail";
 import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, type StoredGateway } from "./db";
 import { extractText } from "./extract";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
@@ -242,6 +243,65 @@ const signIn: Handler = async ({ request }) => {
     db().prepare("UPDATE users SET totp_last_step = ? WHERE id = ?").run(step, user.id);
   }
   return withCookie({ role: user.role, status: user.status }, startSession(user.id));
+};
+
+/* ---------- forgotten password, by email ---------- */
+
+const RESET_MINUTES = 60;
+
+/**
+ * Emails a reset link. The answer is the same whether or not the address has
+ * an account, so this can't be used to find out who is signed up. The admin
+ * is left out: its password comes from ADMIN_PASSWORD (and the backup code),
+ * which the server would put back on its next start.
+ */
+const forgotPassword: Handler = async ({ request }) => {
+  const input = await body(request);
+  const email = text(input.email, 200).toLowerCase();
+  const ip = clientIp(request);
+  if (!EMAIL.test(email)) throw new HttpError(400, "Enter a valid email address.");
+  const ipKey = `forgot:${ip}`;
+  const emailKey = `forgot-email:${email}`;
+  if (tooManyAttempts(ipKey, 10) || tooManyAttempts(emailKey, 3)) {
+    throw new HttpError(429, "Too many reset emails. Try again in an hour.");
+  }
+  await checkHuman(input.turnstileToken, "forgot", ip);
+  recordAttempt(ipKey, 60 * 60_000);
+  recordAttempt(emailKey, 60 * 60_000);
+
+  const user = db().prepare("SELECT * FROM users WHERE email = ?").get(email) as UserRow | undefined;
+  if (user && user.role !== "admin") {
+    const token = newToken();
+    db().prepare("DELETE FROM password_resets WHERE user_id = ? OR expires_at < ?").run(user.id, Date.now());
+    db()
+      .prepare("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+      .run(sha256(token), user.id, Date.now() + RESET_MINUTES * 60_000);
+    const mail = resetEmail(user.name, `${appOrigin()}/reset?token=${token}`);
+    // Not awaited: how long this takes mustn't tell anyone whether the address has an account.
+    sendMail(user.email, mail.subject, mail.text).catch((e) => console.error("[mail] Couldn't send:", e instanceof Error ? e.message : e));
+  }
+  return { ok: true };
+};
+
+const resetPassword: Handler = async ({ request }) => {
+  const input = await body(request);
+  const password = typeof input.password === "string" ? input.password : "";
+  if (password.length < 8 || password.length > 200) throw new HttpError(400, "Use a password of at least 8 characters.");
+  const key = `reset:${clientIp(request)}`;
+  if (tooManyAttempts(key, 10)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  const hash = sha256(typeof input.token === "string" ? input.token.slice(0, 200) : "");
+  const row = db().prepare("SELECT user_id FROM password_resets WHERE token_hash = ? AND expires_at > ?").get(hash, Date.now()) as
+    | { user_id: string }
+    | undefined;
+  if (!row) {
+    recordAttempt(key, WINDOW);
+    throw new HttpError(400, "This reset link has expired or was already used. Ask for a new one.", "reset-expired");
+  }
+  db().prepare("UPDATE users SET password_hash = ? WHERE id = ? AND role != 'admin'").run(hashPassword(password), row.user_id);
+  db().prepare("DELETE FROM password_resets WHERE user_id = ?").run(row.user_id);
+  // Whoever held the old password is signed out everywhere.
+  endAllSessions(row.user_id);
+  return { ok: true };
 };
 
 /**
@@ -1398,6 +1458,8 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/health", "public", () => ({ ok: true })],
   ["POST", "/auth/signup", "public", signUp],
   ["POST", "/auth/login", "public", signIn],
+  ["POST", "/auth/forgot", "public", forgotPassword],
+  ["POST", "/auth/reset", "public", resetPassword],
   ["POST", "/auth/logout", "public", signOut],
   ["GET", "/auth/session", "public", sessionInfo],
 

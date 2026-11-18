@@ -266,7 +266,7 @@ If the secret is ever leaked, use **Rotate secret key** on the widget in Cloudfl
 
 ### 9. Admin backup code (backup sign-in)
 
-The backup code is a second way into the admin account, for when the password or the phone with the authenticator app is lost: on the sign-in page, tap **Forgot password?** under the password box and enter the admin email and the code. Only the code's hash is kept, in `web.env` on the server, so nobody can change it from the website, not even someone signed in as the admin. This makes a code, shows it once on screen, and saves its hash (it replaces any earlier one):
+The backup code is a second way into the admin account, for when the password or the phone with the authenticator app is lost: on the sign-in page, open `/login/recovery` (for example https://app.nightfall-lightspeedai.xyz/login/recovery; nothing links to it) and enter the admin email and the code. Only the code's hash is kept, in `web.env` on the server, so nobody can change it from the website, not even someone signed in as the admin. This makes a code, shows it once on screen, and saves its hash (it replaces any earlier one):
 
 ```bash
 cd /opt/routing-stack
@@ -279,6 +279,23 @@ Write the code down (a password manager or a printout in a safe place) before yo
 
 - **Changing it, or if it's lost or leaked:** run the same four lines again. The old code stops working, and the admin is signed out everywhere.
 - **Turning it off:** run `sed -i '/^ADMIN_BACKUP_HASH=/d' web.env` and `docker compose up -d web`.
+
+#### Password-reset email
+
+Students and parents who forget their password use **Forgot password?** on the sign-in page: they enter their email and get a link, good for one hour and one use, that lets them choose a new password (it also signs them out everywhere). To make the emails go out:
+
+1. Make a free account at [resend.com](https://resend.com), then **Domains → Add domain** and add the DNS records it shows at your DNS provider (Cloudflare). Wait until the domain says *Verified*.
+2. **API Keys → Create API key** (permission: *Sending access*). Copy the key.
+3. Add both settings to `web.env` and apply them (the key is never shown on screen):
+
+```bash
+read -s -p "Resend API key: " RK; echo
+echo "RESEND_API_KEY=$RK" >> /opt/routing-stack/web.env; unset RK
+echo "MAIL_FROM=Nightfall Study <no-reply@nightfall-lightspeedai.xyz>" >> /opt/routing-stack/web.env
+cd /opt/routing-stack && docker compose up -d web
+```
+
+The admin account is not emailed (its password is `ADMIN_PASSWORD`, and the backup code above is its way back in). Two-step sign-in stays on after a reset, so someone with only the email still can't sign in.
 
 **Two-step sign-in (2FA).** Anyone can turn on two-step sign-in with an authenticator app: students under Settings, parents at the bottom of the Family page, the admin in the admin sidebar. Then signing in needs the password and the 6-digit code from the app. If a student or parent loses their phone, turn it off for them under **Users & access** (**Turn off 2FA**). If the admin loses theirs, sign in with the backup code and turn it off, or set it up again, in the admin sidebar.
 
@@ -340,6 +357,9 @@ cd /opt/routing-stack && docker compose up -d web
 | `ADMIN_PASSWORD` | The admin's password. Change it here; the new one works after `docker compose up -d web`. |
 | `ADMIN_NAME` | The name shown for the admin in the app (optional). |
 | `ADMIN_BACKUP_HASH` | The hash of the admin's backup code, a second way to sign in as the admin. Made by the command in [step 9](#9-admin-backup-code-second-sign-in-step); never type the code itself here. |
+| `RESEND_API_KEY` | The API key from [Resend](https://resend.com) (starts with `re_`), used to email password-reset links. Without it, "Forgot password?" says it sent an email but nothing goes out (see [password-reset email](#password-reset-email)). |
+| `MAIL_FROM` | Who reset emails come from, on a domain you verified in Resend, e.g. `Nightfall Study <no-reply@nightfall-lightspeedai.xyz>`. |
+| `APP_ORIGIN` | Optional. The app's public address, used for the link in reset emails. Defaults to `https://app.nightfall-lightspeedai.xyz`. |
 | `APP_SECRET` | Optional. The secret that encrypts saved API keys. Leave it out and the app makes one and keeps it in the data volume, which is the simplest choice. |
 | `TURNSTILE_SECRET_KEY` | The Cloudflare Turnstile **secret** key, which checks that sign-ins and sign-ups come from a person, not a bot (see [Turnstile](#turnstile-bot-check-on-sign-in-and-sign-up)). Without it the check is skipped. |
 | `CLIENT_IP_HEADER` | Optional. Where to read a visitor's real address for rate limits. Leave it out behind Caddy alone; set it to `cf-connecting-ip` behind Cloudflare (see [step 7](#7-protect-against-floods-ddos)). |

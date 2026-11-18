@@ -196,6 +196,65 @@ test("Chat history: listed, reopened, capped by plan, expires after 7 days", asy
   }
 });
 
+test("forgot password: an emailed one-hour link sets a new password and signs the account out", async () => {
+  const realFetch = globalThis.fetch;
+  const sent: Array<{ to: string[]; text: string }> = [];
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    if (String(input).startsWith("https://api.resend.com/")) {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response("{}", { status: 200 });
+    }
+    return realFetch(input, init);
+  }) as typeof fetch;
+  process.env.RESEND_API_KEY = "re_test";
+  process.env.MAIL_FROM = "Test <no-reply@test.sg>";
+  process.env.APP_ORIGIN = "https://app.test";
+  try {
+    const id = addStudent();
+    const email = (db().prepare("SELECT email FROM users WHERE id = ?").get(id) as { email: string }).email;
+    db().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword("old-password"), id);
+    const cookie = cookieFor(id);
+    const forgot = (to: string) => api("POST", "auth/forgot", { json: { email: to } });
+    const wait = () => new Promise((r) => setTimeout(r, 50));
+
+    // Same answer for an unknown address, and nothing is sent to it; the admin isn't emailed either.
+    assert.equal((await forgot("nobody@test.sg")).status, 200);
+    assert.equal((await forgot("admin@test.sg")).status, 200);
+    await wait();
+    assert.equal(sent.length, 0);
+
+    assert.equal((await forgot(email)).status, 200);
+    await wait();
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].to, [email]);
+    const token = sent[0].text.match(/https:\/\/app\.test\/reset\?token=([\w-]+)/)?.[1] ?? "";
+    assert.ok(token, "the email carries the link");
+
+    const reset = (t: string, password: string) => api("POST", "auth/reset", { json: { token: t, password } });
+    assert.equal((await reset(token, "short")).status, 400, "too short");
+    assert.equal((await reset("not-the-token", "brand-new-password")).status, 400);
+    assert.equal((await reset(token, "brand-new-password")).status, 200);
+    assert.equal((await reset(token, "another-password")).status, 400, "a link works once");
+    assert.equal((await api("GET", "auth/session", { cookie })).status, 200);
+    assert.equal(((await (await api("GET", "auth/session", { cookie })).json()) as { signedIn: boolean }).signedIn, false, "old sessions end");
+    const login = (password: string) => api("POST", "auth/login", { json: { email, password } });
+    assert.equal((await login("old-password")).status, 401);
+    assert.equal((await login("brand-new-password")).status, 200);
+
+    // An expired link is refused.
+    await forgot(email);
+    await wait();
+    const second = sent[1].text.match(/token=([\w-]+)/)?.[1] ?? "";
+    db().prepare("UPDATE password_resets SET expires_at = ?").run(Date.now() - 1);
+    assert.equal((await reset(second, "brand-new-password-2")).status, 400);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.RESEND_API_KEY;
+    delete process.env.MAIL_FROM;
+    delete process.env.APP_ORIGIN;
+  }
+});
+
 test("the app's rules are in every system prompt, whatever the admin's prompts say", () => {
   const prompt = buildSystemPrompt({ tier: "standard", mode: "chat", level: "Primary 5" }, { shared: "Be nice." });
   assert.ok(prompt.includes(GUARD));

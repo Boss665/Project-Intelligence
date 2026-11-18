@@ -22,7 +22,7 @@ interface VerifyResult {
 }
 
 /** Throws a friendly 403 unless `token` is a fresh, valid Turnstile token for `action`. */
-export async function checkHuman(token: unknown, action: "login" | "signup", ip: string) {
+export async function checkHuman(token: unknown, action: "login" | "signup" | "forgot", ip: string) {
   const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
   if (!secret) {
     if (!warned) console.warn("[turnstile] TURNSTILE_SECRET_KEY isn't set, so sign-ins and sign-ups aren't checked for bots.");

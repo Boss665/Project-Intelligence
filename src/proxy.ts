@@ -14,7 +14,7 @@ const SITE_HOSTS = (process.env.SITE_HOSTS ?? `${MAIN_DOMAIN},www.${MAIN_DOMAIN}
 const APP_ORIGIN = process.env.APP_ORIGIN ?? `https://app.${MAIN_DOMAIN}`;
 
 /** Pages anyone can open without signing in. */
-const OPEN_PATHS = ["/login", "/signup", "/site"];
+const OPEN_PATHS = ["/login", "/login/recovery", "/signup", "/forgot", "/reset", "/site"];
 
 /**
  * Two jobs:

@@ -130,6 +130,10 @@ export const getSession = () => get<SessionInfo>("/auth/session");
 /** Signs in with a password (plus an app code once asked for it), or, for the admin, with the backup code alone. */
 export const signIn = (input: { email: string; password?: string; totpCode?: string; backupCode?: string; turnstileToken: string }) => call<SessionInfo>("POST", "/auth/login", input, true);
 
+/** Emails a password-reset link. The answer is the same whether or not the address has an account. */
+export const forgotPassword = (input: { email: string; turnstileToken: string }) => call<{ ok: true }>("POST", "/auth/forgot", input, true);
+export const resetPassword = (input: { token: string; password: string }) => call<{ ok: true }>("POST", "/auth/reset", input, true);
+
 export const signUp = (input: {
   name: string;
   email: string;

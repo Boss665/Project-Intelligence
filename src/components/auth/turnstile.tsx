@@ -42,7 +42,7 @@ function loadTurnstile() {
  * Tokens work once: give the widget a new `key` after each submit to get a
  * fresh one.
  */
-export function Turnstile({ action, onToken }: { action: "login" | "signup"; onToken: (token: string) => void }) {
+export function Turnstile({ action, onToken }: { action: "login" | "signup" | "forgot"; onToken: (token: string) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   const callback = useRef(onToken);
