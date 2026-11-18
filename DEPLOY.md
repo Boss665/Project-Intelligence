@@ -370,6 +370,14 @@ Two things to know:
 - **Changing `ADMIN_EMAIL` adds a second admin** rather than renaming the first, so both emails can sign in as admin. To get rid of the old one, ask for a "remove admin" option to be added; there isn't one yet.
 - **If you ever set `APP_SECRET`, never change or lose it.** Saved gateway and provider keys can only be read with the secret they were saved under. If it's lost, enter the keys again in the admin panel.
 
+## Checking storage
+
+This shows the server's free disk space, how big the app's data is (the database and uploaded files), the biggest files, and what Docker holds overall. It only measures; nothing changes:
+
+```bash
+bash /opt/routing-stack/web/scripts/storage.sh
+```
+
 ## Backing up and restoring
 
 Everything the app stores is in the `web-data` volume: the database, uploaded syllabus files, and the secret that unlocks saved API keys. This saves a copy into `/opt/routing-stack`:
