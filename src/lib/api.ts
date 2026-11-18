@@ -11,6 +11,7 @@
 import { DEFAULT_PROMPTS } from "./prompts";
 import type {
   BillingSettings,
+  ChatList,
   ChatMessage,
   CurrentUser,
   Effort,
@@ -47,6 +48,7 @@ import type {
 export const keys = {
   me: "me",
   myUsage: "my-usage",
+  chats: "chats",
   tiers: "tiers",
   plans: "plans",
   studySets: "study-sets",
@@ -187,6 +189,11 @@ export interface SendMessageInput {
 
 /** Sends a message and returns the AI's reply. */
 export const sendMessage = (input: SendMessageInput) => call<ChatMessage>("POST", "/chat", input, true);
+
+/** The Chat page's saved conversations (kept 7 days) and how many the plan allows. */
+export const listChats = () => get<ChatList>("/chats");
+export const getChat = (id: string) => get<ChatMessage[]>(`/chats/${id}`);
+export const deleteChat = (id: string) => call<void>("DELETE", `/chats/${id}`);
 
 /* ---------- student: study sets ---------- */
 

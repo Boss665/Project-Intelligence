@@ -6,12 +6,14 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { APP_NAME, LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS, UPLOAD_FILE_TYPES } from "@/lib/config";
+import { CHAT_KEEP_DAYS, openChatsOf } from "@/lib/limits";
 import { PROMPT_BLOCKS } from "@/lib/prompts";
 import { cleanProfile } from "@/lib/profile";
 import { cleanQuestion, normaliseWorksheet } from "@/lib/worksheet";
 import type {
   BillingSettings,
   Card,
+  ChatList,
   ChatMessage,
   CurrentUser,
   Effort,
@@ -374,11 +376,34 @@ const getPlans: Handler = () => getSetting<Plan[]>("plans");
 interface SavedChat {
   id: string;
   mode: "chat" | "general";
+  /** First words of the first message, for the history list. */
+  title?: string;
+  updatedAt?: number;
   messages: Array<Pick<ChatMessage, "role" | "text">>;
 }
 
 /** How long a conversation is kept after its last message. */
-const CHAT_KEEP_MS = 7 * 86_400_000;
+const CHAT_KEEP_MS = CHAT_KEEP_DAYS * 86_400_000;
+
+/** The student's live (not yet expired) Chat page conversations, newest first. */
+function liveChats(userId: string) {
+  const cutoff = Date.now() - CHAT_KEEP_MS;
+  return listItems<SavedChat>(userId, "chat").filter((c) => c.mode === "general" && (c.updatedAt ?? 0) > cutoff);
+}
+
+const listChats: Handler = ({ user }) =>
+  ({
+    chats: liveChats(user.id).map((c) => ({ id: c.id, title: c.title ?? "Chat", updatedAt: c.updatedAt ?? 0 })),
+    limit: openChatsOf(planOf(user)),
+  }) satisfies ChatList;
+
+const getChat: Handler = ({ user, params }) => {
+  const saved = getItem<SavedChat>(user.id, "chat", params.id);
+  if (!saved || saved.mode !== "general" || (saved.updatedAt ?? 0) <= Date.now() - CHAT_KEEP_MS) throw new HttpError(404, "That chat has expired or was deleted.");
+  return saved.messages.map((m, i) => ({ id: `${saved.id}-${i}`, role: m.role, text: m.text, chatId: saved.id }) satisfies ChatMessage);
+};
+
+const deleteChat: Handler = ({ user, params }) => deleteItem(user.id, "chat", params.id);
 /** Most messages kept per conversation (the AI sees fewer: see MAX_HISTORY in ./ai.ts). */
 const MAX_SAVED_MESSAGES = 40;
 let chatsSweptAt = 0;
@@ -398,12 +423,19 @@ const chat: Handler = async ({ request, user }) => {
     db().prepare("DELETE FROM items WHERE kind = 'chat' AND updated_at < ?").run(Date.now() - CHAT_KEEP_MS);
   }
   const saved = typeof input.chatId === "string" ? getItem<SavedChat>(user.id, "chat", input.chatId) : undefined;
-  const conversation: SavedChat = saved?.mode === mode ? saved : { id: newId("c"), mode, messages: [] };
+  const expired = saved !== undefined && (saved.updatedAt ?? Date.now()) <= Date.now() - CHAT_KEEP_MS;
+  const existing = saved?.mode === mode && !expired ? saved : undefined;
+  // The Chat page keeps a history; a plan only holds so many conversations at once.
+  if (mode === "general" && !existing && liveChats(user.id).length >= openChatsOf(planOf(user))) {
+    throw new HttpError(409, "You've reached the most chats your plan keeps. Delete one from your chat history to start another.", "chat-limit");
+  }
+  const conversation: SavedChat = existing ?? { id: newId("c"), mode, title: message.replace(/\s+/g, " ").slice(0, 60), messages: [] };
   conversation.messages.push({ role: "user", text: message });
 
   const reply = await generate(user, { mode, tier, effort, messages: conversation.messages });
   conversation.messages.push({ role: "assistant", text: reply });
   conversation.messages = conversation.messages.slice(-MAX_SAVED_MESSAGES);
+  conversation.updatedAt = Date.now();
   saveItem(user.id, "chat", conversation);
   return { id: newId("m"), role: "assistant", text: reply, chatId: conversation.id } satisfies ChatMessage;
 };
@@ -1059,6 +1091,7 @@ const putPlans: Handler = async ({ request }) => {
       },
       tiers: TIER_IDS.filter((id) => Array.isArray(next.tiers) && next.tiers.includes(id)),
       tutoring: typeof next.tutoring === "boolean" ? next.tutoring : old.tutoring,
+      openChats: Math.min(50, Math.max(1, Math.floor(Number(next.openChats)) || openChatsOf(old))),
     };
   });
   setSetting("plans", plans);
@@ -1378,6 +1411,9 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/tiers", "active", getTiers],
   ["GET", "/plans", "active", getPlans],
   ["POST", "/chat", "student", chat],
+  ["GET", "/chats", "student", listChats],
+  ["GET", "/chats/:id", "student", getChat],
+  ["DELETE", "/chats/:id", "student", deleteChat],
   ["GET", "/study-sets", "student", listStudy],
   ["POST", "/study-sets", "student", createStudy],
   ["DELETE", "/study-sets/:id", "student", deleteStudy],

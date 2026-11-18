@@ -46,6 +46,21 @@ export interface Plan {
   tiers: TierId[];
   /** Whether the plan includes the Tutoring tool. */
   tutoring: boolean;
+  /** Most saved Chat conversations at once. Missing on older saved plans: DEFAULT_OPEN_CHATS then. */
+  openChats?: number;
+}
+
+/** A saved Chat conversation, as listed in the sidebar. */
+export interface ChatSummary {
+  id: string;
+  title: string;
+  updatedAt: number;
+}
+
+export interface ChatList {
+  chats: ChatSummary[];
+  /** How many the student's plan allows at once. */
+  limit: number;
 }
 
 export interface ChatMessage {

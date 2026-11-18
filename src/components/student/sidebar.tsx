@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   SquarePen,
+  Trash2,
   User,
   UserPen,
   UserX,
@@ -25,14 +26,14 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { Brand } from "@/components/brand";
 import { ProgressBar } from "@/components/ui/core";
-import { getMe, getMyUsage, go, keys, signOut } from "@/lib/api";
-import { formatReset } from "@/lib/limits";
-import { chatStore } from "@/lib/chat-store";
+import { deleteChat, getChat, getMe, getMyUsage, go, keys, listChats, signOut } from "@/lib/api";
+import { CHAT_KEEP_DAYS, formatReset } from "@/lib/limits";
+import { chatStore, generalChatStore, useChatMessages } from "@/lib/chat-store";
 import { cn } from "@/lib/cn";
 import { useMyPlan } from "@/lib/use-plan";
 import { DeleteAccountDialog } from "@/components/delete-account";
@@ -80,6 +81,7 @@ export function StudentSidebar() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(true);
   const { tutoring } = useMyPlan();
   // Tutoring isn't on every plan (not on Basic).
   const mainNav = MAIN_NAV.filter((item) => tutoring || item.href !== "/tutoring");
@@ -106,11 +108,21 @@ export function StudentSidebar() {
       </Link>
 
       <NavLink item={CHAT_ITEM} active={isActive(CHAT_ITEM.href)} onNavigate={closeMobile} />
+      <ChatHistory onNavigate={closeMobile} />
 
-      <span className={groupLabel}>Study tools</span>
-      {mainNav.map((item) => (
-        <NavLink key={item.href} item={item} active={isActive(item.href)} onNavigate={closeMobile} />
-      ))}
+      <button
+        type="button"
+        aria-expanded={toolsOpen}
+        onClick={() => setToolsOpen((o) => !o)}
+        className={cn(groupLabel, "flex w-full items-center justify-between rounded-lg text-left transition-colors hover:text-ink")}
+      >
+        <span>Study tools</span>
+        <ChevronDown size={14} className={cn("transition-transform", !toolsOpen && "-rotate-90")} aria-hidden="true" />
+      </button>
+      {toolsOpen &&
+        mainNav.map((item) => (
+          <NavLink key={item.href} item={item} active={isActive(item.href)} onNavigate={closeMobile} />
+        ))}
 
       <div aria-hidden="true" className="min-h-6 flex-1" />
 
@@ -263,6 +275,76 @@ function NavLink({ item, active, onNavigate }: { item: NavItem; active: boolean;
       <Icon size={18} className={active ? "text-accent" : "text-muted"} aria-hidden="true" />
       <span>{item.label}</span>
     </Link>
+  );
+}
+
+/** The Chat page's saved conversations: kept a week, and only so many at once on each plan. */
+function ChatHistory({ onNavigate }: { onNavigate: () => void }) {
+  const { data } = useSWR(keys.chats, listChats);
+  const { mutate } = useSWRConfig();
+  const router = useRouter();
+  // Re-draw when a chat starts or is loaded, so the open one stays highlighted.
+  useChatMessages(generalChatStore);
+  const [error, setError] = useState("");
+  const chats = data?.chats ?? [];
+  if (!data) return null;
+
+  async function open(id: string) {
+    setError("");
+    try {
+      generalChatStore.load(await getChat(id));
+      router.push("/chat");
+      onNavigate();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't open that chat.");
+      mutate(keys.chats);
+    }
+  }
+
+  async function remove(id: string) {
+    setError("");
+    try {
+      await deleteChat(id);
+      if (generalChatStore.chatId() === id) generalChatStore.clear();
+    } finally {
+      mutate(keys.chats);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-0.5 pb-1">
+      <span className="flex justify-between gap-2 px-3 pt-1 text-xs text-muted" title={`Chats are kept ${CHAT_KEEP_DAYS} days after the last message`}>
+        <span>Recent chats</span>
+        <span className="tabular-nums">
+          {chats.length} of {data.limit}
+        </span>
+      </span>
+      {chats.length === 0 && <span className="px-3 py-1 text-[13px] text-muted">Nothing saved yet</span>}
+      {chats.map((c) => (
+        <div key={c.id} className="group flex items-center rounded-xl hover:bg-hover">
+          <button
+            type="button"
+            onClick={() => open(c.id)}
+            className={cn(
+              "min-h-10 min-w-0 flex-1 truncate rounded-xl pr-1 pl-3 text-left text-sm text-ink/90 hover:text-ink",
+              generalChatStore.chatId() === c.id && "font-semibold text-ink"
+            )}
+          >
+            {c.title}
+          </button>
+          <button
+            type="button"
+            aria-label={`Delete chat: ${c.title}`}
+            title="Delete chat"
+            onClick={() => remove(c.id)}
+            className="flex size-10 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:text-ink md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+          >
+            <Trash2 size={15} aria-hidden="true" />
+          </button>
+        </div>
+      ))}
+      {error && <span className="px-3 text-[13px] text-danger">{error}</span>}
+    </div>
   );
 }
 

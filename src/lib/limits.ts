@@ -58,3 +58,15 @@ export function formatReset(resetsAt: number, now = Date.now()) {
     timeZone: "Asia/Singapore",
   });
 }
+
+/** Saved Chat conversations are kept this many days after their last message. */
+export const CHAT_KEEP_DAYS = 7;
+
+/** Most saved Chat conversations at once when a plan doesn't say. */
+export const DEFAULT_OPEN_CHATS = 3;
+
+/** A plan's cap on saved Chat conversations. */
+export function openChatsOf(plan: { openChats?: number } | undefined) {
+  const n = plan?.openChats;
+  return typeof n === "number" && Number.isFinite(n) && n >= 1 ? Math.floor(n) : DEFAULT_OPEN_CHATS;
+}

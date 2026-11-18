@@ -26,6 +26,12 @@ function createChatStore() {
       if (message.chatId) chatId = message.chatId;
       emit();
     },
+    /** Shows a saved conversation, e.g. one picked from the chat history. */
+    load(saved: ChatMessage[]) {
+      messages = saved;
+      chatId = saved.find((m) => m.chatId)?.chatId;
+      emit();
+    },
     clear() {
       messages = EMPTY;
       chatId = undefined;

@@ -26,7 +26,7 @@ import {
   savePlans,
   setPromoActive,
 } from "@/lib/api";
-import { LIMIT_WINDOWS, formatUnits, multiplierOf } from "@/lib/limits";
+import { DEFAULT_OPEN_CHATS, LIMIT_WINDOWS, formatUnits, multiplierOf } from "@/lib/limits";
 import type { Plan, TierId, TierSettings } from "@/lib/types";
 
 export function AdminPlansScreen() {
@@ -97,6 +97,14 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
             </Field>
             <Field label="Price per month" hint={plan.id === "trial" ? "The free trial isn't sold; leave this empty." : "What parents pay, e.g. S$5"}>
               <Input value={plan.price} onChange={(e) => update(plan.id, { price: e.target.value })} placeholder="S$0" />
+            </Field>
+            <Field label="Saved chats at once" hint="Chat conversations kept for 7 days. Starting another needs a delete first.">
+              <Input
+                inputMode="numeric"
+                value={plan.openChats ?? ""}
+                onChange={(e) => update(plan.id, { openChats: Number(e.target.value.replace(/[^\d]/g, "")) || undefined })}
+                placeholder={String(DEFAULT_OPEN_CHATS)}
+              />
             </Field>
             <div className="flex flex-col gap-1.5">
               <span className="text-[13px] text-muted">Usage limits, in tokens</span>

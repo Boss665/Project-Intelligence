@@ -168,6 +168,34 @@ test("chats are kept on the server: a history sent by the browser is ignored", a
   }
 });
 
+test("Chat history: listed, reopened, capped by plan, expires after 7 days", async () => {
+  const gateway = await fakeGateway();
+  try {
+    const cookie = cookieFor(addTrialStudent()); // the free trial keeps 2
+    const send = (text: string, chatId?: string) => api("POST", "chat", { cookie, json: { mode: "general", tier: "standard", text, chatId } });
+    const first = (await (await send("Plan my weekend")).json()) as { chatId: string };
+    await send("Plan my weekend more", first.chatId);
+    await send("Second chat");
+    assert.equal((await send("Third chat")).status, 409, "no room for a third on the trial");
+    assert.equal((await send("Still the first", first.chatId)).status, 200, "an existing chat keeps working");
+
+    const list = (await (await api("GET", "chats", { cookie })).json()) as { chats: Array<{ id: string; title: string }>; limit: number };
+    assert.equal(list.limit, 2);
+    assert.deepEqual(list.chats.map((c) => c.title).sort(), ["Plan my weekend", "Second chat"]);
+    const messages = (await (await api("GET", `chats/${first.chatId}`, { cookie })).json()) as Array<{ role: string }>;
+    assert.equal(messages.length, 6);
+
+    // Deleting one makes room; a chat idle for over 7 days is gone.
+    assert.equal((await api("DELETE", `chats/${first.chatId}`, { cookie })).status, 200);
+    assert.equal((await send("Third chat")).status, 200);
+    db().prepare("UPDATE items SET data = json_set(data, '$.updatedAt', ?) WHERE kind = 'chat'").run(Date.now() - 8 * DAY);
+    const after = (await (await api("GET", "chats", { cookie })).json()) as { chats: unknown[] };
+    assert.equal(after.chats.length, 0);
+  } finally {
+    gateway.close();
+  }
+});
+
 test("the app's rules are in every system prompt, whatever the admin's prompts say", () => {
   const prompt = buildSystemPrompt({ tier: "standard", mode: "chat", level: "Primary 5" }, { shared: "Be nice." });
   assert.ok(prompt.includes(GUARD));

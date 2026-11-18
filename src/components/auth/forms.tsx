@@ -77,13 +77,13 @@ export function SignInForm() {
 
   return (
     <Card>
-      <h1 className="font-display text-2xl font-semibold">{backup ? "Admin backup sign-in" : "Sign in"}</h1>
+      <h1 className="font-display text-2xl font-semibold">{backup ? "Recovery sign-in" : "Sign in"}</h1>
       <form onSubmit={submit} className="flex flex-col gap-4">
         <Field label="Email">
           <Input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
         {backup ? (
-          <Field label="Backup code" hint="The code made on the server for the admin account. Dashes are optional.">
+          <Field label="Recovery code" hint="Only for accounts that have one. Students and parents: ask the admin for help. Dashes are optional.">
             <Input
               autoComplete="off"
               spellCheck={false}
@@ -95,9 +95,14 @@ export function SignInForm() {
           </Field>
         ) : (
           <>
-            <Field label="Password">
-              <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-            </Field>
+            <div className="flex flex-col gap-1.5">
+              <Field label="Password">
+                <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+              </Field>
+              <button type="button" onClick={switchMode} className="w-fit self-end text-[13px] text-muted underline-offset-4 hover:text-ink hover:underline">
+                Forgot password?
+              </button>
+            </div>
             {askTotp && (
               <Field label="Code from your authenticator app" hint="Lost your phone? Ask the admin to turn off two-step sign-in for you.">
                 <Input
@@ -134,11 +139,6 @@ export function SignInForm() {
           </>
         )}
       </p>
-      {!backup && (
-        <button type="button" onClick={switchMode} className="w-fit text-[13px] text-muted underline-offset-4 hover:text-ink hover:underline">
-          Admin: use the backup code
-        </button>
-      )}
     </Card>
   );
 }

@@ -266,7 +266,7 @@ If the secret is ever leaked, use **Rotate secret key** on the widget in Cloudfl
 
 ### 9. Admin backup code (backup sign-in)
 
-The backup code is a second way into the admin account, for when the password or the phone with the authenticator app is lost: on the sign-in page, tap **Admin: use the backup code** and enter the admin email and the code. Only the code's hash is kept, in `web.env` on the server, so nobody can change it from the website, not even someone signed in as the admin. This makes a code, shows it once on screen, and saves its hash (it replaces any earlier one):
+The backup code is a second way into the admin account, for when the password or the phone with the authenticator app is lost: on the sign-in page, tap **Forgot password?** under the password box and enter the admin email and the code. Only the code's hash is kept, in `web.env` on the server, so nobody can change it from the website, not even someone signed in as the admin. This makes a code, shows it once on screen, and saves its hash (it replaces any earlier one):
 
 ```bash
 cd /opt/routing-stack
