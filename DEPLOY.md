@@ -212,7 +212,7 @@ When Worldbuilder or Tactical Simulator launch, they get their own subdomain (`w
 
 ### 7. Protect against floods (DDoS)
 
-The app limits how fast any one address or account can send requests (see `src/server/rate-limit.ts`): 300 a minute per address, 120 a minute per account, 20 AI requests and 10 uploads or downloads a minute per account. Anyone who goes over is asked to wait a moment. That stops one person or script hammering the app, but it can't stop a real flood: by the time a request reaches the app, it has already used the server's bandwidth. These two steps add protection in front of the app.
+The app limits how fast any one address or account can send requests (see `src/server/rate-limit.ts`): 300 a minute per address (kept high because a school or home network puts many students behind one address), 60 a minute per account, and 8 AI requests and 6 uploads or downloads a minute per account. Anyone who goes over is asked to wait a moment. That stops one person or script hammering the app, but it can't stop a real flood: by the time a request reaches the app, it has already used the server's bandwidth. These two steps add protection in front of the app.
 
 **a. Cap request size in Caddy.** New installs already have this from steps 5 and 6: 25 MB on `app.` (for uploads) and 1 MB on the main website (it takes no uploads). If your Caddyfile was made before these were added, run this once (each line changes nothing if its cap is already there):
 
