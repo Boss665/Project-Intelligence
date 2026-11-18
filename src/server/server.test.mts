@@ -445,3 +445,114 @@ test("an account is signed in on at most 3 devices; a 4th sign-in signs out the 
   const signedIn = await Promise.all(devices.map(async (cookie) => (await api("GET", "me", { cookie })).status === 200));
   assert.deepEqual(signedIn, [false, true, true, true]);
 });
+
+/* ---------- the Chat site: members, products and plans ---------- */
+
+function adminCookie() {
+  const admin = db().prepare("SELECT id FROM users WHERE role = 'admin'").get() as { id: string };
+  return cookieFor(admin.id);
+}
+
+test("a Chat site sign-up is a chat member: no level, approved by the admin, then a trial on the chat trial plan", async () => {
+  const billingBefore = getSetting<Record<string, unknown> | undefined>("billing");
+  try {
+    setSetting("billing", { ...billingBefore, chatTrialPlan: "basic" });
+    const signup = await api("POST", "auth/signup", { json: { name: "Ana", email: "ana@chat.test", password: "a-long-password", accountType: "member" } });
+    assert.equal(signup.status, 200);
+    const row = db().prepare("SELECT id, role, status, level FROM users WHERE email = 'ana@chat.test'").get() as { id: string; role: string; status: string; level: string };
+    assert.deepEqual([row.role, row.status, row.level], ["member", "waiting", ""]);
+
+    const pending = (await (await api("GET", "admin/pending", { cookie: adminCookie() })).json()) as Array<{ id: string; role: string }>;
+    assert.equal(pending.find((p) => p.id === row.id)?.role, "member");
+    assert.equal((await api("POST", `admin/pending/${row.id}/approve`, { cookie: adminCookie() })).status, 200);
+    const after = db().prepare("SELECT plan_id, trial_ends_at FROM users WHERE id = ?").get(row.id) as { plan_id: string; trial_ends_at: number };
+    assert.equal(after.plan_id, "basic");
+    assert.ok(after.trial_ends_at > Date.now());
+
+    const people = (await (await api("GET", "admin/students", { cookie: adminCookie() })).json()) as Array<{ id: string; role: string }>;
+    assert.equal(people.find((p) => p.id === row.id)?.role, "member", "chat members are listed with students");
+  } finally {
+    if (billingBefore) setSetting("billing", billingBefore);
+    else db().prepare("DELETE FROM settings WHERE key = 'billing'").run();
+  }
+});
+
+test("a plan covers Study, the Chat site or both, and the AI checks which", async () => {
+  const gateway = await fakeGateway();
+  const plansBefore = getSetting<Array<{ id: string; products?: string[] }>>("plans");
+  try {
+    const cookie = cookieFor(addTrialStudent());
+    const send = (mode: string) => api("POST", "chat", { cookie, json: { mode, tier: "standard", text: "Hi" } });
+    assert.equal((await send("general")).status, 200, "the default plans cover both");
+    assert.equal((await send("chat")).status, 200);
+
+    setSetting("plans", plansBefore.map((p) => (p.id === "trial" ? { ...p, products: ["study"] } : p)));
+    const refused = await send("general");
+    assert.equal(refused.status, 403);
+    assert.equal(((await refused.json()) as { code: string }).code, "no-product");
+    assert.equal((await send("chat")).status, 200, "Study still works");
+
+    setSetting("plans", plansBefore.map((p) => (p.id === "trial" ? { ...p, products: ["chat"] } : p)));
+    assert.equal((await send("chat")).status, 403, "Study is refused on a Chat-only plan");
+    assert.equal((await send("general")).status, 200);
+  } finally {
+    setSetting("plans", plansBefore);
+    gateway.close();
+  }
+});
+
+test("a chat member pays for themselves; the admin's confirmation adds the time", async () => {
+  const id = newId("u");
+  db()
+    .prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Kai', ?, 'x', 'member', 'active', ?)")
+    .run(id, `${id}@chat.test`, Date.now());
+  startTrial(id);
+  const cookie = cookieFor(id);
+
+  assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "trial" } })).status, 400, "free trials aren't sold");
+  const payment = (await (await api("POST", "billing/payments", { cookie, json: { planId: "pro" } })).json()) as { id: string; reference: string; parentName: string };
+  assert.match(payment.reference, /^NS-/);
+  assert.equal(payment.parentName, "themselves");
+  const mine = (await (await api("GET", "billing", { cookie })).json()) as { waiting: { id: string } | null };
+  assert.equal(mine.waiting?.id, payment.id);
+
+  assert.equal((await api("POST", `admin/payments/${payment.id}/confirm`, { cookie: adminCookie() })).status, 200);
+  const after = db().prepare("SELECT plan_id, paid_until FROM users WHERE id = ?").get(id) as { plan_id: string; paid_until: number };
+  assert.equal(after.plan_id, "pro");
+  assert.ok(after.paid_until > Date.now() + 29 * DAY);
+
+  // A student's plan is paid by a parent, not by the student.
+  assert.equal((await api("POST", "billing/payments", { cookie: cookieFor(addTrialStudent()), json: { planId: "pro" } })).status, 403);
+});
+
+test("the admin can add a Chat-only plan and remove it, but not a built-in plan or one in use", async () => {
+  const plansBefore = getSetting<Array<Record<string, unknown> & { id: string }>>("plans");
+  const cookie = adminCookie();
+  const save = (plans: unknown[]) => api("PUT", "admin/plans", { cookie, json: { plans } });
+  try {
+    const added = (await (await save([...plansBefore, { id: "new-1", name: "Chat Plus", price: "S$3", limits: { weekly: 1000 }, tiers: ["lite"], products: ["chat"] }])).json()) as Array<{ id: string; name: string; products: string[] }>;
+    const plus = added.find((p) => p.name === "Chat Plus");
+    assert.ok(plus && plus.id.startsWith("plan"), "a new plan gets its own id");
+    assert.deepEqual(plus.products, ["chat"]);
+
+    assert.equal((await save(added.filter((p) => p.id !== "basic"))).status, 400, "built-in plans stay");
+    assert.equal((await save(added.map((p) => (p.id === plus.id ? { ...p, products: [] } : p)))).status, 400, "a plan covers at least one product");
+
+    const member = addStudent();
+    db().prepare("UPDATE users SET plan_id = ? WHERE id = ?").run(plus.id, member);
+    assert.equal((await save(added.filter((p) => p.id !== plus.id))).status, 400, "someone is on it");
+    db().prepare("UPDATE users SET plan_id = 'basic' WHERE id = ?").run(member);
+    assert.equal((await save(added.filter((p) => p.id !== plus.id))).status, 200);
+    assert.ok(!getSetting<Array<{ id: string }>>("plans").some((p) => p.id === plus.id));
+  } finally {
+    setSetting("plans", plansBefore);
+  }
+});
+
+test("the Chat site has its own opening rules instead of Study's", () => {
+  const chat = buildSystemPrompt({ tier: "lite", mode: "general", level: "Not set" });
+  const study = buildSystemPrompt({ tier: "lite", mode: "chat", level: "Primary 5" });
+  assert.match(chat, /Nightfall Chat/);
+  assert.doesNotMatch(chat, /Nightfall Study/);
+  assert.match(study, /Nightfall Study/);
+});

@@ -7,6 +7,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { APP_NAME, LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS, UPLOAD_FILE_TYPES } from "@/lib/config";
 import { CHAT_KEEP_DAYS, openChatsOf } from "@/lib/limits";
+import { planIncludes } from "@/lib/products";
 import { PROMPT_BLOCKS } from "@/lib/prompts";
 import { cleanProfile } from "@/lib/profile";
 import { cleanQuestion, normaliseWorksheet } from "@/lib/worksheet";
@@ -24,10 +25,11 @@ import type {
   ParentAccount,
   PendingRequest,
   Plan,
-  PlanId,
   PromoCode,
   PromptBlock,
   PromptVersion,
+  Product,
+  ProductUsageRow,
   QuestionMix,
   Provider,
   ProviderDraft,
@@ -75,7 +77,7 @@ import {
   type UserRow,
 } from "./auth";
 import { decrypt, encrypt, hashPassword, newId, newToken, sha256, verifyPassword } from "./crypto";
-import { appOrigin, resetEmail, sendMail } from "./mail";
+import { appOrigin, chatOrigin, resetEmail, sendMail } from "./mail";
 import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, type StoredGateway } from "./db";
 import { extractText } from "./extract";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
@@ -91,8 +93,20 @@ interface Ctx {
 type Handler = (ctx: Ctx) => unknown | Promise<unknown>;
 
 const TIER_IDS: TierId[] = ["lite", "standard", "pro"];
-const PLAN_IDS: PlanId[] = ["trial", "basic", "pro", "max", "max5"];
 const BLOCKS: PromptBlock[] = PROMPT_BLOCKS;
+/** The plans the app ships with. They can be changed but not removed. */
+const BUILT_IN_PLANS = ["trial", "basic", "pro", "max", "max5"];
+
+/** The id of a saved plan, or a 400. */
+function planId(value: unknown, message = "Unknown plan.") {
+  return oneOf(value, getSetting<Plan[]>("plans").map((p) => p.id), message);
+}
+
+/** Plans given as free trials, which nobody buys. */
+function isTrialPlan(id: string) {
+  const settings = billing();
+  return id === "trial" || id === settings.trialPlan || id === settings.chatTrialPlan;
+}
 
 /* ---------- small helpers ---------- */
 
@@ -188,8 +202,9 @@ const signUp: Handler = async ({ request }) => {
   if (!name) throw new HttpError(400, "Enter your name.");
   if (!EMAIL.test(email)) throw new HttpError(400, "Enter a valid email address.");
   if (password.length < 8 || password.length > 200) throw new HttpError(400, "Use a password of at least 8 characters.");
-  const role = input.accountType === "parent" ? "parent" : "student";
-  const level = role === "parent" ? "" : text(input.level, 60);
+  // Sign-ups on the Chat site are chat members: no school level, and they pay for themselves.
+  const role = input.accountType === "parent" ? "parent" : input.accountType === "member" ? "member" : "student";
+  const level = role === "student" ? text(input.level, 60) : "";
   if (role === "student" && !LEVELS.includes(level)) throw new HttpError(400, "Pick your school level.");
 
   const ipKey = `signup:${clientIp(request)}`;
@@ -276,7 +291,9 @@ const forgotPassword: Handler = async ({ request }) => {
     db()
       .prepare("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
       .run(sha256(token), user.id, Date.now() + RESET_MINUTES * 60_000);
-    const mail = resetEmail(user.name, `${appOrigin()}/reset?token=${token}`);
+    // The link opens on the site the form was sent from, so it matches the site the person uses.
+    const origin = input.site === "chat" ? chatOrigin() : appOrigin();
+    const mail = resetEmail(user.name, `${origin}/reset?token=${token}`, input.site === "chat");
     // Not awaited: how long this takes mustn't tell anyone whether the address has an account.
     sendMail(user.email, mail.subject, mail.text).catch((e) => console.error("[mail] Couldn't send:", e instanceof Error ? e.message : e));
   }
@@ -445,7 +462,7 @@ interface SavedChat {
 /** How long a conversation is kept after its last message. */
 const CHAT_KEEP_MS = CHAT_KEEP_DAYS * 86_400_000;
 
-/** The student's live (not yet expired) Chat page conversations, newest first. */
+/** The live (not yet expired) Chat site conversations, newest first. */
 function liveChats(userId: string) {
   const cutoff = Date.now() - CHAT_KEEP_MS;
   return listItems<SavedChat>(userId, "chat").filter((c) => c.mode === "general" && (c.updatedAt ?? 0) > cutoff);
@@ -485,7 +502,7 @@ const chat: Handler = async ({ request, user }) => {
   const saved = typeof input.chatId === "string" ? getItem<SavedChat>(user.id, "chat", input.chatId) : undefined;
   const expired = saved !== undefined && (saved.updatedAt ?? Date.now()) <= Date.now() - CHAT_KEEP_MS;
   const existing = saved?.mode === mode && !expired ? saved : undefined;
-  // The Chat page keeps a history; a plan only holds so many conversations at once.
+  // The Chat site keeps a history; a plan only holds so many conversations at once.
   if (mode === "general" && !existing && liveChats(user.id).length >= openChatsOf(planOf(user))) {
     throw new HttpError(409, "You've reached the most chats your plan keeps. Delete one from your chat history to start another.", "chat-limit");
   }
@@ -837,28 +854,28 @@ const applyPromo: Handler = async ({ request, user }) => {
 
 const listPending: Handler = () =>
   (
-    db().prepare("SELECT * FROM users WHERE role IN ('student', 'parent') AND status = 'waiting' ORDER BY created_at").all() as unknown as UserRow[]
+    db().prepare("SELECT * FROM users WHERE role IN ('student', 'parent', 'member') AND status = 'waiting' ORDER BY created_at").all() as unknown as UserRow[]
   ).map(
     (u): PendingRequest => ({
       id: u.id,
       name: u.name,
       email: u.email,
       level: u.level,
-      role: u.role === "parent" ? "parent" : "student",
+      role: u.role === "parent" || u.role === "member" ? u.role : "student",
       requestedOn: formatDate(u.created_at),
     })
   );
 
 const approve: Handler = ({ params }) => {
   const result = db()
-    .prepare("UPDATE users SET status = 'active' WHERE id = ? AND role IN ('student', 'parent') AND status = 'waiting'")
+    .prepare("UPDATE users SET status = 'active' WHERE id = ? AND role IN ('student', 'parent', 'member') AND status = 'waiting'")
     .run(params.id);
   if (result.changes > 0) startTrial(params.id);
 };
 
-/** Removes a student or parent account and everything that belongs only to it. */
+/** Removes a student, chat member or parent account and everything that belongs only to it. */
 async function deleteAccount(id: string) {
-  const user = db().prepare("SELECT id, role FROM users WHERE id = ? AND role IN ('student', 'parent')").get(id) as
+  const user = db().prepare("SELECT id, role FROM users WHERE id = ? AND role IN ('student', 'parent', 'member')").get(id) as
     | { id: string; role: string }
     | undefined;
   if (!user) return;
@@ -886,10 +903,11 @@ const listStudents: Handler = () => {
     (db().prepare("SELECT id, email FROM users WHERE role = 'parent'").all() as Array<{ id: string; email: string }>).map((p) => [p.id, p.email])
   );
   return (
-    db().prepare("SELECT * FROM users WHERE role = 'student' AND status != 'waiting' ORDER BY created_at").all() as unknown as UserRow[]
+    db().prepare("SELECT * FROM users WHERE role IN ('student', 'member') AND status != 'waiting' ORDER BY created_at").all() as unknown as UserRow[]
   ).map(
     (u): Student => ({
       id: u.id,
+      role: u.role === "member" ? "member" : "student",
       name: u.name,
       email: u.email,
       planId: u.plan_id,
@@ -928,19 +946,19 @@ const patchStudent: Handler = async ({ request, params }) => {
   const input = await body(request);
   if (input.planId !== undefined) {
     db()
-      .prepare("UPDATE users SET plan_id = ? WHERE id = ? AND role = 'student'")
-      .run(oneOf(input.planId, PLAN_IDS, "Unknown plan."), params.id);
+      .prepare("UPDATE users SET plan_id = ? WHERE id = ? AND role IN ('student', 'member')")
+      .run(planId(input.planId), params.id);
   }
   if (input.status !== undefined) {
     const status = oneOf(input.status, ["active", "suspended"] as const, "Unknown status.");
     db()
-      .prepare("UPDATE users SET status = ? WHERE id = ? AND role IN ('student', 'parent') AND status != 'waiting'")
+      .prepare("UPDATE users SET status = ? WHERE id = ? AND role IN ('student', 'parent', 'member') AND status != 'waiting'")
       .run(status, params.id);
     if (status === "suspended") endAllSessions(params.id);
   }
   // For someone who lost their phone: they sign in with just their password again.
   if (input.twoFactor === false) {
-    db().prepare("UPDATE users SET totp_secret = '', totp_pending = '' WHERE id = ? AND role IN ('student', 'parent')").run(params.id);
+    db().prepare("UPDATE users SET totp_secret = '', totp_pending = '' WHERE id = ? AND role IN ('student', 'parent', 'member')").run(params.id);
   }
   if (input.addDays !== undefined) {
     const days = Math.round(Number(input.addDays));
@@ -1133,15 +1151,30 @@ const restorePrompt: Handler = ({ params, user }) => {
   return savePrompt(old.block, old.text, user.name);
 };
 
+/**
+ * Saves the whole plan list. Plans not in the list are removed (not the
+ * built-in ones, the trial plans, or one anybody is on); new ones get an id.
+ */
 const putPlans: Handler = async ({ request }) => {
   const input = await body(request);
   const incoming = (Array.isArray(input.plans) ? input.plans : []) as Plan[];
-  const plans = getSetting<Plan[]>("plans").map((old) => {
-    const next = incoming.find((p) => p?.id === old.id);
-    if (!next) return old;
+  const stored = getSetting<Plan[]>("plans");
+  for (const old of stored) {
+    if (incoming.some((p) => p?.id === old.id)) continue;
+    if (BUILT_IN_PLANS.includes(old.id)) throw new HttpError(400, `${old.name} comes with the app, so it can't be removed.`);
+    if (isTrialPlan(old.id)) throw new HttpError(400, `${old.name} is a free-trial plan. Choose another trial plan on Payments first.`);
+    if (db().prepare("SELECT 1 FROM users WHERE plan_id = ?").get(old.id)) {
+      throw new HttpError(400, `Some people are on ${old.name}. Move them to another plan under Users & access first.`);
+    }
+  }
+  if (incoming.length > 30) throw new HttpError(400, "That's too many plans.");
+  const plans = incoming.map((next): Plan => {
+    const old = stored.find((p) => p.id === next?.id);
+    const products = (["study", "chat"] as Product[]).filter((p) => Array.isArray(next?.products) && next.products.includes(p));
+    if (products.length === 0) throw new HttpError(400, `Pick Study, Chat or both for ${text(next?.name, 40) || "each plan"}.`);
     return {
-      id: old.id,
-      name: text(next.name, 40) || old.name,
+      id: old?.id ?? newId("plan"),
+      name: text(next.name, 40) || old?.name || "New plan",
       price: text(next.price, 40),
       limits: {
         fiveHour: limit(next.limits?.fiveHour),
@@ -1150,8 +1183,9 @@ const putPlans: Handler = async ({ request }) => {
         total: limit(next.limits?.total),
       },
       tiers: TIER_IDS.filter((id) => Array.isArray(next.tiers) && next.tiers.includes(id)),
-      tutoring: typeof next.tutoring === "boolean" ? next.tutoring : old.tutoring,
+      tutoring: typeof next.tutoring === "boolean" ? next.tutoring : (old?.tutoring ?? true),
       openChats: Math.min(50, Math.max(1, Math.floor(Number(next.openChats)) || openChatsOf(old))),
+      products,
     };
   });
   setSetting("plans", plans);
@@ -1239,10 +1273,10 @@ const getUsage: Handler = ({ url }) => {
       .all(since) as Array<{ name: string; requests: number; failed: number; cost: number }>
   ).map((r) => ({ ...r }));
 
-  const students = conn.prepare("SELECT id, name, plan_id, status FROM users WHERE role = 'student' AND status != 'waiting' ORDER BY name").all() as Array<{
+  const students = conn.prepare("SELECT id, name, plan_id, status FROM users WHERE role IN ('student', 'member') AND status != 'waiting' ORDER BY name").all() as Array<{
     id: string;
     name: string;
-    plan_id: PlanId;
+    plan_id: string;
     status: string;
   }>;
   const planRows = conn
@@ -1261,7 +1295,25 @@ const getUsage: Handler = ({ url }) => {
     };
   });
 
-  // Each student's usage right now against their plan's 5-hour, daily and weekly limits.
+  // The Chat site is the "general" mode; every other mode is Study.
+  const productRows = conn
+    .prepare(
+      "SELECT CASE mode WHEN 'general' THEN 'chat' ELSE 'study' END AS product, SUM(ok) AS messages, COUNT(DISTINCT CASE WHEN ok = 1 THEN user_id END) AS people, SUM(units) AS units, SUM(cost) AS cost FROM usage WHERE created_at >= ? GROUP BY product"
+    )
+    .all(since) as Array<{ product: Product; messages: number; people: number; units: number; cost: number }>;
+  const byProduct = (["study", "chat"] as Product[]).map((product): ProductUsageRow => {
+    const row = productRows.find((r) => r.product === product);
+    return {
+      product,
+      name: product === "chat" ? "Chat site" : "Study",
+      messages: row?.messages ?? 0,
+      people: row?.people ?? 0,
+      units: Math.round(row?.units ?? 0),
+      cost: row?.cost ?? 0,
+    };
+  });
+
+  // Each person's usage right now against their plan's 5-hour, daily and weekly limits.
   const byStudent = students.map((s) => {
     const plan = plans.find((p) => p.id === s.plan_id) ?? plans[0];
     return { id: s.id, name: s.name, plan: plan?.name ?? s.plan_id, windows: usageWindows(s.id, plan) };
@@ -1273,6 +1325,7 @@ const getUsage: Handler = ({ url }) => {
     activeStudents: students.filter((s) => s.status === "active").length,
     estimatedCost: byTier.reduce((sum, r) => sum + r.cost, 0),
     atCap: byStudent.filter((s) => s.windows.some((w) => w.limit > 0 && w.used >= w.limit)).length,
+    byProduct,
     byTier,
     byProvider,
     byPlan,
@@ -1385,7 +1438,7 @@ const requestPayment: Handler = async ({ request, user }) => {
   const input = await body(request);
   const child = ownChild(user, text(input.childId, 60));
   const plan = getSetting<Plan[]>("plans").find((p) => p.id === input.planId);
-  if (!plan || plan.id === "trial") throw new HttpError(400, "Pick a plan.");
+  if (!plan || isTrialPlan(plan.id) || !planIncludes(plan, "study")) throw new HttpError(400, "Pick a plan.");
   if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please ask the admin.");
   // One waiting payment per child: a new choice replaces the old one.
   db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(child.id);
@@ -1403,6 +1456,46 @@ const requestPayment: Handler = async ({ request, user }) => {
 
 const cancelPayment: Handler = ({ user, params }) => {
   db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ? AND parent_id = ? AND status = 'waiting'").run(params.id, user.id);
+};
+
+/* ---------- chat members: paying for themselves ---------- */
+
+function checkMember(user: UserRow) {
+  if (user.role !== "member") throw new HttpError(403, "Your plan is chosen and paid for by a parent on their Family page.", "not-member");
+}
+
+/** What a chat member needs on their Plans page: how to pay, and a payment waiting for the admin. */
+const myBilling: Handler = ({ user }) => {
+  const settings = billing();
+  return {
+    payNowName: settings.payNowName,
+    payNowNumber: settings.payNowNumber,
+    note: settings.note,
+    paidDays: settings.paidDays,
+    waiting: user.role === "member" ? (listPayments("p.child_id = ? AND p.status = 'waiting'", user.id)[0] ?? null) : null,
+  };
+};
+
+const payForSelf: Handler = async ({ request, user }) => {
+  checkMember(user);
+  const input = await body(request);
+  const plan = getSetting<Plan[]>("plans").find((p) => p.id === input.planId);
+  if (!plan || isTrialPlan(plan.id) || !planIncludes(plan, "chat")) throw new HttpError(400, "Pick a plan.");
+  if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please try again later.");
+  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(user.id);
+  const promo = unusedPromo(user.id);
+  const amount = promo ? `${discounted(plan.price, promo.discount_percent)} (${promo.discount_percent}% off with ${promo.code})` : plan.price;
+  const id = newId("pay");
+  db()
+    .prepare(
+      "INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, promo_code_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?)"
+    )
+    .run(id, user.id, user.id, plan.id, amount, newReference(), promo?.id ?? "", Date.now());
+  return listPayments("p.id = ?", id)[0];
+};
+
+const cancelOwnPayment: Handler = ({ user, params }) => {
+  db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ? AND child_id = ? AND parent_id = ? AND status = 'waiting'").run(params.id, user.id, user.id);
 };
 
 /* ---------- admin: payments and trials ---------- */
@@ -1442,7 +1535,8 @@ const putBilling: Handler = async ({ request }) => {
   };
   const settings: BillingSettings = {
     trialDays: days(input.trialDays, DEFAULT_BILLING.trialDays),
-    trialPlan: oneOf(input.trialPlan, PLAN_IDS, "Unknown trial plan."),
+    trialPlan: planId(input.trialPlan, "Unknown trial plan."),
+    chatTrialPlan: planId(input.chatTrialPlan ?? DEFAULT_BILLING.chatTrialPlan, "Unknown Chat site trial plan."),
     paidDays: Math.max(1, days(input.paidDays, DEFAULT_BILLING.paidDays)),
     payNowName: text(input.payNowName, 100),
     payNowNumber: text(input.payNowNumber, 40),
@@ -1497,6 +1591,10 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/family/link", "parent", linkChild],
   ["POST", "/family/payments", "parent", requestPayment],
   ["DELETE", "/family/payments/:id", "parent", cancelPayment],
+
+  ["GET", "/billing", "student", myBilling],
+  ["POST", "/billing/payments", "student", payForSelf],
+  ["DELETE", "/billing/payments/:id", "student", cancelOwnPayment],
 
   ["GET", "/admin/pending", "admin", listPending],
   ["POST", "/admin/pending/:id/approve", "admin", approve],

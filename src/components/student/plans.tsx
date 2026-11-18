@@ -7,11 +7,13 @@ import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, Stat
 import { Input } from "@/components/ui/form";
 import { accessLabel } from "@/lib/access";
 import { applyPromoCode, getMe, getPlans, getTierSettings, keys } from "@/lib/api";
+import { CHAT_NAME } from "@/lib/config";
+import { planIncludes } from "@/lib/products";
 import { cn } from "@/lib/cn";
 import type { CurrentUser, Plan, PromoResult } from "@/lib/types";
 
 /** "3x the usage of Basic", compared on the weekly limit with the plan before it. */
-function usageLine(plan: Plan, previous?: Plan) {
+export function usageLine(plan: Plan, previous?: Plan) {
   const mine = plan.limits.weekly;
   const theirs = previous?.limits.weekly ?? 0;
   if (!mine) return "No weekly usage limit";
@@ -25,8 +27,8 @@ export function PlansScreen() {
   const { data: me } = useSWR(keys.me, getMe);
   const { data: tierSettings } = useSWR(keys.tiers, getTierSettings);
 
-  // The free-trial plan isn't something a parent can buy.
-  const paid = plans?.filter((p) => p.id !== "trial") ?? [];
+  // Plans that cover Study and have a price: free trials aren't something a parent can buy.
+  const paid = plans?.filter((p) => p.price && planIncludes(p, "study")) ?? [];
   const tierName = (id: string) => tierSettings?.tiers.find((t) => t.id === id)?.name ?? id;
 
   return (
@@ -44,8 +46,9 @@ export function PlansScreen() {
             const features = [
               `${plan.tiers.map(tierName).join(", ")} AI`,
               usageLine(plan, paid[i - 1]),
-              "Chat, Study, Worksheets and Syllabus",
+              "Study, Worksheets and Syllabus",
               plan.tutoring === false ? "No Tutoring" : "Step-by-step Tutoring",
+              ...(planIncludes(plan, "chat") ? [`${CHAT_NAME} included`] : []),
             ];
             return (
               <Card key={plan.id} className={cn(!current && "border-line-strong/70")}>
@@ -112,7 +115,7 @@ function AccessCard({ me }: { me: CurrentUser }) {
   );
 }
 
-function PromoCard() {
+export function PromoCard() {
   const [code, setCode] = useState("");
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<PromoResult | null>(null);

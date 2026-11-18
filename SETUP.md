@@ -31,7 +31,7 @@ There are two kinds of account:
 
 Signing in lasts 30 days on each device, or until the person presses **Sign out** (the arrow next to their name at the bottom of the sidebar). Passwords are stored hashed: nobody, including you, can read them back.
 
-The admin panel has two locks. Opening any `/admin` page first asks for the Caddy gate password (user `admin`, set in [DEPLOY.md](DEPLOY.md#5-point-caddy-at-the-app)). Then the app checks you're signed in as the admin. Even if a student learns the gate password, the app still refuses them.
+The admin panel is at https://home.nightfall-lightspeedai.xyz (`/admin` on Study or the Chat site sends you there). It has two locks. Opening any `/admin` page first asks for the Caddy gate password (user `admin`, set in [DEPLOY.md](DEPLOY.md#5-point-caddy-at-the-app)). Then the app checks you're signed in as the admin. Even if a student learns the gate password, the app still refuses them.
 
 ## 1. Sign in as admin
 

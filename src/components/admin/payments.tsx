@@ -51,7 +51,7 @@ export function PaymentsScreen() {
     <Page wide>
       <PageHeader eyebrow="Admin"
         title="Payments"
-        description="Parents pay by PayNow with a reference code. Check it arrived in your bank app, then confirm it here to give the child their paid time."
+        description="Parents (for a child on Study) and chat members (for themselves, on the Chat site) pay by PayNow with a reference code. Check it arrived in your bank app, then confirm it here to add the paid time."
       />
 
       <Section title="Waiting to confirm" count={data?.waiting.length}>
@@ -71,7 +71,7 @@ export function PaymentsScreen() {
                     </span>
                   </span>
                 }
-                meta={`For ${p.childName} · from ${p.parentName} (${p.parentEmail}) · ${p.createdOn}`}
+                meta={`For ${p.childName} · from ${p.parentName}${p.parentName === "themselves" ? " (Chat site)" : ""}${p.parentEmail ? ` (${p.parentEmail})` : ""} · ${p.createdOn}`}
               >
                 <Button variant="primary" disabled={busyId === p.id} onClick={() => decide(p.id, confirmPayment)}>
                   Confirm
@@ -139,20 +139,20 @@ function BillingCard({ saved, plans }: { saved: BillingSettings; plans: Plan[] }
 
   return (
     <Card>
-      <CardTitle description="Parents see the PayNow details when they choose a plan. Trial changes apply to students approved from now on.">
+      <CardTitle description="Parents (on Study) and chat members (on the Chat site) see the PayNow details when they choose a plan. Trial changes apply to people approved from now on.">
         PayNow and free trial
       </CardTitle>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="PayNow UEN or mobile number">
           <Input value={form.payNowNumber} maxLength={40} placeholder="e.g. 9123 4567" onChange={(e) => set("payNowNumber", e.target.value)} />
         </Field>
-        <Field label="Name parents will see in their bank app">
+        <Field label="Name people will see in their bank app">
           <Input value={form.payNowName} maxLength={100} onChange={(e) => set("payNowName", e.target.value)} />
         </Field>
         <Field label="Free trial length (days)" hint="0 turns the trial off.">
           <Input type="number" min={0} max={366} value={form.trialDays} onChange={(e) => set("trialDays", Number(e.target.value))} />
         </Field>
-        <Field label="Plan during the trial">
+        <Field label="Trial plan for students (Study sign-ups)">
           <Select
             options={plans.map((p) => p.name)}
             value={plans.find((p) => p.id === form.trialPlan)?.name ?? ""}
@@ -162,10 +162,20 @@ function BillingCard({ saved, plans }: { saved: BillingSettings; plans: Plan[] }
             }}
           />
         </Field>
+        <Field label="Trial plan for chat members (Chat site sign-ups)" hint="Pick a plan that covers the Chat site.">
+          <Select
+            options={plans.map((p) => p.name)}
+            value={plans.find((p) => p.id === form.chatTrialPlan)?.name ?? ""}
+            onChange={(e) => {
+              const plan = plans.find((p) => p.name === e.target.value);
+              if (plan) set("chatTrialPlan", plan.id);
+            }}
+          />
+        </Field>
         <Field label="Days each confirmed payment adds">
           <Input type="number" min={1} max={366} value={form.paidDays} onChange={(e) => set("paidDays", Number(e.target.value))} />
         </Field>
-        <Field label="Note for parents">
+        <Field label="Note shown with the payment details">
           <Input value={form.note} maxLength={300} onChange={(e) => set("note", e.target.value)} />
         </Field>
       </div>

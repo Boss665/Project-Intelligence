@@ -1,13 +1,14 @@
 /**
- * Free trials and parent payments.
+ * Free trials and payments.
  *
- * Each student gets one free trial (BillingSettings.trialDays on the trial
- * plan), starting when an admin approves them or a parent creates their
- * account. After it ends the AI is locked until a parent pays: the parent
- * picks a plan on the Family page, pays by PayNow with a reference code and
- * taps "I've paid"; an admin confirms it on the Payments screen, which adds
- * BillingSettings.paidDays to the child's access. Admins and parents aren't
- * billed.
+ * Each student or chat member gets one free trial (BillingSettings.trialDays,
+ * on trialPlan for students and chatTrialPlan for chat members), starting
+ * when an admin approves them or a parent creates their account. After it
+ * ends the AI is locked until someone pays: a parent for a student (on the
+ * Family page), a chat member for themselves (on the Chat site's Plans
+ * page). They pay by PayNow with a reference code; an admin confirms it on
+ * the Payments screen, which adds BillingSettings.paidDays. Admins and
+ * parents aren't billed.
  */
 import { randomInt } from "node:crypto";
 import type { AccessInfo, BillingSettings, Payment, PaymentStatus, Plan, PlanId } from "@/lib/types";
@@ -20,6 +21,7 @@ const DAY_MS = 86_400_000;
 export const DEFAULT_BILLING: BillingSettings = {
   trialDays: 3,
   trialPlan: "trial",
+  chatTrialPlan: "trial",
   paidDays: 30,
   payNowName: "",
   payNowNumber: "",
@@ -30,9 +32,14 @@ export function billing(): BillingSettings {
   return { ...DEFAULT_BILLING, ...getSetting<Partial<BillingSettings>>("billing") };
 }
 
+/** Students and chat members are billed; admins and parents aren't. */
+export function isBilled(role: string) {
+  return role === "student" || role === "member";
+}
+
 /** Where a user stands: on a trial, paid up, ended, or not billed at all. */
 export function accessOf(user: Pick<UserRow, "role" | "trial_ends_at" | "paid_until">, now = Date.now()): AccessInfo {
-  if (user.role !== "student") return { kind: "staff", until: null };
+  if (!isBilled(user.role)) return { kind: "staff", until: null };
   if (user.paid_until > now) return { kind: "paid", until: user.paid_until };
   if (user.trial_ends_at > now) return { kind: "trial", until: user.trial_ends_at };
   return { kind: "ended", until: null };
@@ -42,26 +49,30 @@ export function accessOf(user: Pick<UserRow, "role" | "trial_ends_at" | "paid_un
 export function checkAccess(user: UserRow) {
   if (user.role === "parent") throw new HttpError(403, "Parent accounts can't use the study tools. Sign in as your child instead.", "not-student");
   if (accessOf(user).kind !== "ended") return;
+  if (user.role === "member") {
+    throw new HttpError(402, user.paid_until ? "Your plan has ended. Renew it on the Plans page." : "Your free trial has ended. Choose a plan on the Plans page.", "no-access");
+  }
   const message = user.trial_ends_at
     ? "Your free trial has ended. Ask a parent to choose a plan for you on their Family page."
     : "Your plan has ended. Ask a parent to renew it on their Family page.";
   throw new HttpError(402, message, "no-access");
 }
 
-/** Starts a student's free trial, once. Does nothing if they've had one or have paid. */
+/** Starts a student's or chat member's free trial, once. Does nothing if they've had one or have paid. */
 export function startTrial(userId: string, now = Date.now()) {
   const settings = billing();
-  db()
-    .prepare("UPDATE users SET trial_ends_at = ?, plan_id = ? WHERE id = ? AND role = 'student' AND trial_ends_at = 0 AND paid_until = 0")
-    .run(now + settings.trialDays * DAY_MS, settings.trialPlan, userId);
+  const ends = now + settings.trialDays * DAY_MS;
+  const update = "UPDATE users SET trial_ends_at = ?, plan_id = ? WHERE id = ? AND role = ? AND trial_ends_at = 0 AND paid_until = 0";
+  db().prepare(update).run(ends, settings.trialPlan, userId, "student");
+  db().prepare(update).run(ends, settings.chatTrialPlan, userId, "member");
 }
 
-/** Adds paid days to a student, counting from whenever their current access ends. */
+/** Adds paid days to a student or chat member, counting from whenever their current access ends. */
 export function addPaidDays(userId: string, days: number, planId?: PlanId, now = Date.now()) {
-  const user = db().prepare("SELECT trial_ends_at, paid_until FROM users WHERE id = ? AND role = 'student'").get(userId) as
+  const user = db().prepare("SELECT trial_ends_at, paid_until FROM users WHERE id = ? AND role IN ('student', 'member')").get(userId) as
     | Pick<UserRow, "trial_ends_at" | "paid_until">
     | undefined;
-  if (!user) throw new HttpError(404, "Student not found.");
+  if (!user) throw new HttpError(404, "Account not found.");
   const from = Math.max(now, user.paid_until, user.trial_ends_at);
   const until = from + days * DAY_MS;
   if (planId) db().prepare("UPDATE users SET paid_until = ?, plan_id = ? WHERE id = ?").run(until, planId, userId);
@@ -121,8 +132,9 @@ function toPayment(row: JoinedPayment): Payment {
     id: row.id,
     reference: row.reference,
     childId: row.child_id,
-    childName: row.child_name ?? "Removed student",
-    parentName: row.parent_name ?? "Removed parent",
+    childName: row.child_name ?? "Removed account",
+    // A chat member pays for themselves: the payer is the same account.
+    parentName: row.parent_id === row.child_id ? "themselves" : (row.parent_name ?? "Removed parent"),
     parentEmail: row.parent_email ?? "",
     planId: row.plan_id,
     planName: plan?.name ?? row.plan_id,

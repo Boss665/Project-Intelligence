@@ -158,12 +158,14 @@ const scaled = (times: number) => ({
   weekly: BASIC_LIMITS.weekly * times,
   total: 0,
 });
+/** Every plan covers Study and the Chat site to start with (one unified plan); the admin can split them. */
+const BOTH: Plan["products"] = ["study", "chat"];
 export const DEFAULT_PLANS: Plan[] = [
-  { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 50_000 }, tiers: ["lite", "standard"], tutoring: true, openChats: 2 },
-  { id: "basic", name: "Basic", price: "S$4.50", limits: scaled(1), tiers: ["lite", "standard"], tutoring: false, openChats: 3 },
-  { id: "pro", name: "Pro", price: "S$10", limits: scaled(3), tiers: ["lite", "standard", "pro"], tutoring: true, openChats: 5 },
-  { id: "max", name: "Max (x3)", price: "S$25", limits: scaled(9), tiers: ["lite", "standard", "pro"], tutoring: true, openChats: 8 },
-  { id: "max5", name: "Max (x5)", price: "S$40", limits: scaled(15), tiers: ["lite", "standard", "pro"], tutoring: true, openChats: 10 },
+  { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 50_000 }, tiers: ["lite", "standard"], tutoring: true, openChats: 2, products: BOTH },
+  { id: "basic", name: "Basic", price: "S$4.50", limits: scaled(1), tiers: ["lite", "standard"], tutoring: false, openChats: 3, products: BOTH },
+  { id: "pro", name: "Pro", price: "S$10", limits: scaled(3), tiers: ["lite", "standard", "pro"], tutoring: true, openChats: 5, products: BOTH },
+  { id: "max", name: "Max (x3)", price: "S$25", limits: scaled(9), tiers: ["lite", "standard", "pro"], tutoring: true, openChats: 8, products: BOTH },
+  { id: "max5", name: "Max (x5)", price: "S$40", limits: scaled(15), tiers: ["lite", "standard", "pro"], tutoring: true, openChats: 10, products: BOTH },
 ];
 
 /** SHA-256 of the earlier, longer default prompts, so untouched ones can be swapped for the shorter text. */

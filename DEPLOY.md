@@ -95,7 +95,7 @@ The build takes a few minutes. `docker compose ps web` should say **(healthy)** 
 
 Open https://app.nightfall-lightspeedai.xyz. You'll now see a **Sign in** page instead of the app. Sign in with the admin email and password from step 2, then carry on with [SETUP.md](SETUP.md).
 
-Your Caddyfile still asks for the old `/admin` password (user `admin`) in front of the admin panel. Keep it: it's a second lock on top of the app's own admin sign-in.
+Your Caddyfile still asks for the old `/admin` password (user `admin`) in front of the admin panel. Keep it: it's a second lock on top of the app's own admin sign-in. (The admin panel now lives on `home.`; [step 6c](#6c-put-the-admin-panel-on-home) moves this gate there.)
 
 ---
 
@@ -210,6 +210,57 @@ Caddy gets the HTTPS certificates for the new names by itself on the first visit
 
 When Worldbuilder or Tactical Simulator launch, they get their own subdomain (`worldbuilder.`, `tactical.`) and their own Caddy block.
 
+### 6b. Put the Chat site on `chat.`
+
+The same app also serves Nightfall Chat, the everyday-chat site, at `https://chat.nightfall-lightspeedai.xyz`. It shares the database, accounts and plans with Study; the old Chat page on `app.` (`/chat`) now sends people there.
+
+1. At your domain registrar (or in Cloudflare, if it's in front), add a DNS **A** record for `chat` pointing to `213.35.114.162`. Behind Cloudflare, turn its orange cloud on, like `app.`. Check it arrived with `getent hosts chat.nightfall-lightspeedai.xyz`.
+2. Add the site to the Caddyfile (only added once), check it and restart Caddy. If you did [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls), copy the `tls { client_auth … }` part from the `app.` block into this one too:
+
+```bash
+cd /opt/routing-stack
+grep -q '^chat\.nightfall-lightspeedai\.xyz' Caddyfile || printf '\nchat.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 1MB\n\t}\n\treverse_proxy web:3000\n}\n' >> Caddyfile
+docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose restart caddy
+```
+
+3. Turnstile needs nothing new if its widget lists `nightfall-lightspeedai.xyz`: a hostname there covers its subdomains too, `chat.` included. (Only if the bot check on the Chat site's sign-in shows an error, add `chat.nightfall-lightspeedai.xyz` under **Turnstile → your widget → Hostname management**.)
+
+Open https://chat.nightfall-lightspeedai.xyz: you should see the **Nightfall Chat** sign-in. Each site has its own sign-in (the same email and password work on both).
+
+To try the Chat site on your own computer, open http://chat.localhost:3000 (browsers send `*.localhost` to your computer).
+
+### 6c. Put the admin panel on `home.`
+
+The admin panel for every product (Study and the Chat site) lives at `https://home.nightfall-lightspeedai.xyz`. `/admin` on `app.` or `chat.` sends you there, and so does the admin's recovery sign-in (`/login/recovery`). Any other page on `home.` goes to Study.
+
+1. Add a DNS **A** record for `home` pointing to `213.35.114.162` (orange cloud on, if Cloudflare is in front). Check it with `getent hosts home.nightfall-lightspeedai.xyz`.
+2. Add the `home.` block to the Caddyfile, with the same `/admin` gate password as `app.`, then take the gate off `app.` (its `/admin` only redirects now, so the gate there would just ask twice). This keeps a copy first and changes nothing if run again:
+
+```bash
+cd /opt/routing-stack
+cp Caddyfile Caddyfile.before-home
+HASH=$(awk '/basic_auth \/admin\*/{getline; print $2; exit}' Caddyfile)
+echo "${HASH:0:4}"
+```
+
+The last line should print `$2a$` (the gate's hash, copied from the `app.` block). If it prints nothing, make a new one with the two `read`/`HASH=` lines from [step 5](#5-point-caddy-at-the-app). Then:
+
+```bash
+grep -q '^home\.nightfall-lightspeedai\.xyz' Caddyfile || printf '\nhome.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 25MB\n\t}\n\tbasic_auth /admin* {\n\t\tadmin %s\n\t}\n\treverse_proxy web:3000\n}\n' "$HASH" >> Caddyfile
+sed -i '/^app\.nightfall-lightspeedai\.xyz {/,/^}/{/^\tbasic_auth \/admin\* {/,/^\t}/d}' Caddyfile
+docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose restart caddy
+```
+
+If you did [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls), copy the `tls { client_auth … }` part from the `app.` block into the `home.` (and `chat.`) blocks too. To undo: `cp Caddyfile.before-home Caddyfile && docker compose restart caddy`.
+
+3. Turnstile: as for `chat.`, `nightfall-lightspeedai.xyz` in the widget's hostnames covers `home.` too.
+
+Open https://home.nightfall-lightspeedai.xyz: the browser asks for the gate (user `admin`), then the app's sign-in. Sign in as the admin; you land on Users & access. Each site has its own sign-in, so you sign in on `home.` once even if you're signed in on `app.`.
+
+**Until `home.` works**, `/admin` on `app.` sends you to an address that doesn't answer yet. To keep the admin panel on `app.` for now, add `ADMIN_HOSTS=` (empty) to `web.env` and run `docker compose up -d web`; take the line out once `home.` is ready.
+
 ### 7. Protect against floods (DDoS)
 
 The app limits how fast any one address or account can send requests (see `src/server/rate-limit.ts`): 300 a minute per address (kept high because a school or home network puts many students behind one address), 60 a minute per account, and 8 AI requests and 6 uploads or downloads a minute per account. Anyone who goes over is asked to wait a moment. That stops one person or script hammering the app, but it can't stop a real flood: by the time a request reaches the app, it has already used the server's bandwidth. These two steps add protection in front of the app.
@@ -260,13 +311,13 @@ echo "TURNSTILE_SECRET_KEY=$TS" >> /opt/routing-stack/web.env; unset TS
 cd /opt/routing-stack && docker compose up -d web
 ```
 
-Then check, in the Cloudflare dashboard under **Turnstile → your widget → Hostname management**, that `app.nightfall-lightspeedai.xyz` is listed, or the widget shows an error on the live site. To try it on your own computer, add `localhost` there too, or use Cloudflare's test keys: site key `1x00000000000000000000AA` (in `NEXT_PUBLIC_TURNSTILE_SITE_KEY`) with secret `1x0000000000000000000000000000000AA`, which always pass.
+Then check, in the Cloudflare dashboard under **Turnstile → your widget → Hostname management**, that `nightfall-lightspeedai.xyz` is listed (it covers `app.`, `chat.` and `home.` too), or the widget shows an error on the live site. To try it on your own computer, add `localhost` there too, or use Cloudflare's test keys: site key `1x00000000000000000000AA` (in `NEXT_PUBLIC_TURNSTILE_SITE_KEY`) with secret `1x0000000000000000000000000000000AA`, which always pass.
 
 If the secret is ever leaked, use **Rotate secret key** on the widget in Cloudflare and update `web.env` the same way.
 
 ### 9. Admin backup code (backup sign-in)
 
-The backup code is a second way into the admin account, for when the password or the phone with the authenticator app is lost: on the sign-in page, open `/login/recovery` (for example https://app.nightfall-lightspeedai.xyz/login/recovery; nothing links to it) and enter the admin email and the code. Only the code's hash is kept, in `web.env` on the server, so nobody can change it from the website, not even someone signed in as the admin. This makes a code, shows it once on screen, and saves its hash (it replaces any earlier one):
+The backup code is a second way into the admin account, for when the password or the phone with the authenticator app is lost: on the sign-in page, open `/login/recovery` (https://home.nightfall-lightspeedai.xyz/login/recovery; nothing links to it) and enter the admin email and the code. Only the code's hash is kept, in `web.env` on the server, so nobody can change it from the website, not even someone signed in as the admin. This makes a code, shows it once on screen, and saves its hash (it replaces any earlier one):
 
 ```bash
 cd /opt/routing-stack
@@ -360,6 +411,10 @@ cd /opt/routing-stack && docker compose up -d web
 | `RESEND_API_KEY` | The API key from [Resend](https://resend.com) (starts with `re_`), used to email password-reset links. Without it, "Forgot password?" says it sent an email but nothing goes out (see [password-reset email](#password-reset-email)). |
 | `MAIL_FROM` | Who reset emails come from, on a domain you verified in Resend, e.g. `Nightfall Study <no-reply@nightfall-lightspeedai.xyz>`. |
 | `APP_ORIGIN` | Optional. The app's public address, used for the link in reset emails. Defaults to `https://app.nightfall-lightspeedai.xyz`. |
+| `CHAT_ORIGIN` | Optional. The Chat site's public address, used for reset links asked for there and for Study's old `/chat` link. Defaults to `https://chat.nightfall-lightspeedai.xyz`. |
+| `CHAT_HOSTS` | Optional. Hosts that show the Chat site, comma-separated. Defaults to `chat.nightfall-lightspeedai.xyz,chat.localhost`. |
+| `ADMIN_HOSTS` | Optional. Hosts that show the admin panel, comma-separated. Defaults to `home.nightfall-lightspeedai.xyz,home.localhost`. Set it empty (`ADMIN_HOSTS=`) to serve the admin panel on every host, as before (see [step 6c](#6c-put-the-admin-panel-on-home)). |
+| `ADMIN_ORIGIN` | Optional. Where `/admin` on the other sites is sent. Defaults to `https://home.nightfall-lightspeedai.xyz`. |
 | `APP_SECRET` | Optional. The secret that encrypts saved API keys. Leave it out and the app makes one and keeps it in the data volume, which is the simplest choice. |
 | `TURNSTILE_SECRET_KEY` | The Cloudflare Turnstile **secret** key, which checks that sign-ins and sign-ups come from a person, not a bot (see [Turnstile](#turnstile-bot-check-on-sign-in-and-sign-up)). Without it the check is skipped. |
 | `CLIENT_IP_HEADER` | Optional. Where to read a visitor's real address for rate limits. Leave it out behind Caddy alone; set it to `cf-connecting-ip` behind Cloudflare (see [step 7](#7-protect-against-floods-ddos)). |

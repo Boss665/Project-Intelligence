@@ -1,6 +1,6 @@
 # Nightfall Study
 
-A student AI study app for Singapore, primary to JC: a chat home screen, Study, Worksheets, Tutoring, Syllabus and Plans for students, and an admin panel for access, providers and API keys, AI tiers, system prompts, plans and usage.
+A student AI study app for Singapore, primary to JC: a chat home screen, Study, Worksheets, Tutoring, Syllabus and Plans for students; **Nightfall Chat**, an everyday-chat site on its own subdomain; and one admin panel for both, covering access, providers and API keys, AI tiers, system prompts, plans and usage.
 
 The app has its own server built in: sign-up with admin approval, a database, and the calls to your AI gateway. Nothing is sample data any more.
 
@@ -48,17 +48,36 @@ Other commands:
 | `/worksheets` | Make practice sheets by subject, level and topic (mixed MCQ, short-answer, structured and open-ended questions), downloadable as PDF or Word with working space and an optional answer key |
 | `/tutoring` | Step-by-step tutoring sessions |
 | `/syllabus` | The student's syllabus documents. Students email them in; the admin adds them from Users & access |
-| `/chat` | Everyday chat about anything, not just schoolwork |
+| `/chat` | Moved: sends people to the Chat site |
 | `/contact` | Support email and beta notes |
 | `/plans` | Plans, the student's trial or paid status, their parent link code, and a promo code box |
 | `/family` | Parents: add or link children, see their trial and usage, choose and pay for plans |
-| `/admin/users` | Approve sign-ups; change plans; suspend or remove students |
+| `/admin/users` | Approve sign-ups from both sites; change plans; suspend or remove students and chat members |
 | `/admin/providers` | Gateway address and key; providers, their order and API keys |
 | `/admin/tiers` | Model, reply length, prices and plan access for each AI tier |
 | `/admin/prompts` | Edit the shared rules, each tier's prompt and the Primary Study / Worksheets / Tutoring prompts, with version history |
-| `/admin/plans` | Plan prices, 5-hour/daily/weekly usage limits and included tiers; promo codes |
+| `/admin/plans` | Which products each plan covers (Study, Chat or both), prices, 5-hour/daily/weekly usage limits and included tiers; add or remove plans; promo codes |
 | `/admin/payments` | Confirm parents' PayNow payments; PayNow details and free-trial settings |
 | `/admin/usage` | Usage and estimated cost by tier, provider, plan and student; spend limit |
+
+## The Chat site
+
+Nightfall Chat lives at `chat.nightfall-lightspeedai.xyz` and is served by this same app (locally: http://chat.localhost:3000). Its pages are in `src/app/chat-app`; `src/proxy.ts` shows them at the site's own paths (`/` is the chat, `/plans` its plans, `/login` its sign-in) and sends Study pages back to `app.`.
+
+## The admin panel
+
+One admin panel covers Study and the Chat site, at `home.nightfall-lightspeedai.xyz`. `src/proxy.ts` sends `/admin` (and the admin's `/login/recovery`) there from the other sites, and any other page on `home.` to Study. On your own computer the panel works at http://localhost:3000/admin as before (or http://home.localhost:3000). Set `ADMIN_HOSTS` empty to serve it on every host again.
+
+| Address (on `chat.`) | Screen |
+| --- | --- |
+| `/login`, `/signup`, `/forgot`, `/reset`, `/pending` | Sign in, or ask for an account |
+| `/` | Everyday chat, with a history of recent chats (kept 7 days; how many depends on the plan) |
+| `/plans` | Chat members choose a plan and pay by PayNow; students see the plan a parent pays for |
+
+- **Accounts.** One account works on both sites, with a separate sign-in on each. People who sign up on the Chat site are **chat members** (no school level; they pay for themselves). Students and parents still sign up on Study. Every sign-up waits for the admin under Users & access.
+- **Plans.** Each plan covers Study, the Chat site or both (`products` on the plan; set on Plans & limits). The plans the app ships with cover both, so one plan works everywhere; to sell them separately, switch a plan to one product, or add new plans that cover only one. Usage limits are shared: one plan, one set of limits across both sites. Chat members start on the **chat trial plan** (Payments screen); students on the student trial plan.
+- **Prompts.** The Chat site starts with its own rules (`chat_shared`, "Chat site · Rules" on System prompts) instead of Study's shared rules, then the everyday-chat block.
+- **Study's Chat page** (`/chat`) now redirects to the Chat site. Chats saved there show up in the Chat site's history. The study-help chat on Study's home screen stays.
 
 ## Where things live
 
@@ -89,17 +108,20 @@ src/
     db.ts               The database (SQLite) and its tables
     crypto.ts           Password hashing and API key encryption
     extract.ts          Reads text from uploaded PDF, Word and text files
+  app/chat-app/         The Chat site (chat. subdomain), shown at its own paths by proxy.ts
+  components/chat-site/ The Chat site's Plans page
+  lib/products.ts       Which product (Study or Chat) a request is for, and whether a plan covers it
   app/site/             The main website (products page)
   components/site/      The website's starfield, product art, chat preview and motion
   lib/motion.ts         GSAP, registered once (use it inside useGSAP only)
-  proxy.ts              Shows the website on the main domain; sends signed-out visitors to /login
+  proxy.ts              Shows the website on the main domain and the Chat site on chat.; sends signed-out visitors to /login
 ```
 
 To rename the app, change `APP_NAME` in `src/lib/config.ts`. To change colours, edit the tokens at the top of `src/app/globals.css`. [DESIGN.md](DESIGN.md) explains the look (a night sky, moonlight silver and one lamplight-gold signal) and when to use each colour.
 
 ## Main website
 
-The same app also serves the main website for `nightfall-lightspeedai.xyz`. It shows every Nightfall product: Study (live, at `app.`), and Worldbuilder and Tactical Simulator (coming soon, planned at `worldbuilder.` and `tactical.`).
+The same app also serves the main website for `nightfall-lightspeedai.xyz`. It shows every Nightfall product: Study (live, at `app.`), Chat (live, at `chat.`), and Worldbuilder and Tactical Simulator (coming soon, planned at `worldbuilder.` and `tactical.`).
 
 - `src/proxy.ts` checks the address each visitor asked for. On the main domain (and `www.`), `/` shows the website from `src/app/site`; any other path is sent to the same path on `app.`, so an old link such as `/login` still works.
 - On any other address, the website is at `/site`. Locally, open http://localhost:3000/site.
@@ -132,6 +154,10 @@ Settings the server reads:
 | `APP_TIMEZONE` | Time zone for "today", the daily and weekly limits (default `Asia/Singapore`) |
 | `SITE_HOSTS` | Hosts that show the main website (default the main domain and its `www.`) |
 | `APP_ORIGIN` | Where the main website sends app paths (default `https://app.` + the main domain) |
+| `CHAT_HOSTS` | Hosts that show the Chat site (default `chat.` + the main domain, and `chat.localhost`) |
+| `ADMIN_HOSTS` | Hosts that show the admin panel (default `home.` + the main domain, and `home.localhost`); empty serves it everywhere |
+| `ADMIN_ORIGIN` | Where `/admin` on the other sites is sent (default `https://home.` + the main domain) |
+| `CHAT_ORIGIN` | The Chat site's address, for Study's old `/chat` link and reset emails asked for there (default `https://chat.` + the main domain) |
 
 ### The AI's system prompt
 

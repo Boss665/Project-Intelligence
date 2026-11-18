@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import {
@@ -27,7 +27,18 @@ import {
   setPromoActive,
 } from "@/lib/api";
 import { DEFAULT_OPEN_CHATS, LIMIT_WINDOWS, formatUnits, multiplierOf } from "@/lib/limits";
-import type { Plan, TierId, TierSettings } from "@/lib/types";
+import { PRODUCTS, productsOf } from "@/lib/products";
+import type { Plan, Product, TierId, TierSettings } from "@/lib/types";
+
+/** The plans the app ships with: they can be changed but not removed. */
+const BUILT_IN = ["trial", "basic", "pro", "max", "max5"];
+
+/** "Study + Chat", "Chat only", "Study only". */
+function coverLabel(plan: Plan) {
+  const list = productsOf(plan);
+  if (list.length === 2) return "Study + Chat";
+  return list[0] === "chat" ? "Chat only" : "Study only";
+}
 
 export function AdminPlansScreen() {
   const plans = useSWR(keys.plans, getPlans);
@@ -37,7 +48,7 @@ export function AdminPlansScreen() {
     <Page wide>
       <PageHeader eyebrow="Admin"
         title="Plans & limits"
-        description="Set what each plan costs, which AI tiers it includes and how much it can use. Leave a limit empty for no limit."
+        description="Set what each plan costs, which products it covers (Study, the Chat site or both), which AI tiers it includes and how much it can use. Leave a limit empty for no limit."
       />
       {tiers.data && <MultiplierNote tierSettings={tiers.data} />}
       {plans.error && <ErrorNote>Couldn&apos;t load plans.</ErrorNote>}
@@ -74,6 +85,30 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
   const setTier = (plan: Plan, tier: TierId, on: boolean) =>
     update(plan.id, { tiers: on ? [...new Set([...plan.tiers, tier])] : plan.tiers.filter((t) => t !== tier) });
 
+  // A plan always covers at least one product, so the last one can't be switched off.
+  const setProduct = (plan: Plan, product: Product, on: boolean) => {
+    const next = on ? [...new Set([...productsOf(plan), product])] : productsOf(plan).filter((p) => p !== product);
+    if (next.length > 0) update(plan.id, { products: next });
+  };
+
+  /** A new plan, Chat only to start with; it gets its real id when saved. */
+  const addPlan = () =>
+    setPlans((list) => [
+      ...list,
+      {
+        id: `new-${crypto.randomUUID()}`,
+        name: "New plan",
+        price: "",
+        limits: { fiveHour: 0, daily: 0, weekly: 0, total: 0 },
+        tiers: ["lite", "standard"],
+        tutoring: false,
+        openChats: DEFAULT_OPEN_CHATS,
+        products: ["chat"],
+      },
+    ]);
+
+  const removePlan = (id: string) => setPlans((list) => list.filter((p) => p.id !== id));
+
   async function save() {
     setSaving(true);
     try {
@@ -91,11 +126,38 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
       <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-4">
         {plans.map((plan) => (
           <Card key={plan.id}>
-            <h2 className="font-display text-lg font-semibold">{plan.name || "Untitled plan"}</h2>
+            <div className="flex items-start justify-between gap-2">
+              <span className="flex min-w-0 flex-col gap-1">
+                <h2 className="font-display text-lg font-semibold">{plan.name || "Untitled plan"}</h2>
+                <Tag tone={productsOf(plan).length === 2 ? "neutral" : "info"} className="w-fit">{coverLabel(plan)}</Tag>
+              </span>
+              {!BUILT_IN.includes(plan.id) && (
+                <Button size="sm" variant="quiet" aria-label={`Remove ${plan.name || "plan"}`} title="Remove plan" onClick={() => removePlan(plan.id)}>
+                  <Trash2 size={16} aria-hidden="true" />
+                </Button>
+              )}
+            </div>
             <Field label="Plan name">
               <Input value={plan.name} onChange={(e) => update(plan.id, { name: e.target.value })} />
             </Field>
-            <Field label="Price per month" hint={plan.id === "trial" ? "The free trial isn't sold; leave this empty." : "What parents pay, e.g. S$5"}>
+            <span className="text-[13px] text-muted">Covers</span>
+            {PRODUCTS.map((product) => (
+              <SwitchRow
+                key={product.id}
+                title={product.id === "chat" ? "Chat site" : product.name}
+                description={product.blurb}
+                checked={productsOf(plan).includes(product.id)}
+                onChange={(on) => setProduct(plan, product.id, on)}
+              />
+            ))}
+            <Field
+              label="Price per month"
+              hint={
+                plan.id === "trial"
+                  ? "The free trial isn't sold; leave this empty."
+                  : "What parents (Study) or chat members (Chat site) pay, e.g. S$5. Plans with no price aren't offered."
+              }
+            >
               <Input value={plan.price} onChange={(e) => update(plan.id, { price: e.target.value })} placeholder="S$0" />
             </Field>
             <Field label="Saved chats at once" hint="Chat conversations kept for 7 days. Starting another needs a delete first.">
@@ -139,7 +201,7 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
                 onChange={(on) => setTier(plan, tier.id, on)}
               />
             ))}
-            <span className="text-[13px] text-muted">Tools</span>
+            <span className="text-[13px] text-muted">Study tools</span>
             <SwitchRow
               title="Tutoring"
               description="Step-by-step tutor sessions"
@@ -150,6 +212,10 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
         ))}
       </div>
       <div className="flex flex-wrap items-center justify-end gap-3">
+        <Button variant="quiet" onClick={addPlan} disabled={saving} className="mr-auto">
+          <Plus size={16} aria-hidden="true" />
+          Add a plan
+        </Button>
         <StatusNote>{dirty ? "Unsaved changes" : ""}</StatusNote>
         <Button onClick={() => setPlans(initial)} disabled={!dirty || saving}>
           Discard
@@ -205,7 +271,7 @@ function PromoCodes() {
 
   return (
     <Card>
-      <CardTitle description="Students enter these on the Plans page.">Promo codes</CardTitle>
+      <CardTitle description="Students and chat members enter these on their Plans page; the discount comes off their next payment.">Promo codes</CardTitle>
       <form onSubmit={add} className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] items-end gap-3">
         <Field label="Code">
           <Input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="e.g. WELCOME10" className="uppercase" />

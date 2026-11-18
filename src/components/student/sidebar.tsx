@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowUpRight,
   BookOpen,
   Bookmark,
   ChevronDown,
@@ -31,7 +32,8 @@ import { useEffect, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Brand } from "@/components/brand";
 import { ProgressBar } from "@/components/ui/core";
-import { deleteChat, getChat, getMe, getMyUsage, go, keys, listChats, signOut } from "@/lib/api";
+import { deleteChat, getChat, getMe, getMyUsage, go, keys, listChats, signOut, type Site } from "@/lib/api";
+import { CHAT_NAME, CHAT_URL, STUDY_URL } from "@/lib/config";
 import { CHAT_KEEP_DAYS, formatReset } from "@/lib/limits";
 import { chatStore, generalChatStore, useChatMessages } from "@/lib/chat-store";
 import { cn } from "@/lib/cn";
@@ -54,8 +56,6 @@ const MAIN_NAV: NavItem[] = [
   { href: "/syllabus", label: "Syllabus", icon: Bookmark },
 ];
 
-/** Everyday chat, not just schoolwork. */
-const CHAT_ITEM: NavItem = { href: "/chat", label: "Chat", icon: MessageCircle };
 const PLANS_ITEM: NavItem = { href: "/plans", label: "Plans", icon: CreditCard };
 const CONTACT_ITEM: NavItem = { href: "/contact", label: "Contact", icon: LifeBuoy };
 
@@ -67,7 +67,14 @@ const iconButton =
   "flex size-11 shrink-0 items-center justify-center rounded-xl text-muted transition-colors duration-150 hover:bg-hover hover:text-ink";
 const groupLabel = "eyebrow px-3 pt-3 pb-1 text-silver-dim";
 
-export function StudentSidebar() {
+/**
+ * The sidebar for Study and for the Chat site. The Chat site has the chat
+ * history and account items only; Study has its study tools and a link to
+ * the Chat site, where its everyday Chat page moved.
+ */
+export function StudentSidebar({ site = "study" }: { site?: Site }) {
+  const chatSite = site === "chat";
+  const brand = chatSite ? <Brand name={CHAT_NAME} accent="var(--color-chat)" /> : <Brand />;
   const pathname = usePathname();
   const { data: me } = useSWR(keys.me, getMe);
   // Parents have their own Family page instead of the study app.
@@ -89,7 +96,7 @@ export function StudentSidebar() {
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
   const closeMobile = () => setMobileOpen(false);
   const newChat = () => {
-    chatStore.clear();
+    (chatSite ? generalChatStore : chatStore).clear();
     closeMobile();
   };
 
@@ -107,9 +114,19 @@ export function StudentSidebar() {
         <SquarePen size={18} className="text-accent" aria-hidden="true" />
       </Link>
 
-      <NavLink item={CHAT_ITEM} active={isActive(CHAT_ITEM.href)} onNavigate={closeMobile} />
-      <ChatHistory onNavigate={closeMobile} />
+      {chatSite ? (
+        <ChatHistory onNavigate={closeMobile} />
+      ) : (
+        <a href={CHAT_URL} className={rowClass}>
+          <MessageCircle size={18} className="text-muted" aria-hidden="true" />
+          <span className="flex-1">Chat</span>
+          <span className="text-xs text-muted">New site</span>
+          <ArrowUpRight size={15} className="text-muted" aria-hidden="true" />
+        </a>
+      )}
 
+      {!chatSite && (
+      <>
       <button
         type="button"
         aria-expanded={toolsOpen}
@@ -123,12 +140,22 @@ export function StudentSidebar() {
         mainNav.map((item) => (
           <NavLink key={item.href} item={item} active={isActive(item.href)} onNavigate={closeMobile} />
         ))}
+      </>
+      )}
 
       <div aria-hidden="true" className="min-h-6 flex-1" />
 
       <span className={groupLabel}>Account</span>
       <NavLink item={PLANS_ITEM} active={isActive(PLANS_ITEM.href)} onNavigate={closeMobile} />
-      <NavLink item={CONTACT_ITEM} active={isActive(CONTACT_ITEM.href)} onNavigate={closeMobile} />
+      {chatSite ? (
+        <a href={STUDY_URL} className={rowClass}>
+          <BookOpen size={18} className="text-muted" aria-hidden="true" />
+          <span className="flex-1">Nightfall Study</span>
+          <ArrowUpRight size={15} className="text-muted" aria-hidden="true" />
+        </a>
+      ) : (
+        <NavLink item={CONTACT_ITEM} active={isActive(CONTACT_ITEM.href)} onNavigate={closeMobile} />
+      )}
       <button
         type="button"
         aria-expanded={settingsOpen}
@@ -145,22 +172,26 @@ export function StudentSidebar() {
       </button>
       {settingsOpen && (
         <>
-          <button type="button" onClick={() => setProfileOpen(true)} className={cn(rowClass, "pl-[42px] text-sm")}>
-            <UserPen size={16} className="text-muted" aria-hidden="true" />
-            <span className="flex-1">Profile</span>
-            <ChevronRight size={16} className="text-muted" aria-hidden="true" />
-          </button>
-          <button type="button" onClick={() => setRegionOpen(true)} className={cn(rowClass, "pl-[42px] text-sm")}>
-            <Globe size={16} className="text-muted" aria-hidden="true" />
-            <span className="flex-1">Region &amp; level</span>
-            <ChevronRight size={16} className="text-muted" aria-hidden="true" />
-          </button>
+          {!chatSite && (
+            <>
+              <button type="button" onClick={() => setProfileOpen(true)} className={cn(rowClass, "pl-[42px] text-sm")}>
+                <UserPen size={16} className="text-muted" aria-hidden="true" />
+                <span className="flex-1">Profile</span>
+                <ChevronRight size={16} className="text-muted" aria-hidden="true" />
+              </button>
+              <button type="button" onClick={() => setRegionOpen(true)} className={cn(rowClass, "pl-[42px] text-sm")}>
+                <Globe size={16} className="text-muted" aria-hidden="true" />
+                <span className="flex-1">Region &amp; level</span>
+                <ChevronRight size={16} className="text-muted" aria-hidden="true" />
+              </button>
+            </>
+          )}
           <button type="button" onClick={() => setTwoFactorOpen(true)} className={cn(rowClass, "pl-[42px] text-sm")}>
             <KeyRound size={16} className="text-muted" aria-hidden="true" />
             <span className="flex-1">Two-step sign-in</span>
             <span className="text-xs text-muted">{me?.twoFactor ? "On" : "Off"}</span>
           </button>
-          {me?.role === "student" && (
+          {(me?.role === "student" || me?.role === "member") && (
             <button type="button" onClick={() => setDeleteOpen(true)} className={cn(rowClass, "pl-[42px] text-sm")}>
               <UserX size={16} className="text-muted" aria-hidden="true" />
               <span className="flex-1">Delete account</span>
@@ -180,7 +211,7 @@ export function StudentSidebar() {
     <>
       {/* Phone: top bar with a menu button */}
       <div className="glass sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-line px-3 py-2 md:hidden">
-        <Brand />
+        {brand}
         <button type="button" aria-label="Open menu" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)} className={iconButton}>
           <Menu size={20} aria-hidden="true" />
         </button>
@@ -193,7 +224,7 @@ export function StudentSidebar() {
             className="reveal-down absolute inset-y-0 left-0 flex w-[min(300px,85vw)] flex-col gap-1 overflow-y-auto border-r border-line bg-panel p-3 shadow-[24px_0_64px_oklch(0_0_0/0.5)]"
           >
             <div className="flex items-center justify-between gap-2 pb-2 pl-2">
-              <Brand />
+              {brand}
               <button type="button" aria-label="Close menu" onClick={closeMobile} className={iconButton}>
                 <X size={20} aria-hidden="true" />
               </button>
@@ -220,13 +251,12 @@ export function StudentSidebar() {
           >
             <SquarePen size={18} aria-hidden="true" />
           </Link>
-          <RailLink item={CHAT_ITEM} active={isActive(CHAT_ITEM.href)} />
-          {mainNav.map((item) => (
+          {!chatSite && mainNav.map((item) => (
             <RailLink key={item.href} item={item} active={isActive(item.href)} />
           ))}
           <div aria-hidden="true" className="flex-1" />
           <RailLink item={PLANS_ITEM} active={isActive(PLANS_ITEM.href)} />
-          <RailLink item={CONTACT_ITEM} active={isActive(CONTACT_ITEM.href)} />
+          {!chatSite && <RailLink item={CONTACT_ITEM} active={isActive(CONTACT_ITEM.href)} />}
           <button
             type="button"
             aria-label="Settings"
@@ -246,7 +276,7 @@ export function StudentSidebar() {
           className="glass sticky top-0 hidden h-dvh w-[268px] shrink-0 flex-col gap-1 overflow-y-auto border-r border-line p-3 md:flex"
         >
           <div className="flex items-center justify-between gap-2 pb-3 pl-2">
-            <Brand />
+            {brand}
             <button type="button" aria-label="Collapse sidebar" onClick={() => setCollapsed(true)} className={iconButton}>
               <PanelLeft size={20} aria-hidden="true" />
             </button>
@@ -257,7 +287,7 @@ export function StudentSidebar() {
 
       <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
       <RegionDialog open={regionOpen} onClose={() => setRegionOpen(false)} />
-      <DeleteAccountDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} role="student" />
+      <DeleteAccountDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} role={chatSite ? "member" : "student"} />
       <TwoFactorDialog open={twoFactorOpen} onClose={() => setTwoFactorOpen(false)} />
     </>
   );
@@ -278,7 +308,7 @@ function NavLink({ item, active, onNavigate }: { item: NavItem; active: boolean;
   );
 }
 
-/** The Chat page's saved conversations: kept a week, and only so many at once on each plan. */
+/** The Chat site's saved conversations: kept a week, and only so many at once on each plan. */
 function ChatHistory({ onNavigate }: { onNavigate: () => void }) {
   const { data } = useSWR(keys.chats, listChats);
   const { mutate } = useSWRConfig();
@@ -293,7 +323,7 @@ function ChatHistory({ onNavigate }: { onNavigate: () => void }) {
     setError("");
     try {
       generalChatStore.load(await getChat(id));
-      router.push("/chat");
+      router.push("/");
       onNavigate();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't open that chat.");
@@ -433,13 +463,19 @@ function UserRow() {
   );
 }
 
+/**
+ * The admin panel is on its own site (home.); /admin is sent there by
+ * src/proxy.ts, or served here on your own computer. Each site has its own
+ * sign-in, so the admin signs in there too.
+ */
 function AdminLink({ onNavigate }: { onNavigate: () => void }) {
   const { data: me } = useSWR(keys.me, getMe);
   if (me?.role !== "admin") return null;
   return (
-    <Link href="/admin" onClick={onNavigate} className={rowClass}>
+    <a href="/admin" onClick={onNavigate} className={rowClass}>
       <ShieldCheck size={18} className="text-muted" aria-hidden="true" />
-      <span>Admin panel</span>
-    </Link>
+      <span className="flex-1">Admin panel</span>
+      <ArrowUpRight size={15} className="text-muted" aria-hidden="true" />
+    </a>
   );
 }

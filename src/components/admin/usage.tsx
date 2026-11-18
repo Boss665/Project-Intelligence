@@ -38,7 +38,7 @@ export function UsageScreen() {
     <Page wide>
       <PageHeader eyebrow="Admin"
         title="Usage"
-        description="See how much the app is being used and what it costs. Costs are estimates from the prices in AI tiers."
+        description="See how much Study and the Chat site are used and what they cost. Costs are estimates from the prices in AI tiers."
         actions={<Segmented label="Period" hideLabel options={PERIODS} value={period} onChange={setPeriod} />}
       />
 
@@ -47,9 +47,9 @@ export function UsageScreen() {
       {data && (
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <Stat label="Messages" value={num(data.messages)} />
-          <Stat label="Active students" value={num(data.activeStudents)} />
+          <Stat label="Active accounts" value={num(data.activeStudents)} />
           <Stat label="Estimated cost" value={money(data.estimatedCost)} />
-          <Stat label="Students at a limit now" value={num(data.atCap)} />
+          <Stat label="At a limit now" value={num(data.atCap)} />
         </div>
       )}
 
@@ -57,6 +57,11 @@ export function UsageScreen() {
 
       {data && (
         <>
+          <TableCard
+            title="By product"
+            head={["Product", "Messages", "People", "Counted against limits", "Estimated cost"]}
+            rows={data.byProduct.map((r) => [r.name, num(r.messages), num(r.people), num(r.units), money(r.cost)])}
+          />
           <TableCard
             title="By AI tier"
             head={["Tier", "Messages", "Tokens in", "Tokens out", "Counted against limits", "Estimated cost"]}
@@ -74,12 +79,12 @@ export function UsageScreen() {
           />
           <TableCard
             title="By plan"
-            head={["Plan", "Students", "Messages", "Counted against limits", "Estimated cost"]}
+            head={["Plan", "People on it", "Messages", "Counted against limits", "Estimated cost"]}
             rows={data.byPlan.map((r) => [r.name, num(r.students), num(r.messages), num(r.units), money(r.cost)])}
           />
           <Card>
-            <CardTitle description="Each student's usage right now against their plan's 5-hour, daily and weekly limits, in tokens times the tier multiplier.">
-              By student
+            <CardTitle description="Each student's and chat member's usage right now, across both sites, against their plan's 5-hour, daily and weekly limits, in tokens times the tier multiplier.">
+              By person
             </CardTitle>
             <ul className="flex flex-col">
               {data.byStudent.map((s) => (
@@ -196,7 +201,7 @@ function SpendCard({ initial }: { initial: SpendSettings }) {
       </div>
       <SwitchRow
         title="Block new messages when the limit is reached"
-        description="Students see a message asking them to try again later."
+        description="Everyone sees a message asking them to try again later."
         checked={form.blockAtLimit}
         onChange={(blockAtLimit) => setForm({ ...form, blockAtLimit })}
       />

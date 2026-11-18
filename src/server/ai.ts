@@ -5,6 +5,7 @@
  */
 import { MAX_SYLLABUS_PROMPT_CHARS } from "@/lib/config";
 import { multiplierOf } from "@/lib/limits";
+import { planIncludes, productName, productOfMode } from "@/lib/products";
 import { buildSystemPrompt, stageBlockFor } from "@/lib/prompts";
 import type { ChatMessage, Effort, Mode, Plan, PromptBlock, SpendSettings, Tier, TierId, TierSettings } from "@/lib/types";
 import { HttpError, readProfile, type UserRow } from "./auth";
@@ -122,8 +123,9 @@ function systemPrompt(user: UserRow, tier: TierId, input: GenerateInput) {
   const level = input.level || user.level || "Not set";
   const blocks: Partial<Record<PromptBlock, string>> = {};
   const stageBlock = stageBlockFor(input.mode, level);
-  const modeBlock: PromptBlock = input.mode === "general" ? "general" : "teaching";
-  for (const block of ["shared", modeBlock, tier, ...(stageBlock ? [stageBlock] : [])] as PromptBlock[]) {
+  const chatSite = input.mode === "general";
+  const blockList: PromptBlock[] = [chatSite ? "chat_shared" : "shared", chatSite ? "general" : "teaching", tier, ...(stageBlock ? [stageBlock] : [])];
+  for (const block of blockList) {
     const text = currentPrompt(block);
     if (text.trim()) blocks[block] = text;
   }
@@ -209,8 +211,17 @@ export async function generate(user: UserRow, input: GenerateInput): Promise<str
   }
 }
 
+/** Throws a friendly 403 if the person's plan doesn't cover this mode's product (Study or Chat). */
+export function checkProduct(user: UserRow, mode: Mode) {
+  const product = productOfMode(mode);
+  if (user.role === "admin" || planIncludes(planOf(user), product)) return;
+  const where = product === "chat" ? "the Chat site" : "Nightfall Study";
+  throw new HttpError(403, `Your plan doesn't include ${productName(product)}. Choose a plan that covers ${where} on the Plans page.`, "no-product");
+}
+
 async function answer(user: UserRow, input: GenerateInput): Promise<string> {
   checkAccess(user);
+  checkProduct(user, input.mode);
   const tier = pickTier(user, input.tier);
   if (!tier.modelId.trim()) throw new HttpError(503, `${tier.name} isn't set up yet. Ask your admin to choose its model.`);
 

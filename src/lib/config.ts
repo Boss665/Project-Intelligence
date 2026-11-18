@@ -15,6 +15,16 @@ export const MAIN_SITE_URL = `https://${MAIN_DOMAIN}`;
 export const STUDY_URL = `https://app.${MAIN_DOMAIN}`;
 
 /**
+ * The Chat site: everyday AI chat on its own subdomain, served by this same
+ * app (src/app/chat-app, see src/proxy.ts). Same accounts as Study.
+ */
+export const CHAT_NAME = "Nightfall Chat";
+export const CHAT_URL = `https://chat.${MAIN_DOMAIN}`;
+
+/** The admin panel for every product, on its own subdomain (see src/proxy.ts). */
+export const ADMIN_URL = `https://home.${MAIN_DOMAIN}`;
+
+/**
  * Cloudflare Turnstile site key for the sign-in and sign-up forms. It's public
  * (it's sent to every browser); the matching secret key is only on the server,
  * in TURNSTILE_SECRET_KEY (see DEPLOY.md).
@@ -23,6 +33,8 @@ export const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || 
 
 /** Where students and parents can reach us, shown on the Contact page. */
 export const SUPPORT_EMAIL = `support.study@${MAIN_DOMAIN}`;
+/** Where chat members can reach us. */
+export const CHAT_SUPPORT_EMAIL = `support.chat@${MAIN_DOMAIN}`;
 
 /** Currency used for provider costs on the admin Usage screen. */
 export const COST_CURRENCY = "US$";
