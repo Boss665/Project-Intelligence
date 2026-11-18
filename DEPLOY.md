@@ -224,7 +224,7 @@ docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy vali
 docker compose restart caddy
 ```
 
-3. In Cloudflare, under **Turnstile → your widget → Hostname management**, add `chat.nightfall-lightspeedai.xyz`, or the bot check shows an error on the Chat site's sign-in.
+3. Turnstile needs nothing new if its widget lists `nightfall-lightspeedai.xyz`: a hostname there covers its subdomains too, `chat.` included. (Only if the bot check on the Chat site's sign-in shows an error, add `chat.nightfall-lightspeedai.xyz` under **Turnstile → your widget → Hostname management**.)
 
 Open https://chat.nightfall-lightspeedai.xyz: you should see the **Nightfall Chat** sign-in. Each site has its own sign-in (the same email and password work on both).
 
@@ -255,7 +255,7 @@ docker compose restart caddy
 
 If you did [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls), copy the `tls { client_auth … }` part from the `app.` block into the `home.` (and `chat.`) blocks too. To undo: `cp Caddyfile.before-home Caddyfile && docker compose restart caddy`.
 
-3. In Cloudflare, under **Turnstile → your widget → Hostname management**, add `home.nightfall-lightspeedai.xyz`.
+3. Turnstile: as for `chat.`, `nightfall-lightspeedai.xyz` in the widget's hostnames covers `home.` too.
 
 Open https://home.nightfall-lightspeedai.xyz: the browser asks for the gate (user `admin`), then the app's sign-in. Sign in as the admin; you land on Users & access. Each site has its own sign-in, so you sign in on `home.` once even if you're signed in on `app.`.
 
@@ -311,7 +311,7 @@ echo "TURNSTILE_SECRET_KEY=$TS" >> /opt/routing-stack/web.env; unset TS
 cd /opt/routing-stack && docker compose up -d web
 ```
 
-Then check, in the Cloudflare dashboard under **Turnstile → your widget → Hostname management**, that `app.nightfall-lightspeedai.xyz` is listed, or the widget shows an error on the live site. To try it on your own computer, add `localhost` there too, or use Cloudflare's test keys: site key `1x00000000000000000000AA` (in `NEXT_PUBLIC_TURNSTILE_SITE_KEY`) with secret `1x0000000000000000000000000000000AA`, which always pass.
+Then check, in the Cloudflare dashboard under **Turnstile → your widget → Hostname management**, that `nightfall-lightspeedai.xyz` is listed (it covers `app.`, `chat.` and `home.` too), or the widget shows an error on the live site. To try it on your own computer, add `localhost` there too, or use Cloudflare's test keys: site key `1x00000000000000000000AA` (in `NEXT_PUBLIC_TURNSTILE_SITE_KEY`) with secret `1x0000000000000000000000000000000AA`, which always pass.
 
 If the secret is ever leaked, use **Rotate secret key** on the widget in Cloudflare and update `web.env` the same way.
 
