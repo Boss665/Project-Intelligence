@@ -9,11 +9,6 @@
  */
 import { APP_NAME, CHAT_NAME, MAIN_DOMAIN } from "@/lib/config";
 
-/** Whether password-reset email can be sent. */
-export function mailConfigured() {
-  return Boolean(process.env.RESEND_API_KEY?.trim() && process.env.MAIL_FROM?.trim());
-}
-
 /** The app's public address, for links in emails. A fixed setting, never read from the request. */
 export function appOrigin() {
   return (process.env.APP_ORIGIN ?? `https://app.${MAIN_DOMAIN}`).replace(/\/+$/, "");

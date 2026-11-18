@@ -55,7 +55,7 @@ Other commands:
 | `/admin/users` | Approve sign-ups from both sites; change plans; suspend or remove students and chat members |
 | `/admin/providers` | Gateway address and key; providers, their order and API keys |
 | `/admin/tiers` | Model, reply length, prices and plan access for each AI tier |
-| `/admin/prompts` | Edit the shared rules, each tier's prompt and the Primary Study / Worksheets / Tutoring prompts, with version history |
+| `/admin/prompts` | Edit the shared rules, the Primary / Secondary / JC level rules, each tier's prompt and the Primary Study / Worksheets / Tutoring prompts, with version history |
 | `/admin/plans` | Which products each plan covers (Study, Chat or both), prices, 5-hour/daily/weekly usage limits and included tiers; add or remove plans; promo codes |
 | `/admin/payments` | Confirm parents' PayNow payments; PayNow details and free-trial settings |
 | `/admin/usage` | Usage and estimated cost by tier, provider, plan and student; spend limit |
@@ -161,7 +161,7 @@ Settings the server reads:
 
 ### The AI's system prompt
 
-The prompt the app ships with is in `src/lib/prompts.ts`. The server fills the database with it the first time it starts; after that the admin edits it on the System prompts screen. For each message the server calls `buildSystemPrompt()`, which joins the shared rules, the tier block (Lite, Standard or Pro), the primary block for the mode (Primary 1–6 in Study, Worksheets or Tutoring only) and a session line with the mode, subject, level, effort, the syllabus topics for a primary level and subject, the student's profile and their saved syllabus (trimmed to 1,000 words). The primary blocks summarise the MOE Primary syllabi and PSLE formats (English 0001, Maths 0008, Science 0009); the per-level topics live in `src/lib/syllabus-primary.ts`, and only the student's own level and subject is sent. The admin preview uses the same function, so what you see there is what the AI gets.
+The prompt the app ships with is in `src/lib/prompts.ts`. The server fills the database with it the first time it starts; after that the admin edits it on the System prompts screen. For each message the server calls `buildSystemPrompt()`, which joins the shared rules, the study help block, the level block for the student's stage (Primary, Secondary or JC; only their own is sent), the tier block (Lite, Standard or Pro), the primary block for the mode (Primary 1–6 in Study, Worksheets or Tutoring only) and a session line with the mode, subject, level, effort, the syllabus topics for a primary level and subject, the student's profile and their saved syllabus (trimmed to 600 words). The primary blocks summarise the MOE Primary syllabi and PSLE formats (English 0001, Maths 0008, Science 0009); the per-level topics live in `src/lib/syllabus-primary.ts`, and only the student's own level and subject is sent. The admin preview uses the same function, so what you see there is what the AI gets.
 
 ### Not built yet
 
