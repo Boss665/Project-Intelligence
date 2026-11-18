@@ -6,7 +6,7 @@
 import { MAX_SYLLABUS_PROMPT_CHARS } from "@/lib/config";
 import { multiplierOf } from "@/lib/limits";
 import { planIncludes, productName, productOfMode } from "@/lib/products";
-import { buildSystemPrompt, stageBlockFor } from "@/lib/prompts";
+import { buildSystemPrompt, levelBlockFor, stageBlockFor } from "@/lib/prompts";
 import type { ChatMessage, Effort, Mode, Plan, PromptBlock, SpendSettings, Tier, TierId, TierSettings } from "@/lib/types";
 import { HttpError, readProfile, type UserRow } from "./auth";
 import { checkAccess } from "./billing";
@@ -123,8 +123,9 @@ function systemPrompt(user: UserRow, tier: TierId, input: GenerateInput) {
   const level = input.level || user.level || "Not set";
   const blocks: Partial<Record<PromptBlock, string>> = {};
   const stageBlock = stageBlockFor(input.mode, level);
+  const levelBlock = levelBlockFor(input.mode, level);
   const chatSite = input.mode === "general";
-  const blockList: PromptBlock[] = [chatSite ? "chat_shared" : "shared", chatSite ? "general" : "teaching", tier, ...(stageBlock ? [stageBlock] : [])];
+  const blockList: PromptBlock[] = [chatSite ? "chat_shared" : "shared", chatSite ? "general" : "teaching", ...(levelBlock ? [levelBlock] : []), tier, ...(stageBlock ? [stageBlock] : [])];
   for (const block of blockList) {
     const text = currentPrompt(block);
     if (text.trim()) blocks[block] = text;

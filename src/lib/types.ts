@@ -347,7 +347,8 @@ export interface ProviderDraft extends Provider {
 
 /**
  * shared goes first in Study (chat_shared on the Chat site); teaching (study
- * tools) or general (the Chat site) follows; then the tier block; the
+ * tools) or general (the Chat site) follows; then, in Study, the level_*
+ * block for the student's stage; then the tier block; the
  * primary_* blocks add mode-specific rules for Primary 1–6.
  */
 export type PromptBlock =
@@ -355,6 +356,9 @@ export type PromptBlock =
   | "teaching"
   | "general"
   | "chat_shared"
+  | "level_primary"
+  | "level_secondary"
+  | "level_jc"
   | "lite"
   | "standard"
   | "pro"

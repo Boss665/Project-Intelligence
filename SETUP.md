@@ -124,7 +124,7 @@ A simple starting point that fits your plan: a fast, cheap model for Lite, a Son
 
 **Screen: System prompts.** The system prompt is the AI's standing instructions. It's already written for Nightfall Study: Singapore, primary to JC, plain-text maths, the right helplines, and a block for each tier. You don't have to change anything, but read it once.
 
-- **Shared rules** go first in every message. **Lite**, **Standard** and **Pro** each add their own block.
+- **Shared rules** go first in every message, then **Study help**. **Level · Primary**, **Level · Secondary** and **Level · JC** pitch answers to the student's stage; only their own level's block is sent. **Lite**, **Standard** and **Pro** each add their own block.
 - **Primary · Study, Primary · Worksheets and Primary · Tutoring** are extra blocks for Primary 1–6 students, one per mode, built from the MOE primary syllabi and PSLE formats. They're only sent in that mode, after the tier block.
 - **What the AI receives** at the bottom shows the full prompt for any tier, mode, subject and level, including edits you haven't saved. Use it to check a change before saving.
 - Words in double braces, such as `{{level}}`, are filled in by the app. Keep them exactly as written.

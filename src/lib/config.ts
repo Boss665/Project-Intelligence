@@ -33,8 +33,6 @@ export const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || 
 
 /** Where students and parents can reach us, shown on the Contact page. */
 export const SUPPORT_EMAIL = `support.study@${MAIN_DOMAIN}`;
-/** Where chat members can reach us. */
-export const CHAT_SUPPORT_EMAIL = `support.chat@${MAIN_DOMAIN}`;
 
 /** Currency used for provider costs on the admin Usage screen. */
 export const COST_CURRENCY = "US$";
