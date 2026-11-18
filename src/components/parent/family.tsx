@@ -4,6 +4,7 @@ import { LogOut, Plus } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Brand } from "@/components/brand";
+import { DeleteAccountDialog } from "@/components/delete-account";
 import {
   Button,
   Card,
@@ -60,6 +61,7 @@ export function FamilyScreen() {
   const { data: plans } = useSWR(keys.plans, getPlans);
   const [adding, setAdding] = useState(false);
   const [paying, setPaying] = useState<{ child: FamilyChild; payment?: Payment } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   return (
     <Page>
@@ -93,6 +95,13 @@ export function FamilyScreen() {
       ))}
 
       {data && <HowPaymentWorks billing={data.billing} />}
+
+      <div className="flex justify-end">
+        <Button variant="quiet" onClick={() => setDeleting(true)} className="text-muted">
+          Delete my parent account
+        </Button>
+      </div>
+      <DeleteAccountDialog open={deleting} onClose={() => setDeleting(false)} role="parent" />
 
       <AddChildDialog open={adding} onClose={() => setAdding(false)} />
       {data && (

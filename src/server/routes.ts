@@ -217,8 +217,36 @@ const signIn: Handler = async ({ request }) => {
     recordAttempt(key, WINDOW);
     throw new HttpError(401, "That email or password isn't right.");
   }
+  if (user.role === "admin") checkBackupCode(input.backupCode, key);
   return withCookie({ role: user.role, status: user.status }, startSession(user.id));
 };
+
+let warnedNoBackupCode = false;
+
+/**
+ * The admin's second sign-in step: a code whose hash is ADMIN_BACKUP_HASH in
+ * the server's settings (DEPLOY.md shows how to make one). It isn't in the
+ * database, so nobody can change it from the web, not even a signed-in admin.
+ */
+function checkBackupCode(code: unknown, attemptKey: string) {
+  const hash = process.env.ADMIN_BACKUP_HASH?.trim();
+  if (!hash) {
+    if (!warnedNoBackupCode) console.warn("[admin] ADMIN_BACKUP_HASH isn't set, so the admin signs in with a password alone.");
+    warnedNoBackupCode = true;
+    return;
+  }
+  if (!hash.startsWith("scrypt$")) {
+    console.error("[admin] ADMIN_BACKUP_HASH doesn't look like a hash made by the command in DEPLOY.md.");
+    throw new HttpError(503, "The admin backup code isn't set up correctly on the server.");
+  }
+  // Codes are shown in groups like 1a2b-3c4d-…; accept them with or without the dashes.
+  const typed = typeof code === "string" ? code.toLowerCase().replace(/[^0-9a-f]/g, "") : "";
+  if (!typed) throw new HttpError(401, "Enter your admin backup code.", "backup-code");
+  if (!verifyPassword(typed, hash)) {
+    recordAttempt(attemptKey, WINDOW);
+    throw new HttpError(401, "That backup code isn't right.", "backup-code");
+  }
+}
 
 const signOut: Handler = ({ request }) => withCookie({ ok: true }, endSession(request));
 
@@ -243,6 +271,21 @@ const patchMe: Handler = async ({ request, user }) => {
     .prepare("UPDATE users SET region = ?, level = ?, name = ?, profile = ? WHERE id = ?")
     .run(region, level, name, profileJson, user.id);
   return toCurrentUser({ ...user, region, level, name, profile: profileJson });
+};
+
+/** A student or parent deletes their own account. The admin account lives in the server's settings, so it can't. */
+const deleteMe: Handler = async ({ request, user }) => {
+  if (user.role === "admin") throw new HttpError(400, "The admin account is set on the server, so it can't be deleted here.");
+  const input = await body(request);
+  const password = typeof input.password === "string" ? input.password : "";
+  const key = `delete:${user.id}`;
+  if (tooManyAttempts(key, 5)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  if (!verifyPassword(password, user.password_hash)) {
+    recordAttempt(key, WINDOW);
+    throw new HttpError(403, "That password isn't right.", "wrong-password");
+  }
+  await deleteAccount(user.id);
+  return withCookie({ ok: true }, endSession(request));
 };
 
 const myUsage: Handler = ({ user }) => ({ windows: usageWindows(user.id, planOf(user)) });
@@ -335,6 +378,8 @@ const createStudy: Handler = async ({ request, user }) => {
 };
 
 const deleteStudy: Handler = ({ user, params }) => deleteItem(user.id, "study", params.id);
+const deleteSheet: Handler = ({ user, params }) => deleteItem(user.id, "worksheet", params.id);
+const deleteTutoring: Handler = ({ user, params }) => deleteItem(user.id, "tutoring", params.id);
 
 /* ---------- student: worksheets ---------- */
 
@@ -511,12 +556,19 @@ function toDoc(row: DocRow): SyllabusDoc {
 const listSyllabus: Handler = ({ user }) =>
   (db().prepare("SELECT * FROM syllabus_docs WHERE user_id = ? ORDER BY created_at DESC").all(user.id) as unknown as DocRow[]).map(toDoc);
 
-const addSyllabus: Handler = async ({ request, user }) => {
+/**
+ * The admin adds a syllabus document to a student's account. Students don't
+ * upload these themselves: they email them in (see the Syllabus screen), so
+ * a person looks at every file before the AI reads it.
+ */
+const addSyllabus: Handler = async ({ request, params }) => {
+  const student = db().prepare("SELECT id FROM users WHERE id = ? AND role = 'student'").get(params.id) as { id: string } | undefined;
+  if (!student) throw new HttpError(404, "Student not found.");
   const form = await request.formData();
   const file = await upload(form);
   if (!file) throw new HttpError(400, "Choose a file first.");
-  const full = () => (db().prepare("SELECT COUNT(*) AS n FROM syllabus_docs WHERE user_id = ?").get(user.id) as { n: number }).n >= MAX_SYLLABUS_DOCS;
-  const tooMany = `You can save up to ${MAX_SYLLABUS_DOCS} documents.`;
+  const full = () => (db().prepare("SELECT COUNT(*) AS n FROM syllabus_docs WHERE user_id = ?").get(student.id) as { n: number }).n >= MAX_SYLLABUS_DOCS;
+  const tooMany = `A student can have up to ${MAX_SYLLABUS_DOCS} documents.`;
   if (full()) throw new HttpError(400, tooMany);
   const row: DocRow = {
     id: newId("d"),
@@ -535,7 +587,7 @@ const addSyllabus: Handler = async ({ request, user }) => {
   }
   db()
     .prepare("INSERT INTO syllabus_docs (id, user_id, name, subject, level, size, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(row.id, user.id, row.name, row.subject, row.level, row.size, extracted, row.created_at);
+    .run(row.id, student.id, row.name, row.subject, row.level, row.size, extracted, row.created_at);
   return toDoc({ ...row, text: extracted });
 };
 
@@ -629,7 +681,8 @@ const approve: Handler = ({ params }) => {
   if (result.changes > 0) startTrial(params.id);
 };
 
-async function deleteStudent(id: string) {
+/** Removes a student or parent account and everything that belongs only to it. */
+async function deleteAccount(id: string) {
   const user = db().prepare("SELECT id, role FROM users WHERE id = ? AND role IN ('student', 'parent')").get(id) as
     | { id: string; role: string }
     | undefined;
@@ -651,7 +704,7 @@ async function deleteStudent(id: string) {
   await removeDocFiles(docs.map((d) => d.id));
 }
 
-const decline: Handler = ({ params }) => deleteStudent(params.id);
+const decline: Handler = ({ params }) => deleteAccount(params.id);
 
 const listStudents: Handler = () => {
   const parentEmails = new Map(
@@ -715,7 +768,7 @@ const patchStudent: Handler = async ({ request, params }) => {
   }
 };
 
-const removeStudent: Handler = ({ params }) => deleteStudent(params.id);
+const removeStudent: Handler = ({ params }) => deleteAccount(params.id);
 
 /* ---------- admin: gateway and providers ---------- */
 
@@ -1228,6 +1281,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
 
   ["GET", "/me", "active", getMe],
   ["PATCH", "/me", "active", patchMe],
+  ["POST", "/me/delete", "signed-in", deleteMe],
   ["GET", "/me/usage", "student", myUsage],
   ["GET", "/tiers", "active", getTiers],
   ["GET", "/plans", "active", getPlans],
@@ -1238,11 +1292,12 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/worksheets", "student", listSheets],
   ["POST", "/worksheets", "student", createSheet],
   ["GET", "/worksheets/:id/export", "student", exportSheet],
+  ["DELETE", "/worksheets/:id", "student", deleteSheet],
   ["GET", "/tutoring", "student", listTutoring],
   ["POST", "/tutoring", "student", startTutoring],
   ["POST", "/tutoring/:id/reply", "student", replyTutoring],
+  ["DELETE", "/tutoring/:id", "student", deleteTutoring],
   ["GET", "/syllabus", "student", listSyllabus],
-  ["POST", "/syllabus", "student", addSyllabus],
   ["DELETE", "/syllabus/:id", "student", removeSyllabus],
   ["GET", "/syllabus/:id/file", "student", openSyllabus],
   ["POST", "/promo", "student", applyPromo],
@@ -1264,6 +1319,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/admin/billing", "admin", getBilling],
   ["PUT", "/admin/billing", "admin", putBilling],
   ["PATCH", "/admin/students/:id", "admin", patchStudent],
+  ["POST", "/admin/students/:id/syllabus", "admin", addSyllabus],
   ["DELETE", "/admin/students/:id", "admin", removeStudent],
   ["GET", "/admin/gateway", "admin", getGateway],
   ["PUT", "/admin/gateway", "admin", putGateway],
@@ -1291,7 +1347,7 @@ const HEAVY: Record<string, RateBucket> = {
   "POST /worksheets": "ai",
   "POST /tutoring": "ai",
   "POST /tutoring/:id/reply": "ai",
-  "POST /syllabus": "files",
+  "POST /admin/students/:id/syllabus": "files",
   "GET /worksheets/:id/export": "files",
 };
 

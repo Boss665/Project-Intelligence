@@ -53,7 +53,12 @@ function readCookie(request: Request, name: string) {
   const header = request.headers.get("cookie") ?? "";
   for (const part of header.split(";")) {
     const [key, ...rest] = part.trim().split("=");
-    if (key === name) return decodeURIComponent(rest.join("="));
+    if (key !== name) continue;
+    try {
+      return decodeURIComponent(rest.join("="));
+    } catch {
+      return null; // a mangled cookie is the same as none, not a server error
+    }
   }
   return null;
 }
@@ -115,6 +120,9 @@ export function requireAccess(request: Request, access: Access): UserRow | null 
 
 const attempts = new Map<string, { count: number; resetAt: number }>();
 
+/** Most sign-in keys remembered at once (each is about 100 bytes). */
+const MAX_TRACKED = 50_000;
+
 export function tooManyAttempts(key: string, max: number) {
   const now = Date.now();
   const entry = attempts.get(key);
@@ -128,6 +136,11 @@ export function recordAttempt(key: string, windowMs: number) {
   if (!entry || entry.resetAt < now) attempts.set(key, { count: 1, resetAt: now + windowMs });
   else entry.count += 1;
   if (attempts.size > 5000) for (const [k, v] of attempts) if (v.resetAt < now) attempts.delete(k);
+  // Still too many (guesses spread over many addresses): drop the oldest, so memory stays bounded.
+  for (const k of attempts.keys()) {
+    if (attempts.size <= MAX_TRACKED) break;
+    attempts.delete(k);
+  }
 }
 
 /**

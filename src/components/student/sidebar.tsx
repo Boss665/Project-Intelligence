@@ -19,6 +19,7 @@ import {
   SquarePen,
   User,
   UserPen,
+  UserX,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -33,6 +34,7 @@ import { formatReset } from "@/lib/limits";
 import { chatStore } from "@/lib/chat-store";
 import { cn } from "@/lib/cn";
 import { useMyPlan } from "@/lib/use-plan";
+import { DeleteAccountDialog } from "@/components/delete-account";
 import { ProfileDialog } from "./profile-dialog";
 import { RegionDialog } from "./region-dialog";
 
@@ -74,6 +76,7 @@ export function StudentSidebar() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [regionOpen, setRegionOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const { tutoring } = useMyPlan();
   // Tutoring isn't on every plan (not on Basic).
   const mainNav = MAIN_NAV.filter((item) => tutoring || item.href !== "/tutoring");
@@ -137,6 +140,13 @@ export function StudentSidebar() {
             <span className="flex-1">Region &amp; level</span>
             <ChevronRight size={16} className="text-muted" aria-hidden="true" />
           </button>
+          {me?.role === "student" && (
+            <button type="button" onClick={() => setDeleteOpen(true)} className={cn(rowClass, "pl-[42px] text-sm")}>
+              <UserX size={16} className="text-muted" aria-hidden="true" />
+              <span className="flex-1">Delete account</span>
+              <ChevronRight size={16} className="text-muted" aria-hidden="true" />
+            </button>
+          )}
         </>
       )}
 
@@ -227,6 +237,7 @@ export function StudentSidebar() {
 
       <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
       <RegionDialog open={regionOpen} onClose={() => setRegionOpen(false)} />
+      <DeleteAccountDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} role="student" />
     </>
   );
 }

@@ -41,6 +41,9 @@ function useHumanCheck() {
 export function SignInForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // The admin's second step: shown once the server asks for the backup code.
+  const [askCode, setAskCode] = useState(false);
+  const [backupCode, setBackupCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const human = useHumanCheck();
@@ -51,8 +54,9 @@ export function SignInForm() {
     setBusy(true);
     setProblem("");
     try {
-      go(homeFor(await signIn({ email, password, turnstileToken: human.token })));
+      go(homeFor(await signIn({ email, password, backupCode: askCode ? backupCode : undefined, turnstileToken: human.token })));
     } catch (e) {
+      if ((e as { code?: string }).code === "backup-code") setAskCode(true);
       setProblem(e instanceof Error ? e.message : "Couldn't sign in. Try again.");
       human.reset();
       setBusy(false);
@@ -69,6 +73,19 @@ export function SignInForm() {
         <Field label="Password">
           <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
+        {askCode && (
+          <Field label="Admin backup code" hint="The code that was made for this server. Dashes are optional.">
+            <Input
+              autoFocus
+              autoComplete="one-time-code"
+              spellCheck={false}
+              required
+              value={backupCode}
+              onChange={(e) => setBackupCode(e.target.value)}
+              className="font-mono tracking-wider"
+            />
+          </Field>
+        )}
         <Turnstile key={human.key} action="login" onToken={human.setToken} />
         {problem && <ErrorNote>{problem}</ErrorNote>}
         <Button type="submit" variant="primary" disabled={busy || !human.token}>

@@ -47,7 +47,7 @@ Other commands:
 | `/study` | Turn notes into flashcards or quizzes |
 | `/worksheets` | Make practice sheets by subject, level and topic (mixed MCQ, short-answer, structured and open-ended questions), downloadable as PDF or Word with working space and an optional answer key |
 | `/tutoring` | Step-by-step tutoring sessions |
-| `/syllabus` | Save syllabus documents |
+| `/syllabus` | The student's syllabus documents. Students email them in; the admin adds them from Users & access |
 | `/chat` | Everyday chat about anything, not just schoolwork |
 | `/contact` | Support email and beta notes |
 | `/plans` | Plans, the student's trial or paid status, their parent link code, and a promo code box |
@@ -110,7 +110,7 @@ DEPLOY.md has the Caddy and DNS steps.
 
 ## How the server works
 
-- **Accounts.** Students and parents sign up and wait; an admin approves them under Users & access. Parents can also make logins for their children, which are ready at once.
+- **Accounts.** Students and parents sign up and wait; an admin approves them under Users & access. Parents can also make logins for their children, which are ready at once. Students and parents can delete their own account (Settings, or the Family page) after typing their password; the admin account can only be changed on the server.
 - **Trials and payments.** Each student gets one free trial (3 days on the Free trial plan by default, with a usage limit that never resets). After it, the AI is locked until a parent pays: the parent pays by PayNow with a reference code and an admin confirms it, which adds 30 days. The rules are in `src/server/billing.ts`. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
 - **Every message is checked on the server** before anything is sent to a provider: signed in, approved, plan includes the tier, under the plan's 5-hour, daily and weekly usage limits (tokens x tier multiplier), under the monthly spend limit.
 - **Where requests go.** The gateway first, then each switched-on provider that has a key, in list order. Turning off "Switch providers automatically" uses only the first.
@@ -124,6 +124,7 @@ Settings the server reads:
 | --- | --- |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Creates the admin account, and resets its password on each start |
 | `ADMIN_NAME` | Name shown for the admin (default "Admin") |
+| `ADMIN_BACKUP_HASH` | Hash of the admin's backup code: with it set, the admin signs in with password and code (DEPLOY.md step 9) |
 | `DATA_DIR` | Where the database and files are kept |
 | `APP_SECRET` | Secret used to encrypt saved API keys (optional) |
 | `APP_TIMEZONE` | Time zone for "today", the daily and weekly limits (default `Asia/Singapore`) |
@@ -138,8 +139,7 @@ The prompt the app ships with is in `src/lib/prompts.ts`. The server fills the d
 
 - **Payments.** Plans are switched by the admin; promo codes are recorded but nothing is billed.
 - **Streaming.** A reply appears when it is complete, not word by word.
-- **Files in chat.** The home chat doesn't take attachments. Study sets and the Syllabus screen do. Syllabus files must be PDF, `.docx` or text; scanned PDFs are marked as having no readable text.
-- **A second sign-in step for admins.** Until then, keep the Caddy password on `/admin` (see DEPLOY.md).
+- **Files in chat.** The home chat doesn't take attachments. Study sets do. Syllabus files are emailed in and added by the admin; they must be PDF, `.docx` or text, and scanned PDFs are marked as having no readable text.
 - **Spend alerts by email.** The admin panel shows a warning at the alert level and at the limit, but nothing is emailed.
 - **Password reset for students.** An admin can remove the account so the student signs up again.
 

@@ -18,11 +18,11 @@ process.env.ADMIN_EMAIL = "admin@test.sg";
 process.env.ADMIN_PASSWORD = "first-password";
 process.env.APP_TIMEZONE = "Asia/Singapore";
 
-const { db, setSetting } = await import("./db");
+const { db, getItem, saveItem, setSetting } = await import("./db");
 const { startOf } = await import("./time");
 const { addPaidDays, discounted, startTrial } = await import("./billing");
 const { startSession } = await import("./auth");
-const { encrypt, newId } = await import("./crypto");
+const { encrypt, hashPassword, newId } = await import("./crypto");
 const { generate } = await import("./ai");
 const { handle } = await import("./routes");
 
@@ -39,6 +39,21 @@ function addStudent() {
 
 function cookieFor(userId: string) {
   return startSession(userId).split(";")[0];
+}
+
+/** Calls the API the way the app's pages do. */
+function api(method: string, route: string, init: { cookie?: string; json?: unknown; form?: FormData } = {}) {
+  const headers: Record<string, string> = {};
+  if (init.cookie) headers.cookie = init.cookie;
+  if (init.json !== undefined) headers["content-type"] = "application/json";
+  const body = init.form ?? (init.json === undefined ? undefined : JSON.stringify(init.json));
+  return handle(new Request(`http://app.test/api/${route}`, { method, headers, body }), route.split("/"));
+}
+
+function restart() {
+  db().close();
+  delete (globalThis as { __appDb?: unknown }).__appDb;
+  db();
 }
 
 /* ---------- time and money ---------- */
@@ -152,15 +167,93 @@ test("a promo code already used on a payment isn't offered again", async () => {
 test("changing the admin password signs out old sessions; a plain restart doesn't", () => {
   const admin = db().prepare("SELECT id FROM users WHERE email = 'admin@test.sg'").get() as { id: string };
   const sessions = () => (db().prepare("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?").get(admin.id) as { n: number }).n;
-  const restart = () => {
-    db().close();
-    delete (globalThis as { __appDb?: unknown }).__appDb;
-    db();
-  };
   startSession(admin.id);
   restart();
   assert.equal(sessions(), 1, "same password: still signed in");
   process.env.ADMIN_PASSWORD = "second-password";
   restart();
   assert.equal(sessions(), 0, "new password: old sessions are gone");
+});
+
+test("with a backup hash set, the admin needs the code as well as the password", async () => {
+  const signIn = (backupCode?: string) => api("POST", "auth/login", { json: { email: "admin@test.sg", password: process.env.ADMIN_PASSWORD, backupCode } });
+  process.env.ADMIN_BACKUP_HASH = hashPassword("0123456789abcdef0123");
+  try {
+    const noCode = await signIn();
+    assert.equal(noCode.status, 401);
+    assert.equal(((await noCode.json()) as { code: string }).code, "backup-code");
+    assert.equal((await signIn("ffff-ffff-ffff-ffff-ffff")).status, 401);
+    const ok = await signIn("0123-4567-89AB-CDEF-0123");
+    assert.equal(ok.status, 200, "dashes and capitals are fine");
+    assert.match(ok.headers.get("set-cookie") ?? "", /^sid=/);
+  } finally {
+    delete process.env.ADMIN_BACKUP_HASH;
+  }
+});
+
+test("a new or changed backup hash signs the admin out everywhere", () => {
+  const admin = db().prepare("SELECT id FROM users WHERE role = 'admin'").get() as { id: string };
+  const sessions = () => (db().prepare("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?").get(admin.id) as { n: number }).n;
+  startSession(admin.id);
+  process.env.ADMIN_BACKUP_HASH = hashPassword("aaaa");
+  try {
+    restart();
+    assert.equal(sessions(), 0);
+  } finally {
+    delete process.env.ADMIN_BACKUP_HASH;
+    restart();
+  }
+});
+
+test("students and parents can delete their own account, with their password", async () => {
+  const id = addStudent();
+  db().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword("student-pass"), id);
+  saveItem(id, "worksheet", { id: "w_mine" });
+  const cookie = cookieFor(id);
+
+  const wrong = await api("POST", "me/delete", { cookie, json: { password: "nope" } });
+  assert.equal(wrong.status, 403);
+  assert.ok(db().prepare("SELECT 1 FROM users WHERE id = ?").get(id), "still there after a wrong password");
+
+  const right = await api("POST", "me/delete", { cookie, json: { password: "student-pass" } });
+  assert.equal(right.status, 200);
+  assert.equal(db().prepare("SELECT 1 FROM users WHERE id = ?").get(id), undefined);
+  assert.equal(getItem(id, "worksheet", "w_mine"), undefined);
+  assert.equal((await api("GET", "me", { cookie })).status, 401, "signed out");
+});
+
+test("the admin account can't be deleted from the web", async () => {
+  const admin = db().prepare("SELECT id FROM users WHERE role = 'admin'").get() as { id: string };
+  const response = await api("POST", "me/delete", { cookie: cookieFor(admin.id), json: { password: process.env.ADMIN_PASSWORD } });
+  assert.equal(response.status, 400);
+});
+
+test("students can delete their own worksheets and tutoring sessions, not anyone else's", async () => {
+  const mine = addStudent();
+  const theirs = addStudent();
+  saveItem(theirs, "worksheet", { id: "w_theirs" });
+  saveItem(mine, "tutoring", { id: "t_mine" });
+  await api("DELETE", "worksheets/w_theirs", { cookie: cookieFor(mine) });
+  assert.ok(getItem(theirs, "worksheet", "w_theirs"), "someone else's worksheet is untouched");
+  await api("DELETE", "tutoring/t_mine", { cookie: cookieFor(mine) });
+  assert.equal(getItem(mine, "tutoring", "t_mine"), undefined);
+});
+
+test("syllabus files come in through the admin, not straight from students", async () => {
+  const id = addStudent();
+  const form = () => {
+    const data = new FormData();
+    data.set("file", new File(["Fractions and decimals"], "maths.txt"));
+    data.set("subject", "Mathematics");
+    data.set("level", "Primary 5");
+    return data;
+  };
+  assert.equal((await api("POST", "syllabus", { cookie: cookieFor(id), form: form() })).status, 404);
+  assert.equal((await api("POST", `admin/students/${id}/syllabus`, { cookie: cookieFor(id), form: form() })).status, 403);
+
+  const admin = db().prepare("SELECT id FROM users WHERE role = 'admin'").get() as { id: string };
+  const added = await api("POST", `admin/students/${id}/syllabus`, { cookie: cookieFor(admin.id), form: form() });
+  assert.equal(added.status, 200);
+  const docs = (await (await api("GET", "syllabus", { cookie: cookieFor(id) })).json()) as Array<{ name: string; readable: boolean }>;
+  assert.deepEqual(docs.map((d) => [d.name, d.readable]), [["maths.txt", true]]);
 });

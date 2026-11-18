@@ -1,0 +1,52 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { Button, ErrorNote } from "@/components/ui/core";
+import { Field, Input } from "@/components/ui/form";
+import { Dialog } from "@/components/ui/overlay";
+import { deleteAccount, go } from "@/lib/api";
+
+const WHAT_GOES = {
+  student: "Your study sets, worksheets, tutoring sessions and syllabus files are deleted, and you're signed out.",
+  parent: "Your children keep their own accounts but are no longer linked to you, and any payment you haven't finished is cancelled.",
+};
+
+/** Deletes the signed-in student's or parent's own account, after they type their password. */
+export function DeleteAccountDialog({ open, onClose, role }: { open: boolean; onClose: () => void; role: "student" | "parent" }) {
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setProblem("");
+    try {
+      await deleteAccount(password);
+      go("/login");
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : "Couldn't delete your account. Try again.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onClose={onClose} title="Delete your account">
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <p className="text-[15px] text-muted">
+          {WHAT_GOES[role]} This can&apos;t be undone.
+        </p>
+        <Field label="Type your password to confirm">
+          <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        </Field>
+        {problem && <ErrorNote>{problem}</ErrorNote>}
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Keep my account</Button>
+          <Button type="submit" variant="danger" disabled={busy || !password}>
+            {busy ? "Deleting…" : "Delete my account"}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

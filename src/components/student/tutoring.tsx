@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Trash2 } from "lucide-react";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Composer } from "@/components/chat/composer";
@@ -20,7 +20,7 @@ import {
   Tag,
 } from "@/components/ui/core";
 import { Field, Segmented, Textarea } from "@/components/ui/form";
-import { keys, listSessions, replyInSession, startSession } from "@/lib/api";
+import { deleteSession, keys, listSessions, replyInSession, startSession } from "@/lib/api";
 import { SUBJECTS } from "@/lib/config";
 import { useMyPlan } from "@/lib/use-plan";
 import type { HelpLevel, TutoringSession } from "@/lib/types";
@@ -72,6 +72,11 @@ export function TutoringScreen() {
     }
   }
 
+  async function remove(id: string) {
+    await deleteSession(id);
+    mutate(keys.sessions);
+  }
+
   if (active) return <SessionView session={active} onBack={() => setActiveId(null)} />;
 
   return (
@@ -107,6 +112,9 @@ export function TutoringScreen() {
             {sessions.map((s) => (
               <ListRow key={s.id} title={s.topic} meta={`${s.subject} · Step ${s.step} of ${s.totalSteps}`}>
                 <Button onClick={() => setActiveId(s.id)}>Resume</Button>
+                <Button variant="quiet" aria-label={`Delete ${s.topic}`} onClick={() => remove(s.id)}>
+                  <Trash2 size={16} aria-hidden="true" />
+                </Button>
               </ListRow>
             ))}
           </List>

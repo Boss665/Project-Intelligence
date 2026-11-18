@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   user_id TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions (user_id);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -396,6 +397,17 @@ function seed(conn: DatabaseSync) {
     }
   } else if (!conn.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
     console.warn("[setup] No admin account yet. Set ADMIN_EMAIL and ADMIN_PASSWORD, then restart.");
+  }
+
+  // A new or changed ADMIN_BACKUP_HASH signs the admin out everywhere, so every
+  // admin session from then on has passed the new code.
+  const backup = createHash("sha256").update(process.env.ADMIN_BACKUP_HASH?.trim() ?? "").digest("hex");
+  const seen = conn.prepare("SELECT value FROM settings WHERE key = 'admin_backup_hash'").get() as { value: string } | undefined;
+  if (seen?.value !== backup) {
+    conn.exec("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE role = 'admin')");
+    conn
+      .prepare("INSERT INTO settings (key, value) VALUES ('admin_backup_hash', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(backup);
   }
 }
 

@@ -28,7 +28,8 @@ import {
   removeStudent,
   updateStudent,
 } from "@/lib/api";
-import type { PlanId } from "@/lib/types";
+import type { PlanId, Student } from "@/lib/types";
+import { AddSyllabusDialog } from "./add-syllabus";
 
 export function UsersScreen() {
   const pending = useSWR(keys.pending, listPending);
@@ -39,6 +40,7 @@ export function UsersScreen() {
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [syllabusFor, setSyllabusFor] = useState<Student | null>(null);
 
   async function run(id: string, action: () => Promise<void>, refresh: string[]) {
     setBusyId(id);
@@ -183,6 +185,11 @@ export function UsersScreen() {
                       <td className="stack-actions px-4 py-2">
                         <div className="flex justify-end gap-2 whitespace-nowrap">
                           {confirmId !== s.id && (
+                            <Button size="sm" onClick={() => setSyllabusFor(s)}>
+                              Add syllabus
+                            </Button>
+                          )}
+                          {confirmId !== s.id && (
                           <Button
                             size="sm"
                             disabled={busy}
@@ -277,6 +284,7 @@ export function UsersScreen() {
           </List>
         )}
       </Section>
+      <AddSyllabusDialog student={syllabusFor} onClose={() => setSyllabusFor(null)} />
     </Page>
   );
 }
