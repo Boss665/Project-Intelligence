@@ -201,7 +201,7 @@ export function StudentSidebar({ site = "study" }: { site?: Site }) {
         </>
       )}
 
-      <AdminLink onNavigate={closeMobile} external={chatSite} />
+      <AdminLink onNavigate={closeMobile} />
       <UsageMeter />
       <UserRow />
     </>
@@ -463,23 +463,19 @@ function UserRow() {
   );
 }
 
-/** On the Chat site the admin panel is on Study (sign in there too: each site has its own sign-in). */
-function AdminLink({ onNavigate, external = false }: { onNavigate: () => void; external?: boolean }) {
+/**
+ * The admin panel is on its own site (home.); /admin is sent there by
+ * src/proxy.ts, or served here on your own computer. Each site has its own
+ * sign-in, so the admin signs in there too.
+ */
+function AdminLink({ onNavigate }: { onNavigate: () => void }) {
   const { data: me } = useSWR(keys.me, getMe);
   if (me?.role !== "admin") return null;
-  if (external) {
-    return (
-      <a href={`${STUDY_URL}/admin`} className={rowClass}>
-        <ShieldCheck size={18} className="text-muted" aria-hidden="true" />
-        <span className="flex-1">Admin panel</span>
-        <ArrowUpRight size={15} className="text-muted" aria-hidden="true" />
-      </a>
-    );
-  }
   return (
-    <Link href="/admin" onClick={onNavigate} className={rowClass}>
+    <a href="/admin" onClick={onNavigate} className={rowClass}>
       <ShieldCheck size={18} className="text-muted" aria-hidden="true" />
-      <span>Admin panel</span>
-    </Link>
+      <span className="flex-1">Admin panel</span>
+      <ArrowUpRight size={15} className="text-muted" aria-hidden="true" />
+    </a>
   );
 }

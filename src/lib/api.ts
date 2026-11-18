@@ -86,7 +86,8 @@ function redirectFor(status: number, code?: string) {
   const path = window.location.pathname;
   if (status === 401 && path !== "/login" && path !== "/signup") go("/login");
   if (status === 403 && (code === "waiting" || code === "suspended") && path !== "/pending") go("/pending");
-  if (status === 403 && code === "not-admin") go("/");
+  // Not on admin pages: on the admin host "/" leads back to /admin (the admin gate explains instead).
+  if (status === 403 && code === "not-admin" && !path.startsWith("/admin")) go("/");
   if (status === 403 && code === "not-student" && path !== "/family") go("/family");
   if (status === 403 && code === "not-parent" && path === "/family") go("/");
 }

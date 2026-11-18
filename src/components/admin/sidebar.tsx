@@ -9,7 +9,7 @@ import { Brand } from "@/components/brand";
 import { TwoFactorDialog } from "@/components/two-factor";
 import { getMe, keys, signOut } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { CHAT_URL } from "@/lib/config";
+import { CHAT_URL, STUDY_URL } from "@/lib/config";
 
 const NAV: Array<{ href: string; label: string; icon: LucideIcon }> = [
   { href: "/admin/users", label: "Users & access", icon: Users },
@@ -83,10 +83,11 @@ export function AdminSidebar() {
           <span className="text-xs text-muted">{me?.twoFactor ? "On" : "Off"}</span>
         </button>
         <span className="eyebrow hidden px-3 pt-2 pb-1 text-silver-dim md:block">Open</span>
-        <Link href="/" className={cn(rowClass, "hidden md:flex")}>
+        <a href={STUDY_URL} className={cn(rowClass, "hidden md:flex")}>
           <BookOpen size={18} className="text-muted" aria-hidden="true" />
-          <span>Study</span>
-        </Link>
+          <span className="flex-1">Study</span>
+          <ArrowUpRight size={15} className="text-muted" aria-hidden="true" />
+        </a>
         <a href={CHAT_URL} className={cn(rowClass, "hidden md:flex")}>
           <MessageCircle size={18} className="text-muted" aria-hidden="true" />
           <span className="flex-1">Chat site</span>

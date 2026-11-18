@@ -62,7 +62,11 @@ Other commands:
 
 ## The Chat site
 
-Nightfall Chat lives at `chat.nightfall-lightspeedai.xyz` and is served by this same app (locally: http://chat.localhost:3000). Its pages are in `src/app/chat-app`; `src/proxy.ts` shows them at the site's own paths (`/` is the chat, `/plans` its plans, `/login` its sign-in) and sends Study pages and `/admin` back to `app.`.
+Nightfall Chat lives at `chat.nightfall-lightspeedai.xyz` and is served by this same app (locally: http://chat.localhost:3000). Its pages are in `src/app/chat-app`; `src/proxy.ts` shows them at the site's own paths (`/` is the chat, `/plans` its plans, `/login` its sign-in) and sends Study pages back to `app.`.
+
+## The admin panel
+
+One admin panel covers Study and the Chat site, at `home.nightfall-lightspeedai.xyz`. `src/proxy.ts` sends `/admin` (and the admin's `/login/recovery`) there from the other sites, and any other page on `home.` to Study. On your own computer the panel works at http://localhost:3000/admin as before (or http://home.localhost:3000). Set `ADMIN_HOSTS` empty to serve it on every host again.
 
 | Address (on `chat.`) | Screen |
 | --- | --- |
@@ -151,6 +155,8 @@ Settings the server reads:
 | `SITE_HOSTS` | Hosts that show the main website (default the main domain and its `www.`) |
 | `APP_ORIGIN` | Where the main website sends app paths (default `https://app.` + the main domain) |
 | `CHAT_HOSTS` | Hosts that show the Chat site (default `chat.` + the main domain, and `chat.localhost`) |
+| `ADMIN_HOSTS` | Hosts that show the admin panel (default `home.` + the main domain, and `home.localhost`); empty serves it everywhere |
+| `ADMIN_ORIGIN` | Where `/admin` on the other sites is sent (default `https://home.` + the main domain) |
 | `CHAT_ORIGIN` | The Chat site's address, for Study's old `/chat` link and reset emails asked for there (default `https://chat.` + the main domain) |
 
 ### The AI's system prompt

@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { MAIN_DOMAIN } from "@/lib/config";
+import { ADMIN_URL, MAIN_DOMAIN } from "@/lib/config";
 
 const hostList = (value: string) =>
   value
@@ -19,6 +19,18 @@ const SITE_HOSTS = hostList(process.env.SITE_HOSTS ?? `${MAIN_DOMAIN},www.${MAIN
  */
 const CHAT_HOSTS = hostList(process.env.CHAT_HOSTS ?? `chat.${MAIN_DOMAIN},chat.localhost`);
 
+/**
+ * Hosts that show the admin panel (src/app/admin), for Study and the Chat
+ * site alike. On the product subdomains /admin is sent here. Set
+ * ADMIN_HOSTS to empty to serve the admin panel on every host again.
+ */
+const ADMIN_HOSTS = hostList(process.env.ADMIN_HOSTS ?? `home.${MAIN_DOMAIN},home.localhost`);
+const ADMIN_ORIGIN = (process.env.ADMIN_ORIGIN ?? ADMIN_URL).replace(/\/+$/, "");
+/** Admin-only pages: the panel and the admin's recovery sign-in. */
+const ADMIN_ONLY = ["/admin", "/login/recovery"];
+/** What the admin host serves besides the panel: signing in and out. */
+const ADMIN_HOST_PATHS = ["/login", "/forgot", "/reset", "/pending"];
+
 /** The address of the Study app, where the main website and the Chat site send Study paths. */
 const APP_ORIGIN = (process.env.APP_ORIGIN ?? `https://app.${MAIN_DOMAIN}`).replace(/\/+$/, "");
 /** The address of the Chat site, where Study sends its old Chat page. */
@@ -31,18 +43,20 @@ const OPEN_PATHS = ["/login", "/login/recovery", "/signup", "/forgot", "/reset",
 const CHAT_DIR = "/chat-app";
 
 /** Study pages: on the Chat site they go to the same page on Study. */
-const STUDY_ONLY = ["/admin", "/family", "/study", "/worksheets", "/tutoring", "/syllabus", "/login/recovery"];
+const STUDY_ONLY = ["/family", "/study", "/worksheets", "/tutoring", "/syllabus"];
 
 const under = (path: string, prefixes: string[]) => prefixes.some((p) => path === p || path.startsWith(`${p}/`));
 
 /**
- * Three jobs:
+ * Four jobs:
  * 1. On the main domain, show the product website (src/app/site) at "/" and
  *    send any other path to the same path on the app's subdomain.
  * 2. On the Chat site's host, show the pages in src/app/chat-app at the same
  *    paths ("/" is the chat, "/plans" its plans), and send Study's own pages
  *    (and the admin panel) to Study.
- * 3. Send visitors without a sign-in cookie to the sign-in page. This only
+ * 3. On the admin host (home.), show the admin panel; everything else goes
+ *    to Study. On the product subdomains, /admin goes to the admin host.
+ * 4. Send visitors without a sign-in cookie to the sign-in page. This only
  *    saves them a blank screen: the real checks happen in src/server, on
  *    every request for data.
  */
@@ -57,6 +71,18 @@ export function proxy(request: NextRequest) {
     if (path === "/") return NextResponse.rewrite(new URL("/site", request.url));
     if (path === "/site") return NextResponse.redirect(new URL("/", request.url));
     return NextResponse.redirect(`${APP_ORIGIN}${path}${search}`);
+  }
+
+  if (ADMIN_HOSTS.includes(hostname)) {
+    if (path === "/") return NextResponse.redirect(`${scheme}://${host}/admin`);
+    if (!under(path, ADMIN_ONLY) && !ADMIN_HOST_PATHS.includes(path)) return NextResponse.redirect(`${APP_ORIGIN}${path}${search}`);
+    if (OPEN_PATHS.includes(path) || request.cookies.has("sid")) return NextResponse.next();
+    return NextResponse.redirect(`${scheme}://${host}/login`);
+  }
+
+  // The admin panel lives on the admin host. Your own computer (localhost) serves it anywhere.
+  if (ADMIN_HOSTS.length > 0 && under(path, ADMIN_ONLY) && hostname.endsWith(MAIN_DOMAIN)) {
+    return NextResponse.redirect(`${ADMIN_ORIGIN}${path}${search}`);
   }
 
   if (CHAT_HOSTS.includes(hostname)) {

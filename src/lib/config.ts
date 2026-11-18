@@ -21,6 +21,9 @@ export const STUDY_URL = `https://app.${MAIN_DOMAIN}`;
 export const CHAT_NAME = "Nightfall Chat";
 export const CHAT_URL = `https://chat.${MAIN_DOMAIN}`;
 
+/** The admin panel for every product, on its own subdomain (see src/proxy.ts). */
+export const ADMIN_URL = `https://home.${MAIN_DOMAIN}`;
+
 /**
  * Cloudflare Turnstile site key for the sign-in and sign-up forms. It's public
  * (it's sent to every browser); the matching secret key is only on the server,
