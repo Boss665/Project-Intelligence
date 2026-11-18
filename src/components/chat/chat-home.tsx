@@ -99,7 +99,10 @@ export function ChatHome({ kind = "study" }: { kind?: "study" | "general" }) {
       const reply = await sendMessage({ mode: general ? "general" : "chat", tier, effort, text, chatId });
       store.add(reply);
       mutate(keys.myUsage);
+      mutate(keys.chats);
     } catch (e) {
+      // A new chat that the plan has no room for: drop the unsent message.
+      if ((e as { code?: string }).code === "chat-limit" && !chatId) store.clear();
       setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
     } finally {
       setPending(false);

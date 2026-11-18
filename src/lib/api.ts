@@ -11,6 +11,7 @@
 import { DEFAULT_PROMPTS } from "./prompts";
 import type {
   BillingSettings,
+  ChatList,
   ChatMessage,
   CurrentUser,
   Effort,
@@ -47,6 +48,7 @@ import type {
 export const keys = {
   me: "me",
   myUsage: "my-usage",
+  chats: "chats",
   tiers: "tiers",
   plans: "plans",
   studySets: "study-sets",
@@ -128,6 +130,10 @@ export const getSession = () => get<SessionInfo>("/auth/session");
 /** Signs in with a password (plus an app code once asked for it), or, for the admin, with the backup code alone. */
 export const signIn = (input: { email: string; password?: string; totpCode?: string; backupCode?: string; turnstileToken: string }) => call<SessionInfo>("POST", "/auth/login", input, true);
 
+/** Emails a password-reset link. The answer is the same whether or not the address has an account. */
+export const forgotPassword = (input: { email: string; turnstileToken: string }) => call<{ ok: true }>("POST", "/auth/forgot", input, true);
+export const resetPassword = (input: { token: string; password: string }) => call<{ ok: true }>("POST", "/auth/reset", input, true);
+
 export const signUp = (input: {
   name: string;
   email: string;
@@ -187,6 +193,11 @@ export interface SendMessageInput {
 
 /** Sends a message and returns the AI's reply. */
 export const sendMessage = (input: SendMessageInput) => call<ChatMessage>("POST", "/chat", input, true);
+
+/** The Chat page's saved conversations (kept 7 days) and how many the plan allows. */
+export const listChats = () => get<ChatList>("/chats");
+export const getChat = (id: string) => get<ChatMessage[]>(`/chats/${id}`);
+export const deleteChat = (id: string) => call<void>("DELETE", `/chats/${id}`);
 
 /* ---------- student: study sets ---------- */
 

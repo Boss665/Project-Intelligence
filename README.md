@@ -125,6 +125,7 @@ Settings the server reads:
 | --- | --- |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Creates the admin account, and resets its password on each start |
 | `ADMIN_NAME` | Name shown for the admin (default "Admin") |
+| `RESEND_API_KEY`, `MAIL_FROM`, `APP_ORIGIN` | Send password-reset emails through Resend; `APP_ORIGIN` is the address put in the link (DEPLOY.md, password-reset email) |
 | `ADMIN_BACKUP_HASH` | Hash of the admin's backup code, a second way to sign in as the admin if the password or phone is lost (DEPLOY.md step 9) |
 | `DATA_DIR` | Where the database and files are kept |
 | `APP_SECRET` | Secret used to encrypt saved API keys (optional) |

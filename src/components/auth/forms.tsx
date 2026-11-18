@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import useSWR from "swr";
 import { Button, Card, ErrorNote } from "@/components/ui/core";
 import { Field, Input, Segmented } from "@/components/ui/form";
 import { LevelPicker } from "@/components/ui/level-picker";
-import { getSession, go, signIn, signOut, signUp, type SessionInfo } from "@/lib/api";
+import { forgotPassword, getSession, go, resetPassword, signIn, signOut, signUp, type SessionInfo } from "@/lib/api";
 import { Turnstile } from "./turnstile";
 
 /** Where someone belongs once the server knows who they are. */
@@ -14,6 +14,10 @@ function homeFor(session: SessionInfo) {
   if (session.status !== "active") return "/pending";
   if (session.role === "parent") return "/family";
   return session.role === "admin" ? "/admin" : "/";
+}
+
+function noChanges() {
+  return () => {};
 }
 
 const linkClass = "font-medium text-ink underline underline-offset-4";
@@ -38,9 +42,9 @@ function useHumanCheck() {
   };
 }
 
-export function SignInForm() {
-  // "backup" is the admin's way in when the password or phone is lost: email and backup code only.
-  const [mode, setMode] = useState<"password" | "backup">("password");
+export function SignInForm({ recovery = false }: { recovery?: boolean }) {
+  // "backup" is the admin's way in when the password or phone is lost: email and recovery code only.
+  const [mode, setMode] = useState<"password" | "backup">(recovery ? "backup" : "password");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   // Shown once the server says this account uses an authenticator app.
@@ -77,13 +81,13 @@ export function SignInForm() {
 
   return (
     <Card>
-      <h1 className="font-display text-2xl font-semibold">{backup ? "Admin backup sign-in" : "Sign in"}</h1>
+      <h1 className="font-display text-2xl font-semibold">{backup ? "Recovery sign-in" : "Sign in"}</h1>
       <form onSubmit={submit} className="flex flex-col gap-4">
         <Field label="Email">
           <Input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
         {backup ? (
-          <Field label="Backup code" hint="The code made on the server for the admin account. Dashes are optional.">
+          <Field label="Recovery code" hint="Dashes are optional.">
             <Input
               autoComplete="off"
               spellCheck={false}
@@ -95,9 +99,14 @@ export function SignInForm() {
           </Field>
         ) : (
           <>
-            <Field label="Password">
-              <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-            </Field>
+            <div className="flex flex-col gap-1.5">
+              <Field label="Password">
+                <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+              </Field>
+              <Link href="/forgot" className="w-fit self-end text-[13px] text-muted underline-offset-4 hover:text-ink hover:underline">
+                Forgot password?
+              </Link>
+            </div>
             {askTotp && (
               <Field label="Code from your authenticator app" hint="Lost your phone? Ask the admin to turn off two-step sign-in for you.">
                 <Input
@@ -134,11 +143,6 @@ export function SignInForm() {
           </>
         )}
       </p>
-      {!backup && (
-        <button type="button" onClick={switchMode} className="w-fit text-[13px] text-muted underline-offset-4 hover:text-ink hover:underline">
-          Admin: use the backup code
-        </button>
-      )}
     </Card>
   );
 }
@@ -258,6 +262,135 @@ export function PendingNotice() {
         )}
         <Button onClick={signOut}>Sign out</Button>
       </div>
+    </Card>
+  );
+}
+
+/** Asks for a reset link by email. Says the same thing whether or not the address has an account. */
+export function ForgotForm() {
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [problem, setProblem] = useState("");
+  const human = useHumanCheck();
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!human.token) return setProblem(ROBOT_NOTE);
+    setBusy(true);
+    setProblem("");
+    try {
+      await forgotPassword({ email, turnstileToken: human.token });
+      setSent(true);
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : "Couldn't send that. Try again.");
+      human.reset();
+    }
+    setBusy(false);
+  }
+
+  if (sent) {
+    return (
+      <Card>
+        <h1 className="font-display text-2xl font-semibold">Check your email</h1>
+        <p className="text-muted">
+          If <span className="text-ink">{email}</span> has an account, we&apos;ve sent a link to choose a new password. It works for an hour. Nothing
+          there? Check your spam folder.
+        </p>
+        <Link href="/login" className={linkClass}>
+          Back to sign in
+        </Link>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <h1 className="font-display text-2xl font-semibold">Forgot your password?</h1>
+      <p className="text-muted">Enter your email and we&apos;ll send you a link to choose a new one.</p>
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <Field label="Email">
+          <Input type="email" autoComplete="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <Turnstile key={human.key} action="forgot" onToken={human.setToken} />
+        {problem && <ErrorNote>{problem}</ErrorNote>}
+        <Button type="submit" variant="primary" disabled={busy || !human.token}>
+          {busy ? "Sending…" : "Send reset link"}
+        </Button>
+      </form>
+      <Link href="/login" className={linkClass}>
+        Back to sign in
+      </Link>
+    </Card>
+  );
+}
+
+/** The page the emailed link opens: choose a new password. */
+export function ResetForm() {
+  // The link carries the token in its address; null until the page is in the browser.
+  const token = useSyncExternalStore(
+    noChanges,
+    () => new URLSearchParams(window.location.search).get("token") ?? "",
+    () => null
+  );
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setProblem("");
+    try {
+      await resetPassword({ token: token ?? "", password });
+      setDone(true);
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : "Couldn't change the password. Try again.");
+    }
+    setBusy(false);
+  }
+
+  if (token === null) return <Card><h1 className="font-display text-2xl font-semibold">One moment…</h1></Card>;
+  if (done) {
+    return (
+      <Card>
+        <h1 className="font-display text-2xl font-semibold">Password changed</h1>
+        <p className="text-muted">You&apos;ve been signed out everywhere. Sign in with your new password.</p>
+        <Link href="/login" className={linkClass}>
+          Go to sign in
+        </Link>
+      </Card>
+    );
+  }
+  if (!token) {
+    return (
+      <Card>
+        <h1 className="font-display text-2xl font-semibold">This link isn&apos;t complete</h1>
+        <p className="text-muted">Open the link from the email again, or ask for a new one.</p>
+        <Link href="/forgot" className={linkClass}>
+          Send a new link
+        </Link>
+      </Card>
+    );
+  }
+  return (
+    <Card>
+      <h1 className="font-display text-2xl font-semibold">Choose a new password</h1>
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <Field label="New password" hint="At least 8 characters.">
+          <Input type="password" autoComplete="new-password" required minLength={8} autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+        </Field>
+        {problem && <ErrorNote>{problem}</ErrorNote>}
+        <Button type="submit" variant="primary" disabled={busy}>
+          {busy ? "Saving…" : "Change password"}
+        </Button>
+      </form>
+      {problem.includes("expired") && (
+        <Link href="/forgot" className={linkClass}>
+          Send a new link
+        </Link>
+      )}
     </Card>
   );
 }

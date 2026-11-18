@@ -55,6 +55,12 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions (user_id);
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS password_resets_by_user ON password_resets (user_id);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -153,11 +159,11 @@ const scaled = (times: number) => ({
   total: 0,
 });
 export const DEFAULT_PLANS: Plan[] = [
-  { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 50_000 }, tiers: ["lite", "standard"], tutoring: true },
-  { id: "basic", name: "Basic", price: "S$4.50", limits: scaled(1), tiers: ["lite", "standard"], tutoring: false },
-  { id: "pro", name: "Pro", price: "S$10", limits: scaled(3), tiers: ["lite", "standard", "pro"], tutoring: true },
-  { id: "max", name: "Max (x3)", price: "S$25", limits: scaled(9), tiers: ["lite", "standard", "pro"], tutoring: true },
-  { id: "max5", name: "Max (x5)", price: "S$40", limits: scaled(15), tiers: ["lite", "standard", "pro"], tutoring: true },
+  { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 50_000 }, tiers: ["lite", "standard"], tutoring: true, openChats: 2 },
+  { id: "basic", name: "Basic", price: "S$4.50", limits: scaled(1), tiers: ["lite", "standard"], tutoring: false, openChats: 3 },
+  { id: "pro", name: "Pro", price: "S$10", limits: scaled(3), tiers: ["lite", "standard", "pro"], tutoring: true, openChats: 5 },
+  { id: "max", name: "Max (x3)", price: "S$25", limits: scaled(9), tiers: ["lite", "standard", "pro"], tutoring: true, openChats: 8 },
+  { id: "max5", name: "Max (x5)", price: "S$40", limits: scaled(15), tiers: ["lite", "standard", "pro"], tutoring: true, openChats: 10 },
 ];
 
 /** SHA-256 of the earlier, longer default prompts, so untouched ones can be swapped for the shorter text. */
