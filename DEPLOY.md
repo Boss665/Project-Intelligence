@@ -282,6 +282,39 @@ Write the code down (a password manager or a printout in a safe place) before yo
 
 **Two-step sign-in (2FA).** Anyone can turn on two-step sign-in with an authenticator app: students under Settings, parents at the bottom of the Family page, the admin in the admin sidebar. Then signing in needs the password and the 6-digit code from the app. If a student or parent loses their phone, turn it off for them under **Users & access** (**Turn off 2FA**). If the admin loses theirs, sign in with the backup code and turn it off, or set it up again, in the admin sidebar.
 
+### 10. Only accept traffic from Cloudflare (Authenticated Origin Pulls)
+
+Step 7's firewall closes the back door at the network. This closes it in Caddy as well, in case the firewall is ever missed or changed: Cloudflare shows Caddy a certificate on every request, and Caddy refuses any connection without it. Someone who finds the server's address and connects directly gets an error instead of the app. Do this only once Cloudflare is in front (step 7b), and in this order:
+
+1. In Cloudflare, open **SSL/TLS → Origin Server** and turn on **Authenticated Origin Pulls**. Nothing changes yet: Cloudflare starts showing its certificate, and Caddy doesn't ask for it until the next step.
+2. On the server, add the check to both sites in the Caddyfile (it keeps a copy first, and changes nothing if the check is already there), then check and restart Caddy:
+
+```bash
+cd /opt/routing-stack
+cp Caddyfile Caddyfile.before-origin-lock
+CA=$(curl -fsS https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem | grep -v -- '-----' | tr -d '\n')
+echo "${CA:0:4}"
+grep -q client_auth Caddyfile || sed -i -E '/^(app\.nightfall-lightspeedai\.xyz \{|nightfall-lightspeedai\.xyz, )/a\\ttls {\n\t\tclient_auth {\n\t\t\tmode require_and_verify\n\t\t\ttrust_pool inline {\n\t\t\t\ttrust_der '"$CA"'\n\t\t\t}\n\t\t}\n\t}' Caddyfile
+docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose restart caddy
+```
+
+The `echo` line should print `MII` and a letter (the start of the certificate); if it prints nothing, the download failed, so stop and run it again. `validate` should end with `Valid configuration`; if it doesn't, don't restart, and put the copy back (below).
+
+3. Check both ways. Through Cloudflare, https://app.nightfall-lightspeedai.xyz and https://nightfall-lightspeedai.xyz should open as before. Straight to the server, this should **fail** with an SSL or "certificate required" error (run it on your own computer):
+
+```bash
+curl -sS --resolve app.nightfall-lightspeedai.xyz:443:213.35.114.162 https://app.nightfall-lightspeedai.xyz/api/health
+```
+
+To undo it (say, to leave Cloudflare), put the copy back and restart Caddy, then turn the switch off in Cloudflare:
+
+```bash
+cd /opt/routing-stack && cp Caddyfile.before-origin-lock Caddyfile && docker compose restart caddy
+```
+
+Certificate renewals keep working: Caddy renews over plain HTTP on port 80, which this doesn't touch.
+
 ---
 
 ## Updating after a change on GitHub

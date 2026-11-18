@@ -4,9 +4,10 @@ import { useSyncExternalStore } from "react";
 import type { ChatMessage } from "./types";
 
 /**
- * Keeps a conversation while the student moves between pages. There's one
- * for study help on the home screen and one for the everyday Chat page;
- * "New chat" clears it.
+ * Keeps a conversation on screen while the student moves between pages.
+ * There's one for study help on the home screen and one for the everyday
+ * Chat page; "New chat" clears it. The server keeps the conversation the AI
+ * sees; this only remembers its id.
  */
 const EMPTY: ChatMessage[] = [];
 
@@ -14,16 +15,20 @@ export type ChatStore = ReturnType<typeof createChatStore>;
 
 function createChatStore() {
   let messages: ChatMessage[] = EMPTY;
+  let chatId: string | undefined;
   const listeners = new Set<() => void>();
   const emit = () => listeners.forEach((listener) => listener());
   return {
     get: () => messages,
+    chatId: () => chatId,
     add(message: ChatMessage) {
       messages = [...messages, message];
+      if (message.chatId) chatId = message.chatId;
       emit();
     },
     clear() {
       messages = EMPTY;
+      chatId = undefined;
       emit();
     },
     subscribe(listener: () => void) {

@@ -365,25 +365,47 @@ const getPlans: Handler = () => getSetting<Plan[]>("plans");
 
 /* ---------- student: chat ---------- */
 
-function history(value: unknown): Array<Pick<ChatMessage, "role" | "text">> {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((m): m is { role: string; text: string } => m && typeof m.text === "string" && (m.role === "user" || m.role === "assistant"))
-    .map((m) => ({ role: m.role as ChatMessage["role"], text: m.text }));
+/**
+ * A conversation, kept on the server. The browser only sends the new
+ * message and the conversation's id, so nobody can hand the AI a made-up
+ * history (fake AI replies are a common way to steer it) or use the app as
+ * a general AI service by sending whole conversations of their own.
+ */
+interface SavedChat {
+  id: string;
+  mode: "chat" | "general";
+  messages: Array<Pick<ChatMessage, "role" | "text">>;
 }
+
+/** How long a conversation is kept after its last message. */
+const CHAT_KEEP_MS = 7 * 86_400_000;
+/** Most messages kept per conversation (the AI sees fewer: see MAX_HISTORY in ./ai.ts). */
+const MAX_SAVED_MESSAGES = 40;
+let chatsSweptAt = 0;
 
 const chat: Handler = async ({ request, user }) => {
   const input = await body(request);
   const message = text(input.text, 20_000);
   if (!message) throw new HttpError(400, "Type a message first.");
-  const reply = await generate(user, {
-    // "chat" is study help on the home screen; "general" is the everyday chat.
-    mode: oneOf(input.mode ?? "chat", ["chat", "general"] as const, "Unknown chat mode."),
-    tier: oneOf(input.tier, TIER_IDS, "Pick an AI mode."),
-    effort: oneOf(input.effort ?? "balanced", ["quick", "balanced", "deep"] as Effort[], "Pick an effort level."),
-    messages: [...history(input.history), { role: "user", text: message }],
-  });
-  return { id: newId("m"), role: "assistant", text: reply } satisfies ChatMessage;
+  // "chat" is study help on the home screen; "general" is the everyday chat.
+  const mode = oneOf(input.mode ?? "chat", ["chat", "general"] as const, "Unknown chat mode.");
+  const tier = oneOf(input.tier, TIER_IDS, "Pick an AI mode.");
+  const effort = oneOf(input.effort ?? "balanced", ["quick", "balanced", "deep"] as Effort[], "Pick an effort level.");
+
+  // Old conversations go once an hour at most.
+  if (Date.now() - chatsSweptAt > 3_600_000) {
+    chatsSweptAt = Date.now();
+    db().prepare("DELETE FROM items WHERE kind = 'chat' AND updated_at < ?").run(Date.now() - CHAT_KEEP_MS);
+  }
+  const saved = typeof input.chatId === "string" ? getItem<SavedChat>(user.id, "chat", input.chatId) : undefined;
+  const conversation: SavedChat = saved?.mode === mode ? saved : { id: newId("c"), mode, messages: [] };
+  conversation.messages.push({ role: "user", text: message });
+
+  const reply = await generate(user, { mode, tier, effort, messages: conversation.messages });
+  conversation.messages.push({ role: "assistant", text: reply });
+  conversation.messages = conversation.messages.slice(-MAX_SAVED_MESSAGES);
+  saveItem(user.id, "chat", conversation);
+  return { id: newId("m"), role: "assistant", text: reply, chatId: conversation.id } satisfies ChatMessage;
 };
 
 /* ---------- student: study sets ---------- */

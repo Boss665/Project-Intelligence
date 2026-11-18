@@ -116,7 +116,8 @@ DEPLOY.md has the Caddy and DNS steps.
 - **Where requests go.** The gateway first, then each switched-on provider that has a key, in list order. Turning off "Switch providers automatically" uses only the first.
 - **Keys.** Gateway and provider keys are stored encrypted and never sent back to the browser. The encryption secret is `APP_SECRET` if set, otherwise a file in the data folder.
 - **Usage.** Each AI reply writes one record (student, tier, model, provider, tokens, estimated cost). The Usage screen and the limits read those records.
-- **Data.** One SQLite file plus uploaded files, in `DATA_DIR` (`./data`, or `/data` in Docker). Home-screen chats are not stored; study sets, worksheets, tutoring sessions and syllabus files are.
+- **Data.** One SQLite file plus uploaded files, in `DATA_DIR` (`./data`, or `/data` in Docker). Study sets, worksheets, tutoring sessions and syllabus files are kept until deleted. Chats are kept on the server for 7 days after their last message, so the browser only sends the new message, never a whole conversation.
+- **Against reselling and scraping the AI.** The browser can't hand the AI a conversation of its own (see Data), one account can be signed in on 3 devices at most, each account has one AI request at a time and usage limits, and every system prompt ends with fixed app rules (`GUARD` in `src/lib/prompts.ts`): keep the instructions private and refuse to mass-produce answers for training another AI. DEPLOY.md step 10 makes the server accept traffic only from Cloudflare.
 
 Settings the server reads:
 

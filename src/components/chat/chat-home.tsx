@@ -92,11 +92,11 @@ export function ChatHome({ kind = "study" }: { kind?: "study" | "general" }) {
   async function send(text: string) {
     if (!tier) return;
     setError(null);
-    const history = store.get();
+    const chatId = store.chatId();
     store.add({ id: crypto.randomUUID(), role: "user", text });
     setPending(true);
     try {
-      const reply = await sendMessage({ mode: general ? "general" : "chat", tier, effort, text, history });
+      const reply = await sendMessage({ mode: general ? "general" : "chat", tier, effort, text, chatId });
       store.add(reply);
       mutate(keys.myUsage);
     } catch (e) {

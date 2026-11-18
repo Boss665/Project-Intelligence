@@ -52,6 +52,8 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
+  /** On the AI's chat replies: the conversation it belongs to, sent back with the next message. */
+  chatId?: string;
 }
 
 /* ---------- Student ---------- */

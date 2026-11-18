@@ -181,7 +181,8 @@ export interface SendMessageInput {
   tier: TierId;
   effort: Effort;
   text: string;
-  history: ChatMessage[];
+  /** The conversation so far, kept on the server; leave out to start a new one. */
+  chatId?: string;
 }
 
 /** Sends a message and returns the AI's reply. */
