@@ -46,7 +46,7 @@ function AddSyllabusForm({ student }: { student: Student }) {
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
-      <LevelPicker value={level} onChange={setLevel} />
+      <LevelPicker all value={level} onChange={setLevel} />
       <Field label="Subject">
         <Select options={SUBJECTS} value={subject} onChange={(e) => setSubject(e.target.value)} />
       </Field>

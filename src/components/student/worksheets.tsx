@@ -21,7 +21,7 @@ import { Field, Input, Segmented, Select, SwitchRow } from "@/components/ui/form
 import { LevelPicker } from "@/components/ui/level-picker";
 import { Markdown } from "@/components/ui/markdown";
 import { createWorksheet, deleteWorksheet, getMe, keys, listWorksheets, worksheetFileUrl } from "@/lib/api";
-import { SUBJECTS } from "@/lib/config";
+import { LEVELS, SUBJECTS, levelOpen } from "@/lib/config";
 import type { QuestionMix, Worksheet, WorksheetQuestion } from "@/lib/types";
 import { MIX_OPTIONS, totalMarks, TYPE_LABEL } from "@/lib/worksheet";
 
@@ -39,7 +39,10 @@ export function WorksheetsScreen() {
   const [subject, setSubject] = useState(SUBJECTS[0]);
   const { data: me } = useSWR(keys.me, getMe);
   const [pickedLevel, setLevel] = useState<string | null>(null);
-  const level = pickedLevel ?? me?.level ?? "Secondary 1";
+  const admin = me?.role === "admin";
+  // The student's own level, unless it isn't open yet (the test launch): then the first open one.
+  const ownLevel = me?.level && (admin || levelOpen(me.level)) ? me.level : (LEVELS.find(levelOpen) ?? LEVELS[0]);
+  const level = pickedLevel ?? ownLevel;
   const [topic, setTopic] = useState("");
   const [count, setCount] = useState<(typeof COUNTS)[number]["value"]>("10");
   const [mix, setMix] = useState<QuestionMix>("mixed");
@@ -72,7 +75,7 @@ export function WorksheetsScreen() {
 
       <Card>
         <CardTitle>New worksheet</CardTitle>
-        <LevelPicker value={level} onChange={setLevel} />
+        <LevelPicker all={admin} value={level} onChange={setLevel} />
         <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
           <Field label="Subject">
             <Select options={SUBJECTS} value={subject} onChange={(e) => setSubject(e.target.value)} />

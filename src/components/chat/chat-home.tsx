@@ -130,7 +130,8 @@ export function ChatHome({ kind = "study" }: { kind?: "study" | "general" }) {
             </h1>
             <p className="text-[16.5px] text-muted">{general ? `What's on your mind ${partOfDay}?` : `What are we working on ${partOfDay}?`}</p>
           </div>
-          <div className="rise-in flex flex-col gap-2.5 [--i:1]">
+          {/* Above the suggestions below, so the Model and Effort menus open over them. */}
+          <div className="rise-in relative z-10 flex flex-col gap-2.5 [--i:1]">
             <Composer onSend={send} disabled={pending || !tier} allowFiles={false} />
             {pickers("down")}
             {error && <ErrorNote>{error}</ErrorNote>}

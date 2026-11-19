@@ -1,23 +1,27 @@
 "use client";
 
-import { SCHOOL_STAGES, stageOfLevel, type SchoolStageId } from "@/lib/config";
+import { SCHOOL_STAGES, openStages, stageOfLevel, type SchoolStageId } from "@/lib/config";
 import { Segmented } from "./form";
 
 /**
  * Pick a school stage (Primary, Secondary, JC), then a level in it.
  * Choosing a stage shows its levels and selects the first one. With an
  * empty value nothing is chosen yet and no levels show until a stage is
- * tapped (used on the sign-up page).
+ * tapped (used on the sign-up page). Stages that aren't open yet show as
+ * "Soon" and can't be picked, unless `all` (the admin's pickers).
  */
 export function LevelPicker({
   label = "Level",
   value,
   onChange,
+  all = false,
 }: {
   label?: string;
   value: string;
   onChange: (level: string) => void;
+  all?: boolean;
 }) {
+  const open = all ? SCHOOL_STAGES.map((s) => s.id) : openStages();
   const stageId = stageOfLevel(value);
   const stage = SCHOOL_STAGES.find((s) => s.id === stageId);
 
@@ -27,7 +31,10 @@ export function LevelPicker({
       <Segmented<SchoolStageId>
         label="School stage"
         hideLabel
-        options={SCHOOL_STAGES.map((s) => ({ value: s.id, label: s.label }))}
+        options={SCHOOL_STAGES.map((s) => {
+          const soon = !open.includes(s.id) && s.id !== stageId;
+          return { value: s.id, label: s.label, disabled: soon, badge: soon ? "Soon" : undefined };
+        })}
         value={stageId ?? ("" as SchoolStageId)}
         onChange={(id) => {
           if (id === stageId) return;

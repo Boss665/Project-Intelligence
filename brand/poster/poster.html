@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nightfall Lightspeed poster</title>
+<!--
+  Introduction poster for Nightfall Lightspeed AI, 1080 x 1350 (4:5, Instagram and LinkedIn feeds).
+  Render: node brand/poster/render.cjs  (writes poster.png at 2x).
+-->
+<style>
+  @font-face { font-family: "Archivo"; src: url(fonts/archivo-latin-wdth-normal.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; }
+  @font-face { font-family: "Inter"; src: url(fonts/inter-latin-wght-normal.woff2) format("woff2"); font-weight: 100 900; }
+  @font-face { font-family: "Mono"; src: url(fonts/jetbrains-mono-latin-wght-normal.woff2) format("woff2"); font-weight: 100 800; }
+
+  :root {
+    --canvas: #0a0b18;
+    --ink: #eef0f6;
+    --muted: #a9adc4;
+    --silver: #cbd1dd;
+    --gold: #fcbf4d;
+    --gold-ink: #fde3a8;
+    --chat: #7cc7f2;
+    --world: #5fd6c4;
+    --tactical: #f48a6a;
+    --line: rgba(255, 255, 255, 0.1);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1080px; height: 1350px; background: var(--canvas); }
+  body { font-family: "Inter", system-ui, sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+
+  .poster {
+    position: relative; width: 1080px; height: 1350px; overflow: hidden;
+    background:
+      radial-gradient(120% 60% at 50% 100%, rgba(58, 42, 110, 0.75), transparent 62%),
+      linear-gradient(180deg, #0d0f22 0%, #0a0b18 55%, #0b0a1e 100%);
+  }
+  #sky { position: absolute; inset: 0; }
+
+  .content { position: relative; height: 100%; display: flex; flex-direction: column; padding: 64px 72px 0; }
+
+  /* Top bar */
+  .top { display: flex; align-items: center; justify-content: space-between; }
+  .brand { display: flex; align-items: center; gap: 16px; }
+  .brand svg { width: 60px; height: 60px; border-radius: 15px; box-shadow: 0 0 0 1px rgba(255,255,255,0.14); }
+  .brand b { font-family: "Archivo"; font-stretch: 112%; font-weight: 650; font-size: 26px; letter-spacing: 0.01em; display: block; }
+  .brand small { font-family: "Mono"; font-size: 14px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--muted); }
+  .pill {
+    display: flex; align-items: center; gap: 10px; padding: 11px 18px; border-radius: 999px;
+    border: 1px solid rgba(252, 191, 77, 0.35); background: rgba(252, 191, 77, 0.08);
+    font-family: "Mono"; font-size: 15px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--gold-ink);
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; box-shadow: 0 0 12px currentColor; }
+
+  /* Headline */
+  .eyebrow { margin-top: 70px; font-family: "Mono"; font-size: 17px; letter-spacing: 0.26em; text-transform: uppercase; color: var(--silver); opacity: 0.85; }
+  h1 {
+    margin-top: 28px; font-family: "Archivo"; font-stretch: 122%; font-weight: 640;
+    font-size: 100px; line-height: 0.96; letter-spacing: -0.015em; text-wrap: balance;
+  }
+  .ls { position: relative; display: inline-block; color: var(--gold); white-space: nowrap; }
+  .ls svg { position: absolute; left: -2%; bottom: -0.2em; width: 98%; height: 0.24em; overflow: visible; }
+  .lede { margin-top: 44px; max-width: 40ch; font-size: 26px; line-height: 1.42; color: rgba(238, 240, 246, 0.82); }
+
+  /* Products */
+  .grid { margin-top: 62px; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .card {
+    position: relative; padding: 30px 28px 28px; border-radius: 22px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.065), rgba(255,255,255,0.025));
+    border: 1px solid var(--line); backdrop-filter: blur(6px);
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .card::before { content: ""; position: absolute; left: 26px; right: 26px; top: -1px; height: 2px; border-radius: 2px; background: var(--c); opacity: 0.85; }
+  .card header { display: flex; align-items: center; justify-content: space-between; }
+  .card h2 { font-family: "Archivo"; font-stretch: 112%; font-weight: 640; font-size: 31px; }
+  .status { display: flex; align-items: center; gap: 8px; font-family: "Mono"; font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--c); }
+  .soon .dot { box-shadow: none; opacity: 0.6; }
+  .soon .status { opacity: 0.8; }
+  .card p { font-size: 18.5px; line-height: 1.42; color: var(--muted); }
+
+  /* What the test launch includes */
+  .facts { margin-top: 22px; display: flex; gap: 14px; list-style: none; padding: 0; }
+  .facts li {
+    display: flex; align-items: baseline; gap: 12px; padding: 13px 18px; border-radius: 14px;
+    border: 1px dashed rgba(255,255,255,0.16); font-size: 18px; color: var(--ink);
+  }
+  .facts b { font-family: "Mono"; font-weight: 500; font-size: 13px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold-ink); }
+
+  /* Horizon and call to action */
+  .horizon { position: absolute; left: 0; right: 0; bottom: 0; height: 480px; }
+  .cta { position: absolute; left: 72px; right: 72px; bottom: 54px; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+  .cta .ask { font-family: "Archivo"; font-stretch: 115%; font-weight: 640; font-size: 30px; line-height: 1.1; }
+  .cta .ask span { display: block; margin-top: 8px; font-family: "Inter"; font-weight: 450; font-size: 18px; color: var(--muted); }
+  .url {
+    padding: 16px 24px; border-radius: 16px; background: var(--gold); color: #2a1c06;
+    font-family: "Mono"; font-weight: 650; font-size: 18px; letter-spacing: 0;
+    box-shadow: 0 10px 40px rgba(252, 191, 77, 0.28);
+  }
+</style>
+</head>
+<body>
+<div class="poster">
+  <canvas id="sky" width="2160" height="2700"></canvas>
+
+  <!-- The setting sun on the horizon, the Nightfall mark at poster scale -->
+  <svg class="horizon" viewBox="0 0 1080 480" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <radialGradient id="hglow" cx="540" cy="480" r="440" gradientTransform="translate(540 480) scale(1.5 1) translate(-540 -480)" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#fcbf4d" stop-opacity="0.32"/>
+        <stop offset="0.5" stop-color="#fcbf4d" stop-opacity="0.08"/>
+        <stop offset="1" stop-color="#fcbf4d" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#090a17"/>
+        <stop offset="1" stop-color="#04050d"/>
+      </linearGradient>
+    </defs>
+    <rect width="1080" height="480" fill="url(#hglow)"/>
+    <rect y="436" width="1080" height="44" fill="url(#ground)"/>
+    <rect x="0" y="434" width="1080" height="3" fill="#cbd1dd" opacity="0.5"/>
+  </svg>
+
+  <div class="content">
+    <div class="top">
+      <div class="brand">
+        <svg viewBox="0 0 512 512" aria-hidden="true">
+          <defs>
+            <linearGradient id="msky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#111428"/><stop offset="0.605" stop-color="#3a2a6e"/>
+              <stop offset="0.605" stop-color="#0a0b18"/><stop offset="1" stop-color="#04050d"/>
+            </linearGradient>
+            <linearGradient id="msun" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#fde3a8"/><stop offset="0.45" stop-color="#fcc75c"/><stop offset="1" stop-color="#f6a93a"/>
+            </linearGradient>
+            <clipPath id="mclip"><rect width="512" height="310"/></clipPath>
+          </defs>
+          <rect width="512" height="512" fill="url(#msky)"/>
+          <g clip-path="url(#mclip)">
+            <circle cx="256" cy="310" r="190" fill="#fcbf4d" opacity="0.14"/>
+            <circle cx="256" cy="310" r="112" fill="url(#msun)"/>
+          </g>
+          <rect x="96" y="303" width="320" height="14" rx="7" fill="#cbd1dd"/>
+          <rect x="166" y="342" width="180" height="10" rx="5" fill="#cbd1dd" opacity="0.38"/>
+          <path d="M362 118 C365 142 370 147 394 150 C370 153 365 158 362 182 C359 158 354 153 330 150 C354 147 359 142 362 118 Z" fill="#f1f5fc"/>
+        </svg>
+        <div><b>Nightfall</b><small>Lightspeed AI</small></div>
+      </div>
+      <div class="pill"><span class="dot"></span>Test launch</div>
+    </div>
+
+    <p class="eyebrow">Introducing Nightfall Lightspeed AI</p>
+    <h1>Learn, imagine and plan at <span class="ls">lightspeed.<svg viewBox="0 0 300 20" preserveAspectRatio="none" aria-hidden="true">
+      <defs><linearGradient id="comet" x1="0" x2="300" y1="0" y2="0" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#f1f5fc" stop-opacity="0"/><stop offset="0.55" stop-color="#f1f5fc" stop-opacity="0.5"/><stop offset="1" stop-color="#fde3a8"/>
+      </linearGradient></defs>
+      <path d="M0 14 Q150 4 292 9" stroke="url(#comet)" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <circle cx="292" cy="9" r="5" fill="#fde3a8"/>
+    </svg></span></h1>
+    <p class="lede">Focused AI tools that each do one job well, starting with students in Singapore.</p>
+
+    <div class="grid">
+      <article class="card" style="--c: var(--gold)">
+        <header><h2>Study</h2><span class="status"><span class="dot"></span>Testing</span></header>
+        <p>An AI tutor that follows the MOE syllabus for Primary&nbsp;1 to 6. Secondary and JC coming soon.</p>
+      </article>
+      <article class="card" style="--c: var(--chat)">
+        <header><h2>Chat</h2><span class="status"><span class="dot"></span>Testing</span></header>
+        <p>Everyday AI chat for questions big and small, with your recent chats kept for you.</p>
+      </article>
+      <article class="card soon" style="--c: var(--world)">
+        <header><h2>Worldbuilder</h2><span class="status"><span class="dot"></span>Soon</span></header>
+        <p>Build worlds for stories and games: maps, peoples and histories the AI keeps track of.</p>
+      </article>
+      <article class="card soon" style="--c: var(--tactical)" >
+        <header><h2>Tactical Simulator</h2><span class="status"><span class="dot"></span>Soon</span></header>
+        <p>Play scenarios on a hex map against an AI opponent, then replay every move.</p>
+      </article>
+    </div>
+
+    <ul class="facts">
+      <li><b>AI model</b>Lite now. Standard and Pro coming soon.</li>
+      <li><b>Payments</b>Not available yet.</li>
+    </ul>
+  </div>
+
+  <div class="cta">
+    <p class="ask">Request access by email.<span>Tell us who you are and we'll set up your account.</span></p>
+    <p class="url">contact@nightfall-lightspeedai.xyz</p>
+  </div>
+</div>
+
+<script>
+  // The warp starfield: streaks rushing out from a point above the headline, plus still stars.
+  // A fixed seed so every render is the same.
+  const c = document.getElementById("sky"), x = c.getContext("2d");
+  x.scale(2, 2);
+  let s = 7;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const W = 1080, H = 1350, vx = 820, vy = 250;
+  for (let i = 0; i < 170; i++) {
+    const a = rnd() * Math.PI * 2;
+    const d0 = 30 + rnd() * 420, len = 30 + rnd() * rnd() * 260;
+    const x0 = vx + Math.cos(a) * d0, y0 = vy + Math.sin(a) * d0 * 0.9;
+    const x1 = vx + Math.cos(a) * (d0 + len), y1 = vy + Math.sin(a) * (d0 + len) * 0.9;
+    if (y1 > H - 260) continue;
+    const g = x.createLinearGradient(x0, y0, x1, y1);
+    const warm = rnd() < 0.18;
+    g.addColorStop(0, "rgba(241,245,252,0)");
+    g.addColorStop(1, warm ? "rgba(253,227,168,0.55)" : `rgba(241,245,252,${0.22 + rnd() * 0.4})`);
+    x.strokeStyle = g; x.lineWidth = 0.6 + rnd() * 1.4; x.lineCap = "round";
+    x.beginPath(); x.moveTo(x0, y0); x.lineTo(x1, y1); x.stroke();
+  }
+  for (let i = 0; i < 140; i++) {
+    const px = rnd() * W, py = rnd() * (H - 260);
+    x.fillStyle = `rgba(241,245,252,${0.15 + rnd() * 0.55})`;
+    x.beginPath(); x.arc(px, py, 0.4 + rnd() * 1.1, 0, Math.PI * 2); x.fill();
+  }
+  // A soft glow at the vanishing point.
+  const glow = x.createRadialGradient(vx, vy, 0, vx, vy, 260);
+  glow.addColorStop(0, "rgba(253,227,168,0.16)"); glow.addColorStop(1, "rgba(253,227,168,0)");
+  x.fillStyle = glow; x.fillRect(0, 0, W, H);
+</script>
+</body>
+</html>

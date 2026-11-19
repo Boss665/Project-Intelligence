@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Nightfall</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#111428"/>
+      <stop offset="0.605" stop-color="#3a2a6e"/>
+      <stop offset="0.605" stop-color="#0a0b18"/>
+      <stop offset="1" stop-color="#04050d"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="256" cy="310" r="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fcbf4d" stop-opacity="0.45"/>
+      <stop offset="0.55" stop-color="#fcbf4d" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#fcbf4d" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fde3a8"/>
+      <stop offset="0.45" stop-color="#fcc75c"/>
+      <stop offset="1" stop-color="#f6a93a"/>
+    </linearGradient>
+    <clipPath id="above">
+      <rect width="512" height="310"/>
+    </clipPath>
+  </defs>
+
+  <!-- Full-bleed square: the platform rounds or circles it. Everything sits inside the central circle. -->
+  <rect width="512" height="512" fill="url(#sky)"/>
+
+  <g clip-path="url(#above)">
+    <circle cx="256" cy="310" r="210" fill="url(#glow)"/>
+    <circle cx="256" cy="310" r="112" fill="url(#sun)"/>
+  </g>
+
+  <!-- Horizon and its reflection -->
+  <rect x="96" y="303" width="320" height="14" rx="7" fill="#cbd1dd"/>
+  <rect x="166" y="342" width="180" height="10" rx="5" fill="#cbd1dd" opacity="0.38"/>
+
+  <!-- The star: a four-point sparkle, plus a faint companion -->
+  <path d="M362 118 C365 142 370 147 394 150 C370 153 365 158 362 182 C359 158 354 153 330 150 C354 147 359 142 362 118 Z" fill="#f1f5fc"/>
+  <circle cx="160" cy="176" r="5" fill="#f1f5fc" opacity="0.55"/>
+</svg>

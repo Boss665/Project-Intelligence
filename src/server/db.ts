@@ -148,24 +148,28 @@ const DEFAULT_TIERS: TierSettings = {
 
 /**
  * Usage limits are in usage units (tokens x tier multiplier, see
- * src/lib/limits.ts). Pro has 3x Basic's limits, Max (x3) 3x Pro's and
- * Max (x5) 5x Pro's. The free trial has one small limit that never resets.
+ * src/lib/limits.ts). With Standard at 3x and Pro at 6x, a unit costs about
+ * the same on either tier, so each plan is sized so that using all of it
+ * costs no more than about 60% of its price. Per day is 40% of the week and
+ * every 5 hours 25%, so a long homework sitting isn't cut short; the weekly
+ * limit is what keeps the cost down.
  */
-const BASIC_LIMITS = { fiveHour: 25_500, daily: 68_000, weekly: 255_000 };
-const scaled = (times: number) => ({
-  fiveHour: BASIC_LIMITS.fiveHour * times,
-  daily: BASIC_LIMITS.daily * times,
-  weekly: BASIC_LIMITS.weekly * times,
-  total: 0,
-});
-/** Every plan covers Study and the Chat site to start with (one unified plan); the admin can split them. */
+const windows = (weekly: number) => ({ fiveHour: weekly / 4, daily: (weekly * 2) / 5, weekly, total: 0 });
+const STUDY: Plan["products"] = ["study"];
+const CHAT: Plan["products"] = ["chat"];
 const BOTH: Plan["products"] = ["study", "chat"];
+const ALL_TIERS: Plan["tiers"] = ["lite", "standard", "pro"];
+/** Study plans, Chat plans and one Unified plan for both; the free trial covers both. */
 export const DEFAULT_PLANS: Plan[] = [
-  { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 50_000 }, tiers: ["lite", "standard"], tutoring: true, openChats: 2, products: BOTH },
-  { id: "basic", name: "Basic", price: "S$4.50", limits: scaled(1), tiers: ["lite", "standard"], tutoring: false, openChats: 3, products: BOTH },
-  { id: "pro", name: "Pro", price: "S$10", limits: scaled(3), tiers: ["lite", "standard", "pro"], tutoring: true, openChats: 5, products: BOTH },
-  { id: "max", name: "Max (x3)", price: "S$25", limits: scaled(9), tiers: ["lite", "standard", "pro"], tutoring: true, openChats: 8, products: BOTH },
-  { id: "max5", name: "Max (x5)", price: "S$40", limits: scaled(15), tiers: ["lite", "standard", "pro"], tutoring: true, openChats: 10, products: BOTH },
+  { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 150_000 }, tiers: ["lite", "standard"], tutoring: false, openChats: 2, products: BOTH },
+  { id: "basic", name: "Study Basic", price: "S$5", limits: windows(360_000), tiers: ["lite", "standard"], tutoring: false, openChats: 3, products: STUDY },
+  { id: "pro", name: "Study Pro", price: "S$12", limits: windows(880_000), tiers: ALL_TIERS, tutoring: true, openChats: 5, products: STUDY },
+  { id: "max", name: "Study Max", price: "S$29", limits: windows(2_100_000), tiers: ALL_TIERS, tutoring: true, openChats: 8, products: STUDY },
+  { id: "chat", name: "Chat", price: "S$7", limits: windows(500_000), tiers: ["lite", "standard"], tutoring: false, openChats: 5, products: CHAT },
+  { id: "chatpro", name: "Chat Pro", price: "S$18", limits: windows(1_300_000), tiers: ALL_TIERS, tutoring: false, openChats: 10, products: CHAT },
+  { id: "unified", name: "Unified", price: "S$24", limits: windows(1_760_000), tiers: ALL_TIERS, tutoring: true, openChats: 10, products: BOTH },
+  // Not sold: the admin's plan, which the admin can also give testers.
+  { id: "contributor", name: "Contributor", price: "", limits: windows(2_100_000), tiers: ALL_TIERS, tutoring: true, openChats: 10, products: BOTH },
 ];
 
 /** SHA-256 of the earlier, longer default prompts, so untouched ones can be swapped for the shorter text. */
@@ -371,6 +375,41 @@ function upgrade(conn: DatabaseSync) {
     conn.exec("UPDATE users SET plan_id = 'max5' WHERE role = 'admin'");
     conn.prepare("INSERT INTO settings (key, value) VALUES ('pricing_v2', '1')").run();
   }
+
+  // Separate plans (Nov 2026): Study-only and Chat-only plans plus Unified for both, Standard
+  // at 3x and Pro at 6x, no Tutoring on the trial, and Max (x5) replaced by the Contributor plan.
+  if (!conn.prepare("SELECT 1 FROM settings WHERE key = 'pricing_v3'").get()) {
+    const row = conn.prepare("SELECT value FROM settings WHERE key = 'plans'").get() as { value: string } | undefined;
+    if (row) {
+      const stored = JSON.parse(row.value) as Plan[];
+      const oldBuiltIn = new Set(["trial", "basic", "pro", "max", "max5"]);
+      // The shipped plans take the new defaults; plans the admin added stay as they are.
+      const added = stored.filter((p) => !oldBuiltIn.has(p.id) && !DEFAULT_PLANS.some((d) => d.id === p.id));
+      conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify([...structuredClone(DEFAULT_PLANS), ...added]));
+    }
+    // Multipliers still on the old defaults move to the new ones; ones the admin changed stay.
+    const tiersRow = conn.prepare("SELECT value FROM settings WHERE key = 'tiers'").get() as { value: string } | undefined;
+    if (tiersRow) {
+      const settings = JSON.parse(tiersRow.value) as TierSettings;
+      const old: Partial<Record<string, string>> = { standard: "2", pro: "3.5" };
+      for (const tier of settings.tiers) {
+        if (old[tier.id] !== undefined && tier.usageMultiplier === old[tier.id]) tier.usageMultiplier = DEFAULT_MULTIPLIERS[tier.id as TierId];
+      }
+      conn.prepare("UPDATE settings SET value = ? WHERE key = 'tiers'").run(JSON.stringify(settings));
+    }
+    // Basic, Pro and Max now cover Study only, so chat members on them (and their waiting
+    // payments) move to the Chat plans. Max (x5) becomes Study Max, and admins Contributor.
+    conn.exec(`
+      UPDATE users SET plan_id = CASE plan_id WHEN 'basic' THEN 'chat' ELSE 'chatpro' END
+        WHERE role = 'member' AND plan_id IN ('basic', 'pro', 'max', 'max5');
+      UPDATE payments SET plan_id = CASE plan_id WHEN 'basic' THEN 'chat' ELSE 'chatpro' END
+        WHERE plan_id IN ('basic', 'pro', 'max', 'max5') AND child_id IN (SELECT id FROM users WHERE role = 'member');
+      UPDATE users SET plan_id = 'max' WHERE plan_id = 'max5';
+      UPDATE payments SET plan_id = 'max' WHERE plan_id = 'max5';
+      UPDATE users SET plan_id = 'contributor' WHERE role = 'admin';
+    `);
+    conn.prepare("INSERT INTO settings (key, value) VALUES ('pricing_v3', '1')").run();
+  }
 }
 
 function seed(conn: DatabaseSync) {
@@ -404,14 +443,14 @@ function seed(conn: DatabaseSync) {
       // sessions end, so whoever held them (say, after a password leak) is signed out.
       if (existing.role !== "admin" || !verifyPassword(password, existing.password_hash)) {
         conn
-          .prepare("UPDATE users SET password_hash = ?, role = 'admin', status = 'active', plan_id = 'max5' WHERE id = ?")
+          .prepare("UPDATE users SET password_hash = ?, role = 'admin', status = 'active', plan_id = 'contributor' WHERE id = ?")
           .run(hashPassword(password), existing.id);
         conn.prepare("DELETE FROM sessions WHERE user_id = ?").run(existing.id);
       }
     } else {
       conn
         .prepare(
-          "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, created_at) VALUES (?, ?, ?, ?, 'admin', 'active', 'max5', ?)"
+          "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, created_at) VALUES (?, ?, ?, ?, 'admin', 'active', 'contributor', ?)"
         )
         .run(newId("u"), process.env.ADMIN_NAME?.trim() || "Admin", email, hashPassword(password), now);
     }

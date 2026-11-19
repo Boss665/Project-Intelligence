@@ -3,9 +3,9 @@
  * the access, tier and limit checks (see ./limits.ts), the system prompt, the call to the
  * gateway (or a provider), and the usage record.
  */
-import { MAX_SYLLABUS_PROMPT_CHARS } from "@/lib/config";
+import { MAX_SYLLABUS_PROMPT_CHARS, comingSoonTiers } from "@/lib/config";
 import { multiplierOf } from "@/lib/limits";
-import { planIncludes, productName, productOfMode } from "@/lib/products";
+import { CONTRIBUTOR_PLAN, planIncludes, productName, productOfMode } from "@/lib/products";
 import { buildSystemPrompt, levelBlockFor, stageBlockFor } from "@/lib/prompts";
 import type { ChatMessage, Effort, Mode, Plan, PromptBlock, SpendSettings, Tier, TierId, TierSettings } from "@/lib/types";
 import { HttpError, readProfile, type UserRow } from "./auth";
@@ -17,8 +17,8 @@ import { startOf } from "./time";
 
 export function planOf(user: UserRow): Plan {
   const plans = getSetting<Plan[]>("plans");
-  // Admins are always on Max (x5), with every tier and tool, so they can test before students do.
-  const id = user.role === "admin" ? "max5" : user.plan_id;
+  // Admins are always on Contributor, with every tier and tool, so they can test before students do.
+  const id = user.role === "admin" ? CONTRIBUTOR_PLAN : user.plan_id;
   const plan = plans.find((p) => p.id === id) ?? plans.find((p) => p.id === "basic") ?? plans[0];
   return user.role === "admin" ? { ...plan, tiers: ["lite", "standard", "pro"], tutoring: true } : plan;
 }
@@ -190,10 +190,13 @@ export interface GenerateInput {
 function pickTier(user: UserRow, wanted?: TierId): Tier {
   const settings = getSetting<TierSettings>("tiers");
   const plan = planOf(user);
-  const usable = settings.tiers.filter((t) => t.enabled && plan.tiers.includes(t.id));
+  // Tiers that are "Coming soon" (the test launch) are for the admin only.
+  const soon = user.role === "admin" ? [] : comingSoonTiers();
+  const usable = settings.tiers.filter((t) => t.enabled && plan.tiers.includes(t.id) && !soon.includes(t.id));
   if (wanted) {
     const tier = settings.tiers.find((t) => t.id === wanted);
     if (!tier || !tier.enabled) throw new HttpError(400, "That AI mode is switched off right now. Pick another one.");
+    if (soon.includes(tier.id)) throw new HttpError(403, `${tier.name} is coming soon. Use ${usable[0]?.name ?? "another model"} for now.`, "tier-coming-soon");
     if (!plan.tiers.includes(tier.id)) throw new HttpError(403, `Your plan doesn't include ${tier.name}. You can switch plans on the Plans page.`);
     return tier;
   }

@@ -24,6 +24,8 @@ import { LevelPicker } from "@/components/ui/level-picker";
 import { Dialog } from "@/components/ui/overlay";
 import { accessLabel, accessTone, formatDay } from "@/lib/access";
 import { addChild, cancelPayment, getFamily, getMe, getPlans, go, keys, linkChild, requestPayment, signOut } from "@/lib/api";
+import { PaymentsClosedNote } from "@/components/student/plans";
+import { paymentsOpen } from "@/lib/config";
 import { planIncludes } from "@/lib/products";
 import { formatReset } from "@/lib/limits";
 import type { BillingSettings, FamilyChild, Payment, Plan } from "@/lib/types";
@@ -80,6 +82,7 @@ export function FamilyScreen() {
         }
       />
 
+      <PaymentsClosedNote />
       {error && <ErrorNote>Couldn&apos;t load your family.</ErrorNote>}
       {isLoading && <LoadingRows count={2} />}
       {data && data.children.length === 0 && (
@@ -98,7 +101,7 @@ export function FamilyScreen() {
         />
       ))}
 
-      {data && <HowPaymentWorks billing={data.billing} />}
+      {data && paymentsOpen() && <HowPaymentWorks billing={data.billing} />}
 
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="quiet" onClick={() => setSecuring(true)} className="text-muted">
@@ -217,15 +220,23 @@ function ChildCard({
         ) : (
           <>
             <p className="text-[14px] text-muted">
-              {child.access.kind === "paid" && child.access.until
+              {!paymentsOpen()
+                ? "Payments aren't available yet during the test launch."
+                : child.access.kind === "paid" && child.access.until
                 ? `Paying again adds more time after ${formatDay(child.access.until)}.`
                 : child.access.kind === "trial"
                   ? "Choose a plan any time; paid time starts when the trial ends."
                   : "The study tools are locked until a plan is paid for."}
             </p>
-            <Button variant={ended ? "primary" : "ghost"} onClick={onChoosePlan} disabled={child.status !== "active"}>
-              {child.access.kind === "paid" ? "Renew or change plan" : "Choose a plan"}
-            </Button>
+            {paymentsOpen() ? (
+              <Button variant={ended ? "primary" : "ghost"} onClick={onChoosePlan} disabled={child.status !== "active"}>
+                {child.access.kind === "paid" ? "Renew or change plan" : "Choose a plan"}
+              </Button>
+            ) : (
+              <Button variant="ghost" disabled>
+                Payments unavailable
+              </Button>
+            )}
           </>
         )}
       </div>

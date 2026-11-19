@@ -27,11 +27,9 @@ import {
   setPromoActive,
 } from "@/lib/api";
 import { DEFAULT_OPEN_CHATS, LIMIT_WINDOWS, formatUnits, multiplierOf } from "@/lib/limits";
-import { PRODUCTS, productsOf } from "@/lib/products";
+import { BUILT_IN_PLANS, CONTRIBUTOR_PLAN, PRODUCTS, productsOf } from "@/lib/products";
 import type { Plan, Product, TierId, TierSettings } from "@/lib/types";
 
-/** The plans the app ships with: they can be changed but not removed. */
-const BUILT_IN = ["trial", "basic", "pro", "max", "max5"];
 
 /** "Study + Chat", "Chat only", "Study only". */
 function coverLabel(plan: Plan) {
@@ -131,7 +129,7 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
                 <h2 className="font-display text-lg font-semibold">{plan.name || "Untitled plan"}</h2>
                 <Tag tone={productsOf(plan).length === 2 ? "neutral" : "info"} className="w-fit">{coverLabel(plan)}</Tag>
               </span>
-              {!BUILT_IN.includes(plan.id) && (
+              {!BUILT_IN_PLANS.includes(plan.id) && (
                 <Button size="sm" variant="quiet" aria-label={`Remove ${plan.name || "plan"}`} title="Remove plan" onClick={() => removePlan(plan.id)}>
                   <Trash2 size={16} aria-hidden="true" />
                 </Button>
@@ -155,6 +153,8 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
               hint={
                 plan.id === "trial"
                   ? "The free trial isn't sold; leave this empty."
+                  : plan.id === CONTRIBUTOR_PLAN
+                    ? "Your own plan, which you can also give testers on Users & access. It isn't sold, and they keep access when their trial ends."
                   : "What parents (Study) or chat members (Chat site) pay, e.g. S$5. Plans with no price aren't offered."
               }
             >

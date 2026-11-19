@@ -57,7 +57,8 @@ export function Segmented<T extends string>({
   equal = false,
 }: {
   label: string;
-  options: ReadonlyArray<{ value: T; label: string }>;
+  /** A disabled option shows but can't be picked; `badge` says why, e.g. "Soon". */
+  options: ReadonlyArray<{ value: T; label: string; disabled?: boolean; badge?: string }>;
   value: T;
   onChange: (value: T) => void;
   hideLabel?: boolean;
@@ -80,14 +81,22 @@ export function Segmented<T extends string>({
               key={option.value}
               type="button"
               aria-pressed={on}
+              disabled={option.disabled}
               onClick={() => onChange(option.value)}
               className={cn(
                 "min-h-11 rounded-lg text-sm font-medium whitespace-nowrap transition-colors duration-150",
                 equal ? "px-1" : "px-3.5",
-                on ? "bg-selected text-ink shadow-[inset_0_1px_0_oklch(1_0_0/0.06)]" : "text-muted hover:bg-hover hover:text-ink"
+                on
+                  ? "bg-selected text-ink shadow-[inset_0_1px_0_oklch(1_0_0/0.06)]"
+                  : option.disabled
+                    ? "cursor-not-allowed text-muted/55"
+                    : "text-muted hover:bg-hover hover:text-ink"
               )}
             >
               {option.label}
+              {option.badge && (
+                <span className="ml-1.5 rounded-md border border-line px-1.5 py-0.5 align-middle text-[11px] font-normal text-muted">{option.badge}</span>
+              )}
             </button>
           );
         })}

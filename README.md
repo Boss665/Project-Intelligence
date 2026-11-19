@@ -36,6 +36,10 @@ Other commands:
 | `npm run lint` | Checks the code for common mistakes |
 | `npm test` | Runs the server tests (time windows, billing, AI limits, request checks) on a throwaway database |
 
+## Test launch
+
+The app starts in a test launch (`testLaunch()` in `src/lib/config.ts`): only the Lite AI tier, with Standard and Pro marked "Coming soon" (the admin can still use them); payments marked unavailable; the sign-up pages replaced by "email contact@nightfall-lightspeedai.xyz to ask for access"; and Study open for Primary 1 to 6, with Secondary and JC marked "Coming soon". The server enforces all four, not just the screens. The admin makes accounts for people who email under Users & access → Add an account. Build with `NEXT_PUBLIC_TEST_LAUNCH=0` to end it ([DEPLOY.md](DEPLOY.md#ending-the-test-launch)).
+
 ## Screens
 
 | Address | Screen |
@@ -75,7 +79,7 @@ One admin panel covers Study and the Chat site, at `home.nightfall-lightspeedai.
 | `/plans` | Chat members choose a plan and pay by PayNow; students see the plan a parent pays for |
 
 - **Accounts.** One account works on both sites, with a separate sign-in on each. People who sign up on the Chat site are **chat members** (no school level; they pay for themselves). Students and parents still sign up on Study. Every sign-up waits for the admin under Users & access.
-- **Plans.** Each plan covers Study, the Chat site or both (`products` on the plan; set on Plans & limits). The plans the app ships with cover both, so one plan works everywhere; to sell them separately, switch a plan to one product, or add new plans that cover only one. Usage limits are shared: one plan, one set of limits across both sites. Chat members start on the **chat trial plan** (Payments screen); students on the student trial plan.
+- **Plans.** Each plan covers Study, the Chat site or both (`products` on the plan; set on Plans & limits). The app ships with separate plans (Study Basic, Study Pro and Study Max for Study; Chat and Chat Pro for the Chat site) and one **Unified** plan that covers both, with one set of limits shared across the two sites. Parents see the Study plans and Unified; chat members see the Chat plans and Unified. The **Contributor** plan isn't sold: the admin is always on it, and the admin can give it to testers, who then keep access without paying. Chat members start on the **chat trial plan** (Payments screen); students on the student trial plan.
 - **Prompts.** The Chat site starts with its own rules (`chat_shared`, "Chat site · Rules" on System prompts) instead of Study's shared rules, then the everyday-chat block.
 - **Study's Chat page** (`/chat`) now redirects to the Chat site. Chats saved there show up in the Chat site's history. The study-help chat on Study's home screen stays.
 

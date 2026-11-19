@@ -7,10 +7,31 @@ import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, Stat
 import { Input } from "@/components/ui/form";
 import { accessLabel } from "@/lib/access";
 import { applyPromoCode, getMe, getPlans, getTierSettings, keys } from "@/lib/api";
-import { CHAT_NAME } from "@/lib/config";
+import { ACCESS_EMAIL, CHAT_NAME, comingSoonTiers, paymentsOpen, signupOpen } from "@/lib/config";
 import { planIncludes } from "@/lib/products";
 import { cn } from "@/lib/cn";
 import type { CurrentUser, Plan, PromoResult } from "@/lib/types";
+
+/** "Lite AI" plus the plan's tiers that are coming soon: "Lite AI (Standard and Pro coming soon)". */
+export function tierLine(plan: Plan, tierName: (id: string) => string) {
+  const soon = comingSoonTiers();
+  const now = plan.tiers.filter((t) => !soon.includes(t)).map(tierName);
+  const later = plan.tiers.filter((t) => soon.includes(t)).map(tierName);
+  const base = now.length ? `${now.join(", ")} AI` : "AI";
+  return later.length ? `${base} (${later.join(" and ")} coming soon)` : base;
+}
+
+/** Shown on every Plans and Family page while payments are closed (the test launch). */
+export function PaymentsClosedNote() {
+  if (paymentsOpen()) return null;
+  return (
+    <Card className="border-accent/30">
+      <CardTitle description={`Plans can't be bought during the test launch. Prices are shown so you know what's coming. Questions? Email ${ACCESS_EMAIL}.`}>
+        Payments aren&apos;t available yet
+      </CardTitle>
+    </Card>
+  );
+}
 
 /** "3x the usage of Basic", compared on the weekly limit with the plan before it. */
 export function usageLine(plan: Plan, previous?: Plan) {
@@ -36,6 +57,7 @@ export function PlansScreen() {
       <PageHeader eyebrow="Account" title="Plans" description="A parent chooses and pays for your plan from their parent account." />
 
       {me && me.role === "student" && <AccessCard me={me} />}
+      <PaymentsClosedNote />
 
       {error && <ErrorNote>Couldn&apos;t load plans.</ErrorNote>}
       {!plans && !error && <LoadingRows count={3} />}
@@ -44,7 +66,7 @@ export function PlansScreen() {
           {paid.map((plan, i) => {
             const current = plan.id === me?.planId;
             const features = [
-              `${plan.tiers.map(tierName).join(", ")} AI`,
+              tierLine(plan, tierName),
               usageLine(plan, paid[i - 1]),
               "Study, Worksheets and Syllabus",
               plan.tutoring === false ? "No Tutoring" : "Step-by-step Tutoring",
@@ -92,8 +114,12 @@ function AccessCard({ me }: { me: CurrentUser }) {
             ended
               ? "Your study tools are paused until a parent chooses a plan for you."
               : me.access.kind === "trial"
-                ? "Enjoy everything on your plan. A parent can choose a plan before the trial ends."
-                : "Thanks! Your plan is paid for."
+                ? paymentsOpen()
+                  ? "Enjoy everything on your plan. A parent can choose a plan before the trial ends."
+                  : "Enjoy everything on your plan during the test launch."
+                : me.access.kind === "staff"
+                  ? "You're testing Nightfall, so your plan isn't billed."
+                  : "Thanks! Your plan is paid for."
           }
         >
           {ended ? "Your trial or plan has ended" : accessLabel(me.access)}
@@ -106,7 +132,16 @@ function AccessCard({ me }: { me: CurrentUser }) {
       ) : (
         <div className="flex flex-col gap-2 rounded-[10px] border border-line bg-canvas p-3.5">
           <p className="text-[14px] text-muted">
-            Ask a parent to sign up as a <span className="text-ink">Parent</span>, then tap Add a child and enter this code:
+            {signupOpen() ? (
+              <>
+                Ask a parent to sign up as a <span className="text-ink">Parent</span>, then tap Add a child and enter this code:
+              </>
+            ) : (
+              <>
+                Ask a parent to email {ACCESS_EMAIL} for a <span className="text-ink">Parent</span> account, then tap Add a child and enter this
+                code:
+              </>
+            )}
           </p>
           <p className="font-mono text-2xl font-semibold tracking-[0.2em] text-ink">{me.linkCode}</p>
         </div>

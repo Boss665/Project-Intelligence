@@ -3,6 +3,7 @@
 import useSWR from "swr";
 import { Picker, type PickerOption } from "@/components/ui/overlay";
 import { getMe, getPlans, getTierSettings, keys } from "@/lib/api";
+import { comingSoonTiers } from "@/lib/config";
 import type { Effort, TierId } from "@/lib/types";
 
 export const EFFORTS: ReadonlyArray<PickerOption<Effort>> = [
@@ -13,8 +14,9 @@ export const EFFORTS: ReadonlyArray<PickerOption<Effort>> = [
 
 /**
  * Works out which AI tiers this student may use, from their plan and the
- * tiers the admin has switched on. Returns the picker options and the
- * tier to use when the student hasn't picked one.
+ * tiers the admin has switched on. Tiers that are "Coming soon" (the test
+ * launch) show but can't be picked, except by the admin. Returns the picker
+ * options and the tier to use when the student hasn't picked one.
  */
 export function useTierOptions() {
   const { data: me } = useSWR(keys.me, getMe);
@@ -22,17 +24,19 @@ export function useTierOptions() {
   const { data: settings } = useSWR(keys.tiers, getTierSettings);
 
   const plan = plans?.find((p) => p.id === me?.planId);
+  const soon = me?.role === "admin" ? [] : comingSoonTiers();
   const options: PickerOption<TierId>[] = (settings?.tiers ?? [])
     .filter((tier) => tier.enabled)
     .map((tier) => {
-      const allowed = plan?.tiers.includes(tier.id) ?? false;
+      const comingSoon = soon.includes(tier.id);
+      const allowed = !comingSoon && (me?.role === "admin" || (plan?.tiers.includes(tier.id) ?? false));
       const unlockingPlan = plans?.find((p) => p.tiers.includes(tier.id));
       return {
         value: tier.id,
         label: tier.name,
         hint: tier.blurb,
         disabled: !allowed,
-        badge: allowed ? undefined : unlockingPlan ? `${unlockingPlan.name} plan` : "Unavailable",
+        badge: comingSoon ? "Coming soon" : allowed ? undefined : unlockingPlan ? `${unlockingPlan.name} plan` : "Unavailable",
       };
     });
 

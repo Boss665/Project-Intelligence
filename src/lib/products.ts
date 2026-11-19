@@ -4,6 +4,15 @@
  */
 import type { Mode, Plan, Product } from "./types";
 
+/** The plans the app ships with: they can be changed but not removed. */
+export const BUILT_IN_PLANS = ["trial", "basic", "pro", "max", "chat", "chatpro", "unified", "contributor"];
+
+/**
+ * The admin's plan, which the admin can also give testers. It isn't sold, and
+ * anyone on it keeps access when their trial or paid time ends.
+ */
+export const CONTRIBUTOR_PLAN = "contributor";
+
 export const PRODUCTS: ReadonlyArray<{ id: Product; name: string; blurb: string }> = [
   { id: "study", name: "Study", blurb: "Study help, flashcards, worksheets, tutoring" },
   { id: "chat", name: "Chat", blurb: "Everyday chat on the Chat site" },

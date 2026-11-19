@@ -394,6 +394,30 @@ cd /opt/routing-stack && docker compose up -d --build web
 
 Everything saved stays in the `web-data` volume across rebuilds. If the database needs changes for a new version, the app makes them itself when it starts.
 
+## Ending the test launch
+
+The app ships in **test launch** mode (`testLaunch()` in `src/lib/config.ts`): only the Lite AI tier (Standard and Pro show as "Coming soon"; the admin can still use them), no payments, no sign-up form (people email `contact@nightfall-lightspeedai.xyz` and you make their account), and Study for Primary 1 to 6 only (Secondary and JC show as "Coming soon").
+
+While it's on, you make accounts by hand: when someone emails, open **Users & access → Add an account**, pick student, parent or chat member, and send them the email and password you chose (they can change it with Forgot password). Their free trial starts at once and still runs out, so give testers more time with **+30 days** on Users & access, or put them on the **Contributor** plan.
+
+The setting is built into the app, so ending it takes a rebuild. Add a build argument to the `web` service in `docker-compose.override.yml`:
+
+```yaml
+services:
+  web:
+    build:
+      args:
+        NEXT_PUBLIC_TEST_LAUNCH: "0"
+```
+
+then rebuild:
+
+```bash
+cd /opt/routing-stack && docker compose up -d --build web
+```
+
+Take the argument out (or set it to `"1"`) and rebuild to turn the test launch back on.
+
 ## The settings file (`web.env`)
 
 `/opt/routing-stack/web.env` holds the app's private settings. After editing it (`nano /opt/routing-stack/web.env`), apply it with:

@@ -253,7 +253,7 @@ function PromptPreview({ blocks, hasDrafts }: { blocks: Partial<Record<PromptBlo
           <Select options={SUBJECTS} value={subject} onChange={(e) => setSubject(e.target.value)} />
         </Field>
       </div>
-      <LevelPicker value={level} onChange={setLevel} />
+      <LevelPicker all value={level} onChange={setLevel} />
       <pre
         aria-label="Assembled system prompt"
         tabIndex={0}

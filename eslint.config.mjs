@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Vendored agent skills, not app code.
     ".claude/**",
+    // Brand and poster files, with their render scripts.
+    "brand/**",
   ]),
 ]);
 
