@@ -9,6 +9,9 @@ RUN npm ci
 FROM node:24-alpine AS build
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
+# The test launch (src/lib/config.ts) is on unless this is 0; it's baked in at build time.
+ARG NEXT_PUBLIC_TEST_LAUNCH=1
+ENV NEXT_PUBLIC_TEST_LAUNCH=$NEXT_PUBLIC_TEST_LAUNCH
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build

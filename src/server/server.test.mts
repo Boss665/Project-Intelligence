@@ -17,6 +17,8 @@ process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "nightfall-test-"));
 process.env.ADMIN_EMAIL = "admin@test.sg";
 process.env.ADMIN_PASSWORD = "first-password";
 process.env.APP_TIMEZONE = "Asia/Singapore";
+// Most tests check the app with everything open; the test-launch test turns it on for itself.
+process.env.NEXT_PUBLIC_TEST_LAUNCH = "0";
 
 const { db, getItem, getSetting, saveItem, setSetting } = await import("./db");
 const { startOf } = await import("./time");
@@ -574,6 +576,41 @@ test("the free trial has no Tutoring; Contributor keeps access after the trial a
     assert.equal(me.access.kind, "staff");
     assert.equal((await api("POST", "chat", { cookie, json: { mode: "chat", tier: "pro", text: "Hi" } })).status, 200);
   } finally {
+    gateway.close();
+  }
+});
+
+test("the test launch: Lite only, no payments, sign-up by email, Primary levels only", async () => {
+  process.env.NEXT_PUBLIC_TEST_LAUNCH = "1";
+  const gateway = await fakeGateway();
+  try {
+    const signup = await api("POST", "auth/signup", { json: { name: "Zoe", email: "zoe@test.sg", password: "a-long-password", accountType: "student", level: "Primary 4" } });
+    assert.equal(signup.status, 403);
+    assert.equal(((await signup.json()) as { code: string }).code, "signup-closed");
+
+    const student = addTrialStudent();
+    const cookie = cookieFor(student);
+    const send = (tier: string) => api("POST", "chat", { cookie, json: { mode: "chat", tier, text: "Hi" } });
+    assert.equal((await send("lite")).status, 200);
+    const soon = await send("standard");
+    assert.equal(soon.status, 403);
+    assert.equal(((await soon.json()) as { code: string }).code, "tier-coming-soon");
+    assert.equal((await api("POST", "chat", { cookie: adminCookie(), json: { mode: "chat", tier: "pro", text: "Hi" } })).status, 200, "the admin can still test every tier");
+
+    const setLevel = (level: string) => api("PATCH", "me", { cookie, json: { level } });
+    assert.equal((await setLevel("Secondary 2")).status, 400, "Secondary is coming soon");
+    assert.equal((await setLevel("Primary 6")).status, 200);
+
+    const added = await api("POST", "admin/accounts", { cookie: adminCookie(), json: { name: "Lee", email: "lee@chat.test", password: "a-long-password", accountType: "member" } });
+    assert.equal(added.status, 200, "the admin adds accounts for people who email");
+    const { id: member, status, trial_ends_at } = db().prepare("SELECT id, status, trial_ends_at FROM users WHERE email = 'lee@chat.test'").get() as { id: string; status: string; trial_ends_at: number };
+    assert.equal(status, "active");
+    assert.ok(trial_ends_at > Date.now(), "their trial starts at once");
+    const pay = await api("POST", "billing/payments", { cookie: cookieFor(member), json: { planId: "chatpro" } });
+    assert.equal(pay.status, 403);
+    assert.equal(((await pay.json()) as { code: string }).code, "payments-closed");
+  } finally {
+    process.env.NEXT_PUBLIC_TEST_LAUNCH = "0";
     gateway.close();
   }
 });

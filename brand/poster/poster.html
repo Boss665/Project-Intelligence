@@ -77,14 +77,22 @@
   .soon .status { opacity: 0.8; }
   .card p { font-size: 18.5px; line-height: 1.42; color: var(--muted); }
 
+  /* What the test launch includes */
+  .facts { margin-top: 22px; display: flex; gap: 14px; list-style: none; padding: 0; }
+  .facts li {
+    display: flex; align-items: baseline; gap: 12px; padding: 13px 18px; border-radius: 14px;
+    border: 1px dashed rgba(255,255,255,0.16); font-size: 18px; color: var(--ink);
+  }
+  .facts b { font-family: "Mono"; font-weight: 500; font-size: 13px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold-ink); }
+
   /* Horizon and call to action */
   .horizon { position: absolute; left: 0; right: 0; bottom: 0; height: 480px; }
-  .cta { position: absolute; left: 72px; right: 72px; bottom: 54px; display: flex; align-items: flex-end; justify-content: space-between; }
-  .cta .ask { font-family: "Archivo"; font-stretch: 115%; font-weight: 640; font-size: 36px; line-height: 1.1; }
-  .cta .ask span { display: block; margin-top: 8px; font-family: "Inter"; font-weight: 450; font-size: 20px; color: var(--muted); }
+  .cta { position: absolute; left: 72px; right: 72px; bottom: 54px; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+  .cta .ask { font-family: "Archivo"; font-stretch: 115%; font-weight: 640; font-size: 30px; line-height: 1.1; }
+  .cta .ask span { display: block; margin-top: 8px; font-family: "Inter"; font-weight: 450; font-size: 18px; color: var(--muted); }
   .url {
     padding: 16px 24px; border-radius: 16px; background: var(--gold); color: #2a1c06;
-    font-family: "Mono"; font-weight: 650; font-size: 21px; letter-spacing: 0.01em;
+    font-family: "Mono"; font-weight: 650; font-size: 18px; letter-spacing: 0;
     box-shadow: 0 10px 40px rgba(252, 191, 77, 0.28);
   }
 </style>
@@ -136,7 +144,7 @@
         </svg>
         <div><b>Nightfall</b><small>Lightspeed AI</small></div>
       </div>
-      <div class="pill"><span class="dot"></span>Now open</div>
+      <div class="pill"><span class="dot"></span>Test launch</div>
     </div>
 
     <p class="eyebrow">Introducing Nightfall Lightspeed AI</p>
@@ -151,27 +159,32 @@
 
     <div class="grid">
       <article class="card" style="--c: var(--gold)">
-        <header><h2>Study</h2><span class="status"><span class="dot"></span>Live</span></header>
-        <p>An AI tutor that follows the MOE syllabus, Primary&nbsp;1 to JC&nbsp;2. Flashcards, worksheets and step-by-step tutoring.</p>
+        <header><h2>Study</h2><span class="status"><span class="dot"></span>Testing</span></header>
+        <p>An AI tutor that follows the MOE syllabus for Primary&nbsp;1 to 6. Secondary and JC coming soon.</p>
       </article>
       <article class="card" style="--c: var(--chat)">
-        <header><h2>Chat</h2><span class="status"><span class="dot"></span>Live</span></header>
+        <header><h2>Chat</h2><span class="status"><span class="dot"></span>Testing</span></header>
         <p>Everyday AI chat for questions big and small, with your recent chats kept for you.</p>
       </article>
       <article class="card soon" style="--c: var(--world)">
         <header><h2>Worldbuilder</h2><span class="status"><span class="dot"></span>Soon</span></header>
         <p>Build worlds for stories and games: maps, peoples and histories the AI keeps track of.</p>
       </article>
-      <article class="card soon" style="--c: var(--tactical)">
+      <article class="card soon" style="--c: var(--tactical)" >
         <header><h2>Tactical Simulator</h2><span class="status"><span class="dot"></span>Soon</span></header>
         <p>Play scenarios on a hex map against an AI opponent, then replay every move.</p>
       </article>
     </div>
+
+    <ul class="facts">
+      <li><b>AI model</b>Lite now. Standard and Pro coming soon.</li>
+      <li><b>Payments</b>Not available yet.</li>
+    </ul>
   </div>
 
   <div class="cta">
-    <p class="ask">Start with a free trial.<span>Parents can add their children and pay by PayNow.</span></p>
-    <p class="url">nightfall-lightspeedai.xyz</p>
+    <p class="ask">Request access by email.<span>Tell us who you are and we'll set up your account.</span></p>
+    <p class="url">contact@nightfall-lightspeedai.xyz</p>
   </div>
 </div>
 

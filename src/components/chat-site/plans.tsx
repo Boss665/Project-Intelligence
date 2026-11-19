@@ -3,12 +3,12 @@
 import { ArrowUpRight, Check } from "lucide-react";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { PromoCard, usageLine } from "@/components/student/plans";
+import { PaymentsClosedNote, PromoCard, tierLine, usageLine } from "@/components/student/plans";
 import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, Tag } from "@/components/ui/core";
 import { accessLabel } from "@/lib/access";
 import { cancelOwnPayment, getMe, getMyBilling, getPlans, getTierSettings, keys, payForSelf, type MyBilling } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { STUDY_URL } from "@/lib/config";
+import { STUDY_URL, paymentsOpen } from "@/lib/config";
 import { openChatsOf } from "@/lib/limits";
 import { planIncludes } from "@/lib/products";
 import type { CurrentUser, Payment, Plan } from "@/lib/types";
@@ -38,6 +38,7 @@ export function ChatPlansScreen() {
       />
 
       {me && <AccessCard me={me} />}
+      <PaymentsClosedNote />
       {member && billing?.waiting && <WaitingPayment payment={billing.waiting} billing={billing} />}
 
       {error && <ErrorNote>Couldn&apos;t load plans.</ErrorNote>}
@@ -51,7 +52,7 @@ export function ChatPlansScreen() {
               plan={plan}
               current={plan.id === me?.planId}
               features={[
-                `${plan.tiers.map(tierName).join(", ")} AI`,
+                tierLine(plan, tierName),
                 usageLine(plan, forSale[i - 1]),
                 `Keeps ${openChatsOf(plan)} chats at once`,
                 ...(planIncludes(plan, "study") ? ["Nightfall Study included"] : []),
@@ -114,7 +115,8 @@ function PlanCard({
       </ul>
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
         {current && <Tag className="min-h-11 px-3.5">{me?.access.kind === "trial" ? "Your trial plan" : "Your current plan"}</Tag>}
-        {billing && (
+        {billing && !paymentsOpen() && <Tag className="min-h-11 px-3.5">Payments unavailable</Tag>}
+        {billing && paymentsOpen() && (
           <Button variant={current ? "ghost" : "primary"} onClick={choose} disabled={busy || billing.waiting?.planId === plan.id}>
             {billing.waiting?.planId === plan.id ? "Waiting for payment" : busy ? "One moment…" : current && me?.access.kind === "paid" ? "Renew" : "Choose"}
           </Button>
@@ -143,7 +145,9 @@ function AccessCard({ me }: { me: CurrentUser }) {
             ? ended
               ? "Chat is paused until you choose a plan below."
               : me.access.kind === "trial"
-                ? "Enjoy everything on your plan. Choose a plan before the trial ends to keep going."
+                ? paymentsOpen()
+                  ? "Enjoy everything on your plan. Choose a plan before the trial ends to keep going."
+                  : "Enjoy everything on your plan during the test launch."
                 : me.access.kind === "staff"
                   ? "You're testing Nightfall, so your plan isn't billed."
                   : "Thanks! Your plan is paid for. Choose it again below to add more time."

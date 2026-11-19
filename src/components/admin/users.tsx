@@ -1,6 +1,6 @@
 "use client";
 
-import { Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import {
@@ -36,6 +36,7 @@ const SHOW = [
   { value: "student", label: "Students" },
   { value: "member", label: "Chat members" },
 ] as const;
+import { AddAccountDialog } from "./add-account";
 import { AddSyllabusDialog } from "./add-syllabus";
 
 export function UsersScreen() {
@@ -49,6 +50,7 @@ export function UsersScreen() {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [syllabusFor, setSyllabusFor] = useState<Student | null>(null);
   const [show, setShow] = useState<(typeof SHOW)[number]["value"]>("all");
+  const [adding, setAdding] = useState(false);
 
   async function run(id: string, action: () => Promise<void>, refresh: string[]) {
     setBusyId(id);
@@ -72,8 +74,15 @@ export function UsersScreen() {
     <Page wide>
       <PageHeader eyebrow="Admin"
         title="Users & access"
-        description="Everyone who signs up, on Study or the Chat site, waits here until you approve them. Approving a student or chat member starts their free trial. One account works on both sites."
+        description="Everyone who signs up, on Study or the Chat site, waits here until you approve them. Approving a student or chat member starts their free trial. One account works on both sites. During the test launch, people email to ask for access: add their accounts here."
+        actions={
+          <Button variant="primary" onClick={() => setAdding(true)}>
+            <Plus size={16} aria-hidden="true" />
+            Add an account
+          </Button>
+        }
       />
+      <AddAccountDialog open={adding} onClose={() => setAdding(false)} />
 
       <Section title="Waiting for approval" count={pending.data?.length}>
         {pending.error && <ErrorNote>Couldn&apos;t load requests.</ErrorNote>}

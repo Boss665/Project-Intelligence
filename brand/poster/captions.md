@@ -1,4 +1,4 @@
-# Captions for the Nightfall Lightspeed AI poster
+# Captions for the Nightfall Lightspeed AI test-launch poster
 
 Image: `poster.png` (2160 x 2700, 4:5). Fits Instagram and LinkedIn feeds as is; on X and Facebook it shows in full when tapped.
 
@@ -6,30 +6,28 @@ Image: `poster.png` (2160 x 2700, 4:5). Fits Instagram and LinkedIn feeds as is;
 
 Learn, imagine and plan at lightspeed. 🌅
 
-We're Nightfall Lightspeed AI. We make focused AI tools that each do one job well, and the first two are open now:
+Nightfall Lightspeed AI is starting its test launch. We make focused AI tools that each do one job well, and two are open for testing:
 
-✨ Nightfall Study: an AI tutor that follows the MOE syllabus, Primary 1 to JC 2. Turn notes into flashcards and quizzes, make practice worksheets, and work through hard questions one step at a time.
+✨ Nightfall Study: an AI tutor that follows the MOE syllabus for Primary 1 to 6. Turn notes into flashcards and quizzes, and make practice worksheets. Secondary and JC are coming soon.
 💬 Nightfall Chat: everyday AI chat for questions big and small.
 
-Coming soon: Worldbuilder, for building worlds for stories and games, and Tactical Simulator, for playing out scenarios against an AI opponent.
+During the test launch you'll use our Lite model; Standard and Pro are coming soon. Payments aren't open yet.
 
-Every student starts with a free trial, and parents can add their children and pay by PayNow.
+Want in? Email contact@nightfall-lightspeedai.xyz with your name (and your child's level if you're a parent) and we'll set up your account.
 
-🔗 nightfall-lightspeedai.xyz (link in bio)
+Coming later: Worldbuilder and Tactical Simulator.
 
-#NightfallAI #Lightspeed #AIforStudents #SingaporeStudents #PSLE #OLevels #ALevels #StudySmart #EdTechSG
+#NightfallAI #Lightspeed #TestLaunch #AIforStudents #SingaporeStudents #PrimarySchool #PSLE #EdTechSG
 
 ## LinkedIn
 
-Introducing Nightfall Lightspeed AI.
+Nightfall Lightspeed AI is starting its test launch.
 
-We build focused AI tools that each do one job well, starting with students in Singapore.
+We build focused AI tools that each do one job well, starting with students in Singapore. Nightfall Study is an AI tutor that follows the MOE syllabus, beginning with Primary 1 to 6, with flashcards and quizzes from your own notes and practice worksheets (PDF or Word, with answer keys). Secondary and JC levels are coming soon. Nightfall Chat, our everyday AI chat, is in testing too.
 
-Nightfall Study is open now: an AI tutor that follows the MOE syllabus from Primary 1 to JC 2, with flashcards and quizzes from your own notes, practice worksheets (PDF or Word, with answer keys) and step-by-step tutoring. Parents get their own accounts to add their children, follow their usage and choose their plan, and every new account is checked by a person before it can use the AI.
+For this first stage, testers use our Lite model (Standard and Pro are coming soon), payments aren't open yet, and every account is set up by hand.
 
-Nightfall Chat, our everyday AI chat, is open too. Worldbuilder and Tactical Simulator are on their way.
-
-Every student starts with a free trial: nightfall-lightspeedai.xyz
+To ask for access, email contact@nightfall-lightspeedai.xyz.
 
 #EdTech #AI #Singapore #Education
 
@@ -37,14 +35,14 @@ Every student starts with a free trial: nightfall-lightspeedai.xyz
 
 Learn, imagine and plan at lightspeed. 🌅
 
-Nightfall Study is open: an AI tutor for the MOE syllabus, Primary 1 to JC 2, with flashcards, worksheets and step-by-step tutoring. Free trial to start.
+Nightfall Study is in test launch: an AI tutor for the MOE syllabus, Primary 1 to 6. Secondary and JC coming soon.
 
-nightfall-lightspeedai.xyz
+Want to try it? Email contact@nightfall-lightspeedai.xyz
 
 ## Short version (Stories, WhatsApp, Telegram)
 
-Nightfall Study is open 🌅 An AI tutor for the MOE syllabus, Primary 1 to JC 2. Start with a free trial at nightfall-lightspeedai.xyz
+Nightfall Study is in test launch 🌅 An AI tutor for Primary 1 to 6. Email contact@nightfall-lightspeedai.xyz to ask for access.
 
 ## Alt text (paste into the image description)
 
-Poster for Nightfall Lightspeed AI on a night sky with streaking stars. Headline: "Learn, imagine and plan at lightspeed." Four products: Study (live), an AI tutor that follows the MOE syllabus from Primary 1 to JC 2; Chat (live), everyday AI chat; Worldbuilder (coming soon); and Tactical Simulator (coming soon). Footer: "Start with a free trial" and the address nightfall-lightspeedai.xyz.
+Poster for Nightfall Lightspeed AI's test launch, on a night sky with streaking stars. Headline: "Learn, imagine and plan at lightspeed." Four products: Study (in testing), an AI tutor for the MOE syllabus, Primary 1 to 6, with Secondary and JC coming soon; Chat (in testing), everyday AI chat; Worldbuilder (coming soon); and Tactical Simulator (coming soon). Notes: AI model Lite now, Standard and Pro coming soon; payments not available yet. Footer: "Request access by email" and the address contact@nightfall-lightspeedai.xyz.

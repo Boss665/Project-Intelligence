@@ -3,7 +3,7 @@
  * the access, tier and limit checks (see ./limits.ts), the system prompt, the call to the
  * gateway (or a provider), and the usage record.
  */
-import { MAX_SYLLABUS_PROMPT_CHARS } from "@/lib/config";
+import { MAX_SYLLABUS_PROMPT_CHARS, comingSoonTiers } from "@/lib/config";
 import { multiplierOf } from "@/lib/limits";
 import { CONTRIBUTOR_PLAN, planIncludes, productName, productOfMode } from "@/lib/products";
 import { buildSystemPrompt, levelBlockFor, stageBlockFor } from "@/lib/prompts";
@@ -190,10 +190,13 @@ export interface GenerateInput {
 function pickTier(user: UserRow, wanted?: TierId): Tier {
   const settings = getSetting<TierSettings>("tiers");
   const plan = planOf(user);
-  const usable = settings.tiers.filter((t) => t.enabled && plan.tiers.includes(t.id));
+  // Tiers that are "Coming soon" (the test launch) are for the admin only.
+  const soon = user.role === "admin" ? [] : comingSoonTiers();
+  const usable = settings.tiers.filter((t) => t.enabled && plan.tiers.includes(t.id) && !soon.includes(t.id));
   if (wanted) {
     const tier = settings.tiers.find((t) => t.id === wanted);
     if (!tier || !tier.enabled) throw new HttpError(400, "That AI mode is switched off right now. Pick another one.");
+    if (soon.includes(tier.id)) throw new HttpError(403, `${tier.name} is coming soon. Use ${usable[0]?.name ?? "another model"} for now.`, "tier-coming-soon");
     if (!plan.tiers.includes(tier.id)) throw new HttpError(403, `Your plan doesn't include ${tier.name}. You can switch plans on the Plans page.`);
     return tier;
   }

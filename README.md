@@ -36,6 +36,10 @@ Other commands:
 | `npm run lint` | Checks the code for common mistakes |
 | `npm test` | Runs the server tests (time windows, billing, AI limits, request checks) on a throwaway database |
 
+## Test launch
+
+The app starts in a test launch (`testLaunch()` in `src/lib/config.ts`): only the Lite AI tier, with Standard and Pro marked "Coming soon" (the admin can still use them); payments marked unavailable; the sign-up pages replaced by "email contact@nightfall-lightspeedai.xyz to ask for access"; and Study open for Primary 1 to 6, with Secondary and JC marked "Coming soon". The server enforces all four, not just the screens. The admin makes accounts for people who email under Users & access → Add an account. Build with `NEXT_PUBLIC_TEST_LAUNCH=0` to end it ([DEPLOY.md](DEPLOY.md#ending-the-test-launch)).
+
 ## Screens
 
 | Address | Screen |

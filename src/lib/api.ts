@@ -273,6 +273,8 @@ export const applyPromoCode = (code: string) => call<PromoResult>("POST", "/prom
 
 export const listPending = () => get<PendingRequest[]>("/admin/pending");
 export const approveRequest = (id: string) => call<void>("POST", `/admin/pending/${id}/approve`);
+export const addAccount = (input: { name: string; email: string; password: string; accountType: "student" | "parent" | "member"; level: string }) =>
+  call<{ ok: true }>("POST", "/admin/accounts", input);
 export const declineRequest = (id: string) => call<void>("POST", `/admin/pending/${id}/decline`);
 export const listStudents = () => get<Student[]>("/admin/students");
 

@@ -21,12 +21,18 @@ import { StudyPreview } from "@/components/site/study-preview";
 import { WarpField } from "@/components/site/warp-field";
 import { buttonClass } from "@/components/ui/core";
 import { cn } from "@/lib/cn";
-import { APP_NAME, CHAT_NAME, CHAT_URL, COMPANY_NAME, MAIN_DOMAIN, STUDY_URL } from "@/lib/config";
+import { APP_NAME, CHAT_NAME, CHAT_URL, COMPANY_NAME, MAIN_DOMAIN, STUDY_URL, testLaunch } from "@/lib/config";
+
+/** During the test launch Study covers Primary only, products say "Test launch", and accounts are asked for by email. */
+const TEST = testLaunch();
+const STUDY_LEVELS = TEST ? "Primary 1 to 6, with Secondary and JC coming soon" : "Primary 1 to JC 2";
+const LIVE = TEST ? "Test launch" : "Live";
+const ASK = TEST ? "Request access" : "Ask for an account";
 
 export const metadata: Metadata = {
   title: { absolute: `${COMPANY_NAME}: Study, Worldbuilder and Tactical Simulator` },
   description:
-    "Nightfall builds focused AI tools. Nightfall Study is open now for students in Singapore, Primary 1 to JC 2. Worldbuilder and Tactical Simulator are coming soon.",
+    `Nightfall builds focused AI tools. Nightfall Study is open ${TEST ? "for testing" : "now"} for students in Singapore, ${STUDY_LEVELS}. Worldbuilder and Tactical Simulator are coming soon.`,
 };
 
 /*
@@ -41,8 +47,8 @@ export const metadata: Metadata = {
 */
 
 const PRODUCTS = [
-  { name: "Study", status: "Live", host: `app.${MAIN_DOMAIN}`, colour: "var(--color-accent)", href: "#study" },
-  { name: "Chat", status: "Live", host: `chat.${MAIN_DOMAIN}`, colour: "var(--color-chat)", href: "#chat" },
+  { name: "Study", status: LIVE, host: `app.${MAIN_DOMAIN}`, colour: "var(--color-accent)", href: "#study" },
+  { name: "Chat", status: LIVE, host: `chat.${MAIN_DOMAIN}`, colour: "var(--color-chat)", href: "#chat" },
   { name: "Worldbuilder", status: "Coming soon", host: `worldbuilder.${MAIN_DOMAIN}`, colour: "var(--color-world)", href: "#worldbuilder" },
   { name: "Tactical Simulator", status: "Coming soon", host: `tactical.${MAIN_DOMAIN}`, colour: "var(--color-tactical)", href: "#tactical" },
 ];
@@ -62,8 +68,10 @@ const FAMILY_POINTS: Array<{ icon: LucideIcon; title: string; text: string }> = 
   },
   {
     icon: Wallet,
-    title: "Free trial, then PayNow",
-    text: "Every student starts with a free trial. After that, pay by PayNow with a reference code.",
+    title: TEST ? "Free trial, payments later" : "Free trial, then PayNow",
+    text: TEST
+      ? "Every student starts with a free trial. Payments open after the test launch, by PayNow with a reference code."
+      : "Every student starts with a free trial. After that, pay by PayNow with a reference code.",
   },
   {
     icon: ShieldCheck,
@@ -124,8 +132,8 @@ function Hero() {
         <div className="flex max-w-[800px] flex-col gap-6">
           <HeroHeading />
           <p className="rise-in max-w-[58ch] text-[17px] leading-relaxed text-ink/80 [--i:5] sm:text-[18.5px]">
-            Nightfall makes focused AI tools that do one job well. Study is open now for students in Singapore, from Primary 1 to
-            JC&nbsp;2. Worldbuilder and Tactical Simulator are on their way.
+            Nightfall makes focused AI tools that do one job well. Study is open {TEST ? "for testing" : "now"} for students in Singapore,
+            from {STUDY_LEVELS}. Worldbuilder and Tactical Simulator are on their way.
           </p>
           <div className="rise-in flex flex-wrap gap-3 pt-2 [--i:6]">
             <a href={STUDY_URL} className={cn(buttonClass("primary"), "min-h-12 px-5 text-[15.5px]")}>
@@ -146,7 +154,7 @@ function Hero() {
                 <a href={product.href} className="group flex h-full flex-col gap-1.5 px-5 py-4 transition-colors hover:bg-white/[0.03]">
                   <span className="flex items-center justify-between gap-3">
                     <span className="font-display text-[16px] font-semibold">{product.name}</span>
-                    <StatusLight colour={product.colour} live={product.status === "Live"}>
+                    <StatusLight colour={product.colour} live={product.status === LIVE}>
                       {product.status}
                     </StatusLight>
                   </span>
@@ -298,12 +306,12 @@ function StudyCard() {
               </div>
               <span className="ml-auto">
                 <StatusLight colour="var(--color-accent)" live>
-                  Live
+                  {LIVE}
                 </StatusLight>
               </span>
             </div>
             <p className="max-w-[52ch] text-[16.5px] leading-relaxed text-ink/85">
-              An AI study partner for Singapore students, Primary 1 to JC 2. It knows the syllabus for each level, explains things
+              An AI study partner for Singapore students, {STUDY_LEVELS}. It knows the syllabus for each level, explains things
               step by step, and turns your notes into practice.
             </p>
           </div>
@@ -326,7 +334,7 @@ function StudyCard() {
               <ArrowRight size={18} aria-hidden="true" />
             </a>
             <a href={`${STUDY_URL}/signup`} className={cn(buttonClass("ghost"), "min-h-12 px-5")}>
-              Ask for an account
+              {ASK}
             </a>
           </div>
         </div>
@@ -351,7 +359,7 @@ function ChatCard() {
           </div>
           <span className="ml-auto">
             <StatusLight colour="var(--color-chat)" live>
-              Live
+              {LIVE}
             </StatusLight>
           </span>
         </div>
@@ -373,7 +381,7 @@ function ChatCard() {
           <ArrowRight size={18} aria-hidden="true" />
         </a>
         <a href={`${CHAT_URL}/signup`} className={cn(buttonClass("ghost"), "min-h-12 px-5")}>
-          Ask for an account
+          {ASK}
         </a>
       </div>
     </article>
@@ -441,8 +449,8 @@ function Families() {
       <div className="starfield pointer-events-none absolute inset-0 opacity-60" aria-hidden="true" />
       <div className="relative mx-auto grid w-full max-w-[1180px] gap-10 px-5 py-20 sm:px-8 sm:py-24 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-16">
         <SectionHeading title="Made for how Singapore families study.">
-          Nightfall Study covers Primary, Secondary and JC levels, and its Primary prompts follow the PSLE formats for English, Maths
-          and Science.
+          {TEST ? "Nightfall Study starts with Primary 1 to 6, with Secondary and JC coming soon." : "Nightfall Study covers Primary, Secondary and JC levels."}{" "}
+          Its Primary prompts follow the PSLE formats for English, Maths and Science.
         </SectionHeading>
         <ul className="flex flex-col divide-y divide-line self-end">
           {FAMILY_POINTS.map(({ icon: Icon, title, text }) => (

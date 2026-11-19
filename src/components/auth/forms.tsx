@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { Button, Card, ErrorNote } from "@/components/ui/core";
 import { Field, Input, Segmented } from "@/components/ui/form";
 import { LevelPicker } from "@/components/ui/level-picker";
+import { ACCESS_EMAIL, CHAT_NAME, APP_NAME, signupOpen } from "@/lib/config";
 import { forgotPassword, getSession, go, resetPassword, signIn, signOut, signUp, type SessionInfo, type Site } from "@/lib/api";
 import { Turnstile } from "./turnstile";
 
@@ -150,7 +151,45 @@ export function SignInForm({ recovery = false, site = "study" }: { recovery?: bo
   );
 }
 
+/** During the test launch: no sign-up form, just how to ask for access by email. */
+function RequestAccess({ site }: { site: Site }) {
+  const chat = site === "chat";
+  const subject = encodeURIComponent(`Access to ${chat ? CHAT_NAME : APP_NAME}`);
+  const body = encodeURIComponent(
+    chat
+      ? "Hi Nightfall,\n\nI'd like to try Nightfall Chat.\n\nName:\nEmail to sign in with:\n"
+      : "Hi Nightfall,\n\nI'd like to try Nightfall Study.\n\nI'm a (student / parent):\nName:\nEmail to sign in with:\nSchool level (Primary 1–6):\n"
+  );
+  return (
+    <Card>
+      <div className="flex flex-col gap-1.5">
+        <p className="eyebrow text-[11px] text-accent-ink">Test launch</p>
+        <h1 className="font-display text-2xl font-semibold">Ask for access by email</h1>
+      </div>
+      <p className="text-muted">
+        {chat ? CHAT_NAME : APP_NAME} is in a test launch, so new accounts are set up by hand. Email us your name and the email you&apos;d like to
+        sign in with{chat ? "" : ", whether you're a student or a parent, and the student's level"}, and we&apos;ll reply once your account is ready.
+      </p>
+      {!chat && <p className="text-[14px] text-muted">For now Study covers Primary 1 to 6. Secondary and JC are coming soon.</p>}
+      <a href={`mailto:${ACCESS_EMAIL}?subject=${subject}&body=${body}`} className="font-mono text-[15px] text-accent-ink underline underline-offset-4">
+        {ACCESS_EMAIL}
+      </a>
+      <p className="text-[14px] text-muted">
+        Already have an account?{" "}
+        <Link href="/login" className={linkClass}>
+          Sign in
+        </Link>
+      </p>
+    </Card>
+  );
+}
+
 export function SignUpForm({ site = "study" }: { site?: Site }) {
+  if (!signupOpen()) return <RequestAccess site={site} />;
+  return <OpenSignUpForm site={site} />;
+}
+
+function OpenSignUpForm({ site }: { site: Site }) {
   // Everyone who signs up on the Chat site is a chat member: no school level, and they choose their own plan.
   const chat = site === "chat";
   const [accountType, setAccountType] = useState<"student" | "parent" | "member">(chat ? "member" : "student");

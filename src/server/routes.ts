@@ -5,7 +5,7 @@
  */
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { APP_NAME, LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS, UPLOAD_FILE_TYPES } from "@/lib/config";
+import { ACCESS_EMAIL, APP_NAME, LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS, UPLOAD_FILE_TYPES, levelOpen, paymentsOpen, signupOpen } from "@/lib/config";
 import { CHAT_KEEP_DAYS, openChatsOf } from "@/lib/limits";
 import { BUILT_IN_PLANS, CONTRIBUTOR_PLAN, planIncludes } from "@/lib/products";
 import { PROMPT_BLOCKS } from "@/lib/prompts";
@@ -98,6 +98,13 @@ const BLOCKS: PromptBlock[] = PROMPT_BLOCKS;
 /** The id of a saved plan, or a 400. */
 function planId(value: unknown, message = "Unknown plan.") {
   return oneOf(value, getSetting<Plan[]>("plans").map((p) => p.id), message);
+}
+
+const COMING_SOON_LEVEL = "Secondary and JC are coming soon. For now, pick a Primary level.";
+
+/** Throws while payments are closed (the test launch). */
+function checkPaymentsOpen() {
+  if (!paymentsOpen()) throw new HttpError(403, "Payments aren't available yet during the test launch.", "payments-closed");
 }
 
 /** Plans given as free trials, which nobody buys. */
@@ -193,6 +200,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const WINDOW = 15 * 60_000;
 
 const signUp: Handler = async ({ request }) => {
+  if (!signupOpen()) throw new HttpError(403, `Sign-ups are closed during the test launch. Email ${ACCESS_EMAIL} to ask for access.`, "signup-closed");
   const input = await body(request);
   const name = text(input.name, 80);
   const email = text(input.email, 200).toLowerCase();
@@ -204,6 +212,7 @@ const signUp: Handler = async ({ request }) => {
   const role = input.accountType === "parent" ? "parent" : input.accountType === "member" ? "member" : "student";
   const level = role === "student" ? text(input.level, 60) : "";
   if (role === "student" && !LEVELS.includes(level)) throw new HttpError(400, "Pick your school level.");
+  if (role === "student" && !levelOpen(level)) throw new HttpError(400, COMING_SOON_LEVEL);
 
   const ipKey = `signup:${clientIp(request)}`;
   if (tooManyAttempts(ipKey, 5)) throw new HttpError(429, "Too many sign-ups from here. Try again in an hour.");
@@ -403,6 +412,8 @@ const patchMe: Handler = async ({ request, user }) => {
   const profile = input.profile === undefined ? readProfile(user) : cleanProfile(input.profile);
   if (!REGIONS.includes(region)) throw new HttpError(400, "That region isn't available yet.");
   if (!LEVELS.includes(level)) throw new HttpError(400, "Pick a school level from the list.");
+  // A student already on a level that isn't open yet keeps it; nobody can move to one.
+  if (level !== user.level && !levelOpen(level)) throw new HttpError(400, COMING_SOON_LEVEL);
   if (!name) throw new HttpError(400, "Enter your name.");
   const profileJson = JSON.stringify(profile);
   db()
@@ -591,6 +602,7 @@ const createSheet: Handler = async ({ request, user }) => {
   const answerKey = input.answerKey === true;
   const mix = oneOf(input.mix ?? "mixed", ["mixed", "mcq", "open"] as QuestionMix[], "Pick the kinds of question.");
   if (!topic) throw new HttpError(400, "Enter a topic first.");
+  if (user.role !== "admin" && !levelOpen(level)) throw new HttpError(400, COMING_SOON_LEVEL);
 
   const reply = await generate(user, {
     mode: "worksheets",
@@ -1396,6 +1408,7 @@ const addChild: Handler = async ({ request, user }) => {
   if (!EMAIL.test(email)) throw new HttpError(400, "Enter a valid email address for your child's login.");
   if (password.length < 8 || password.length > 200) throw new HttpError(400, "Use a password of at least 8 characters.");
   if (!LEVELS.includes(level)) throw new HttpError(400, "Pick your child's school level.");
+  if (!levelOpen(level)) throw new HttpError(400, COMING_SOON_LEVEL);
   checkRoom(user.id);
   if (db().prepare("SELECT 1 FROM users WHERE email = ?").get(email)) {
     throw new HttpError(409, "That email already has an account. If it's your child's, link it with their code instead.");
@@ -1406,6 +1419,33 @@ const addChild: Handler = async ({ request, user }) => {
       "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, parent_id, created_at) VALUES (?, ?, ?, ?, 'student', 'active', 'basic', ?, ?, ?, ?)"
     )
     .run(id, name, email, hashPassword(password), REGIONS[0], level, user.id, Date.now());
+  startTrial(id);
+  return { ok: true };
+};
+
+/**
+ * The admin makes an account for someone who asked by email (the test launch has
+ * no sign-up form). It's ready at once, and a student's or chat member's trial
+ * starts now. The admin passes the password on; they can change it with Forgot password.
+ */
+const addAccount: Handler = async ({ request }) => {
+  const input = await body(request);
+  const name = text(input.name, 80);
+  const email = text(input.email, 200).toLowerCase();
+  const password = typeof input.password === "string" ? input.password : "";
+  const role = oneOf(input.accountType, ["student", "parent", "member"] as const, "Pick student, parent or chat member.");
+  const level = role === "student" ? text(input.level, 60) : "";
+  if (!name) throw new HttpError(400, "Enter their name.");
+  if (!EMAIL.test(email)) throw new HttpError(400, "Enter a valid email address.");
+  if (password.length < 8 || password.length > 200) throw new HttpError(400, "Use a password of at least 8 characters.");
+  if (role === "student" && !LEVELS.includes(level)) throw new HttpError(400, "Pick their school level.");
+  if (db().prepare("SELECT 1 FROM users WHERE email = ?").get(email)) throw new HttpError(409, "That email already has an account.");
+  const id = newId("u");
+  db()
+    .prepare(
+      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, 'active', 'basic', ?, ?, ?)"
+    )
+    .run(id, name, email, hashPassword(password), role, REGIONS[0], level, Date.now());
   startTrial(id);
   return { ok: true };
 };
@@ -1433,6 +1473,7 @@ const linkChild: Handler = async ({ request, user }) => {
 };
 
 const requestPayment: Handler = async ({ request, user }) => {
+  checkPaymentsOpen();
   const input = await body(request);
   const child = ownChild(user, text(input.childId, 60));
   const plan = getSetting<Plan[]>("plans").find((p) => p.id === input.planId);
@@ -1476,6 +1517,7 @@ const myBilling: Handler = ({ user }) => {
 
 const payForSelf: Handler = async ({ request, user }) => {
   checkMember(user);
+  checkPaymentsOpen();
   const input = await body(request);
   const plan = getSetting<Plan[]>("plans").find((p) => p.id === input.planId);
   if (!plan || isTrialPlan(plan.id) || plan.id === CONTRIBUTOR_PLAN || !planIncludes(plan, "chat")) throw new HttpError(400, "Pick a plan.");
@@ -1595,6 +1637,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["DELETE", "/billing/payments/:id", "student", cancelOwnPayment],
 
   ["GET", "/admin/pending", "admin", listPending],
+  ["POST", "/admin/accounts", "admin", addAccount],
   ["POST", "/admin/pending/:id/approve", "admin", approve],
   ["POST", "/admin/pending/:id/decline", "admin", decline],
   ["GET", "/admin/students", "admin", listStudents],

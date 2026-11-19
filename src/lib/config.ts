@@ -85,3 +85,47 @@ export const LEVELS: string[] = SCHOOL_STAGES.flatMap((stage) => stage.levels.ma
 export function stageOfLevel(level: string): SchoolStageId | null {
   return SCHOOL_STAGES.find((stage) => stage.levels.some((l) => l.name === level))?.id ?? null;
 }
+
+/* ---------- test launch ---------- */
+
+/**
+ * The test launch. While it's on: only the Lite AI tier (Standard and Pro show
+ * as "Coming soon"), no payments, new accounts by email request instead of the
+ * sign-up form, and Study for Primary 1–6 only (Secondary and JC show as
+ * "Coming soon"). The admin can still use every tier.
+ *
+ * On unless NEXT_PUBLIC_TEST_LAUNCH is "0". It's read when the app is built,
+ * so to end the test launch, build with NEXT_PUBLIC_TEST_LAUNCH=0 (DEPLOY.md).
+ */
+export function testLaunch() {
+  return process.env.NEXT_PUBLIC_TEST_LAUNCH !== "0";
+}
+
+/** Where people email to ask for an account during the test launch. */
+export const ACCESS_EMAIL = `contact@${MAIN_DOMAIN}`;
+
+/** AI tiers that are "Coming soon" right now. */
+export function comingSoonTiers(): string[] {
+  return testLaunch() ? ["standard", "pro"] : [];
+}
+
+/** School stages students can pick right now; the others show as "Coming soon". */
+export function openStages(): SchoolStageId[] {
+  return testLaunch() ? ["primary"] : SCHOOL_STAGES.map((s) => s.id);
+}
+
+/** Whether a student can pick this level right now. */
+export function levelOpen(level: string) {
+  const stage = stageOfLevel(level);
+  return stage !== null && openStages().includes(stage);
+}
+
+/** Whether parents and chat members can pay for plans right now. */
+export function paymentsOpen() {
+  return !testLaunch();
+}
+
+/** Whether the sign-up form is open; during the test launch people email ACCESS_EMAIL instead. */
+export function signupOpen() {
+  return !testLaunch();
+}
