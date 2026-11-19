@@ -9,7 +9,7 @@ export function formatDay(ms: number) {
 
 /** "Free trial · 5 days left", "Paid until 16 Dec 2026", "Trial ended". */
 export function accessLabel(access: AccessInfo, now = Date.now()) {
-  if (access.kind === "staff") return "";
+  if (access.kind === "staff") return "Not billed";
   if (access.kind === "ended") return "Ended";
   const until = access.until ?? now;
   if (access.kind === "trial") {

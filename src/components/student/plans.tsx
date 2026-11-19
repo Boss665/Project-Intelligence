@@ -93,7 +93,9 @@ function AccessCard({ me }: { me: CurrentUser }) {
               ? "Your study tools are paused until a parent chooses a plan for you."
               : me.access.kind === "trial"
                 ? "Enjoy everything on your plan. A parent can choose a plan before the trial ends."
-                : "Thanks! Your plan is paid for."
+                : me.access.kind === "staff"
+                  ? "You're testing Nightfall, so your plan isn't billed."
+                  : "Thanks! Your plan is paid for."
           }
         >
           {ended ? "Your trial or plan has ended" : accessLabel(me.access)}

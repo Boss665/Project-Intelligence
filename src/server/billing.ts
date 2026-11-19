@@ -12,6 +12,7 @@
  */
 import { randomInt } from "node:crypto";
 import type { AccessInfo, BillingSettings, Payment, PaymentStatus, Plan, PlanId } from "@/lib/types";
+import { CONTRIBUTOR_PLAN } from "@/lib/products";
 import { HttpError, type UserRow } from "./auth";
 import { db, getSetting } from "./db";
 import { formatDate, formatDateTime } from "./time";
@@ -37,9 +38,9 @@ export function isBilled(role: string) {
   return role === "student" || role === "member";
 }
 
-/** Where a user stands: on a trial, paid up, ended, or not billed at all. */
-export function accessOf(user: Pick<UserRow, "role" | "trial_ends_at" | "paid_until">, now = Date.now()): AccessInfo {
-  if (!isBilled(user.role)) return { kind: "staff", until: null };
+/** Where a user stands: on a trial, paid up, ended, or not billed at all (staff, and testers on Contributor). */
+export function accessOf(user: Pick<UserRow, "role" | "trial_ends_at" | "paid_until" | "plan_id">, now = Date.now()): AccessInfo {
+  if (!isBilled(user.role) || user.plan_id === CONTRIBUTOR_PLAN) return { kind: "staff", until: null };
   if (user.paid_until > now) return { kind: "paid", until: user.paid_until };
   if (user.trial_ends_at > now) return { kind: "trial", until: user.trial_ends_at };
   return { kind: "ended", until: null };

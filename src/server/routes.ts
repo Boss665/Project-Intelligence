@@ -7,7 +7,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { APP_NAME, LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS, UPLOAD_FILE_TYPES } from "@/lib/config";
 import { CHAT_KEEP_DAYS, openChatsOf } from "@/lib/limits";
-import { planIncludes } from "@/lib/products";
+import { BUILT_IN_PLANS, CONTRIBUTOR_PLAN, planIncludes } from "@/lib/products";
 import { PROMPT_BLOCKS } from "@/lib/prompts";
 import { cleanProfile } from "@/lib/profile";
 import { cleanQuestion, normaliseWorksheet } from "@/lib/worksheet";
@@ -94,8 +94,6 @@ type Handler = (ctx: Ctx) => unknown | Promise<unknown>;
 
 const TIER_IDS: TierId[] = ["lite", "standard", "pro"];
 const BLOCKS: PromptBlock[] = PROMPT_BLOCKS;
-/** The plans the app ships with. They can be changed but not removed. */
-const BUILT_IN_PLANS = ["trial", "basic", "pro", "max", "max5"];
 
 /** The id of a saved plan, or a 400. */
 function planId(value: unknown, message = "Unknown plan.") {
@@ -1438,7 +1436,7 @@ const requestPayment: Handler = async ({ request, user }) => {
   const input = await body(request);
   const child = ownChild(user, text(input.childId, 60));
   const plan = getSetting<Plan[]>("plans").find((p) => p.id === input.planId);
-  if (!plan || isTrialPlan(plan.id) || !planIncludes(plan, "study")) throw new HttpError(400, "Pick a plan.");
+  if (!plan || isTrialPlan(plan.id) || plan.id === CONTRIBUTOR_PLAN || !planIncludes(plan, "study")) throw new HttpError(400, "Pick a plan.");
   if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please ask the admin.");
   // One waiting payment per child: a new choice replaces the old one.
   db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(child.id);
@@ -1480,7 +1478,7 @@ const payForSelf: Handler = async ({ request, user }) => {
   checkMember(user);
   const input = await body(request);
   const plan = getSetting<Plan[]>("plans").find((p) => p.id === input.planId);
-  if (!plan || isTrialPlan(plan.id) || !planIncludes(plan, "chat")) throw new HttpError(400, "Pick a plan.");
+  if (!plan || isTrialPlan(plan.id) || plan.id === CONTRIBUTOR_PLAN || !planIncludes(plan, "chat")) throw new HttpError(400, "Pick a plan.");
   if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please try again later.");
   db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(user.id);
   const promo = unusedPromo(user.id);

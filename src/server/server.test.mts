@@ -510,7 +510,9 @@ test("a chat member pays for themselves; the admin's confirmation adds the time"
   const cookie = cookieFor(id);
 
   assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "trial" } })).status, 400, "free trials aren't sold");
-  const payment = (await (await api("POST", "billing/payments", { cookie, json: { planId: "pro" } })).json()) as { id: string; reference: string; parentName: string };
+  assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "pro" } })).status, 400, "Study Pro covers Study only");
+  assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "contributor" } })).status, 400, "Contributor isn't sold");
+  const payment = (await (await api("POST", "billing/payments", { cookie, json: { planId: "chatpro" } })).json()) as { id: string; reference: string; parentName: string };
   assert.match(payment.reference, /^NS-/);
   assert.equal(payment.parentName, "themselves");
   const mine = (await (await api("GET", "billing", { cookie })).json()) as { waiting: { id: string } | null };
@@ -518,7 +520,7 @@ test("a chat member pays for themselves; the admin's confirmation adds the time"
 
   assert.equal((await api("POST", `admin/payments/${payment.id}/confirm`, { cookie: adminCookie() })).status, 200);
   const after = db().prepare("SELECT plan_id, paid_until FROM users WHERE id = ?").get(id) as { plan_id: string; paid_until: number };
-  assert.equal(after.plan_id, "pro");
+  assert.equal(after.plan_id, "chatpro");
   assert.ok(after.paid_until > Date.now() + 29 * DAY);
 
   // A student's plan is paid by a parent, not by the student.
@@ -555,4 +557,23 @@ test("the Chat site has its own opening rules instead of Study's", () => {
   assert.match(chat, /Nightfall Chat/);
   assert.doesNotMatch(chat, /Nightfall Study/);
   assert.match(study, /Nightfall Study/);
+});
+
+test("the free trial has no Tutoring; Contributor keeps access after the trial and isn't billed", async () => {
+  const trial = cookieFor(addTrialStudent());
+  const refused = await api("POST", "tutoring", { cookie: trial, json: { subject: "Maths", topic: "Fractions", text: "Hi" } });
+  assert.equal(refused.status, 403);
+  assert.equal(((await refused.json()) as { code: string }).code, "no-tutoring");
+
+  const gateway = await fakeGateway();
+  try {
+    const id = addStudent();
+    db().prepare("UPDATE users SET trial_ends_at = 1, paid_until = 0, plan_id = 'contributor' WHERE id = ?").run(id);
+    const cookie = cookieFor(id);
+    const me = (await (await api("GET", "me", { cookie })).json()) as { access: { kind: string } };
+    assert.equal(me.access.kind, "staff");
+    assert.equal((await api("POST", "chat", { cookie, json: { mode: "chat", tier: "pro", text: "Hi" } })).status, 200);
+  } finally {
+    gateway.close();
+  }
 });

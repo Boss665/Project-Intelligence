@@ -144,7 +144,9 @@ function AccessCard({ me }: { me: CurrentUser }) {
               ? "Chat is paused until you choose a plan below."
               : me.access.kind === "trial"
                 ? "Enjoy everything on your plan. Choose a plan before the trial ends to keep going."
-                : "Thanks! Your plan is paid for. Choose it again below to add more time."
+                : me.access.kind === "staff"
+                  ? "You're testing Nightfall, so your plan isn't billed."
+                  : "Thanks! Your plan is paid for. Choose it again below to add more time."
             : "A parent chooses and pays for your plan on Nightfall Study."
         }
       >

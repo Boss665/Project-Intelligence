@@ -5,7 +5,7 @@
  */
 import { MAX_SYLLABUS_PROMPT_CHARS } from "@/lib/config";
 import { multiplierOf } from "@/lib/limits";
-import { planIncludes, productName, productOfMode } from "@/lib/products";
+import { CONTRIBUTOR_PLAN, planIncludes, productName, productOfMode } from "@/lib/products";
 import { buildSystemPrompt, levelBlockFor, stageBlockFor } from "@/lib/prompts";
 import type { ChatMessage, Effort, Mode, Plan, PromptBlock, SpendSettings, Tier, TierId, TierSettings } from "@/lib/types";
 import { HttpError, readProfile, type UserRow } from "./auth";
@@ -17,8 +17,8 @@ import { startOf } from "./time";
 
 export function planOf(user: UserRow): Plan {
   const plans = getSetting<Plan[]>("plans");
-  // Admins are always on Max (x5), with every tier and tool, so they can test before students do.
-  const id = user.role === "admin" ? "max5" : user.plan_id;
+  // Admins are always on Contributor, with every tier and tool, so they can test before students do.
+  const id = user.role === "admin" ? CONTRIBUTOR_PLAN : user.plan_id;
   const plan = plans.find((p) => p.id === id) ?? plans.find((p) => p.id === "basic") ?? plans[0];
   return user.role === "admin" ? { ...plan, tiers: ["lite", "standard", "pro"], tutoring: true } : plan;
 }

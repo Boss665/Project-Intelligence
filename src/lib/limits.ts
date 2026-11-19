@@ -3,7 +3,7 @@
  *
  * Usage is counted in usage units: every token a message uses (sent and
  * received) times the usage multiplier of the tier it ran on. With the
- * default multipliers, 1,000 Pro tokens use 3,500 units and 1,000 Lite
+ * default multipliers, 1,000 Pro tokens use 6,000 units and 1,000 Lite
  * tokens use 1,000. Each plan has three limits on those units:
  *   - fiveHour: a rolling window of the last 5 hours
  *   - daily: since midnight in the app's time zone
@@ -23,7 +23,7 @@ export const LIMIT_WINDOWS: ReadonlyArray<{ id: LimitWindow; label: string; ever
 export const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 
 /** The multipliers the app ships with; the admin can change them in AI tiers. */
-export const DEFAULT_MULTIPLIERS: Record<TierId, string> = { lite: "1", standard: "2", pro: "3.5" };
+export const DEFAULT_MULTIPLIERS: Record<TierId, string> = { lite: "1", standard: "3", pro: "6" };
 
 /** A tier's multiplier as a number, falling back to 1 for anything unreadable. */
 export function multiplierOf(value: string | undefined) {
