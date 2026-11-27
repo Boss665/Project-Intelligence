@@ -14,8 +14,11 @@ const MAX_TIME_MS = 30_000;
 export async function extractText(name: string, bytes: Uint8Array): Promise<string> {
   const ext = name.toLowerCase().split(".").pop() ?? "";
   try {
-    const text = ext === "txt" ? new TextDecoder().decode(bytes) : ext === "pdf" || ext === "docx" ? await inWorker(ext, bytes) : "";
-    return text.replace(/\u0000/g, "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, MAX_TEXT);
+    const raw = ext === "txt" ? new TextDecoder().decode(bytes.subarray(0, MAX_TEXT * 4)) : ext === "pdf" || ext === "docx" ? await inWorker(ext, bytes) : "";
+    // Cap first, then tidy line by line: a /[ \t]+\n/ regex on a long run of
+    // spaces backtracks quadratically and would block every request.
+    const text = raw.slice(0, MAX_TEXT * 2).replace(/\u0000/g, "");
+    return text.split("\n").map((line) => line.trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, MAX_TEXT);
   } catch (error) {
     console.error(`[files] Couldn't read text from ${ext} file:`, error instanceof Error ? error.message : error);
     return "";

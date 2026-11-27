@@ -614,3 +614,113 @@ test("the test launch: Lite only, no payments, sign-up by email, Primary levels 
     gateway.close();
   }
 });
+
+/* ---------- fixes from the security audit ---------- */
+
+/** A sign-in request from a given address (the last X-Forwarded-For entry is what the app reads). */
+function loginFrom(ip: string, json: unknown) {
+  return handle(
+    new Request("http://app.test/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": ip },
+      body: JSON.stringify(json),
+    }),
+    ["auth", "login"]
+  );
+}
+
+test("tidying uploaded text takes linear time, even for a long run of spaces", async () => {
+  const { extractText } = await import("./extract");
+  const started = performance.now();
+  // 150,000 spaces took about 10 s with the old regex; a 20 MB file would have taken hours.
+  assert.equal(await extractText("notes.txt", new TextEncoder().encode(" ".repeat(150_000) + "x")), "x");
+  await extractText("notes.txt", new TextEncoder().encode(" ".repeat(20_000_000)));
+  assert.ok(performance.now() - started < 1000, "long runs of spaces must not take seconds");
+  assert.equal(await extractText("notes.txt", new TextEncoder().encode("a  \n\n\n\nb\t \nc")), "a\n\nb\nc");
+});
+
+test("a malformed stored hash never matches", async () => {
+  const { verifyPassword } = await import("./crypto");
+  for (const stored of ["scrypt$zz$zz", "scrypt$00$0", "scrypt$aa$", "scrypt$$"]) assert.equal(verifyPassword("anything", stored), false, stored);
+  assert.equal(verifyPassword("right", hashPassword("right")), true);
+});
+
+test("wrong two-step codes are limited per account, not just per address", async () => {
+  const id = addStudent();
+  const email = (db().prepare("SELECT email FROM users WHERE id = ?").get(id) as { email: string }).email;
+  const secret = newTotpSecret();
+  db().prepare("UPDATE users SET password_hash = ?, totp_secret = ? WHERE id = ?").run(hashPassword("student-pass"), encrypt(secret), id);
+  const step = currentStep();
+  const wrong = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => String(n).repeat(6)).find((c) => checkTotp(secret, c, 0) === null)!;
+  const statuses: number[] = [];
+  for (let i = 0; i < 12; i++) statuses.push((await loginFrom(`198.51.100.${i}`, { email, password: "student-pass", totpCode: wrong })).status);
+  assert.deepEqual(statuses.slice(0, 10), Array(10).fill(401));
+  assert.deepEqual(statuses.slice(10), [429, 429], "a fresh address doesn't get fresh guesses");
+  assert.equal((await loginFrom("198.51.100.99", { email, password: "student-pass", totpCode: totpCode(secret, step) })).status, 429);
+});
+
+test("sign-in attempts sent all at once are still capped", async () => {
+  const id = addStudent();
+  const email = (db().prepare("SELECT email FROM users WHERE id = ?").get(id) as { email: string }).email;
+  const realFetch = globalThis.fetch;
+  process.env.TURNSTILE_SECRET_KEY = "dummy-secret";
+  globalThis.fetch = (async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return new Response(JSON.stringify({ success: true, action: "login" }));
+  }) as typeof fetch;
+  try {
+    const burst = await Promise.all(Array.from({ length: 20 }, () => loginFrom("192.0.2.7", { email, password: "wrong-guess", turnstileToken: "tok" })));
+    const tried = burst.filter((r) => r.status === 401).length;
+    assert.equal(tried, 8, "only 8 passwords are checked");
+    assert.equal(burst.filter((r) => r.status === 429).length, 12);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.TURNSTILE_SECRET_KEY;
+  }
+});
+
+test("a successful sign-in doesn't use up the attempt limit", async () => {
+  const id = addStudent();
+  const email = (db().prepare("SELECT email FROM users WHERE id = ?").get(id) as { email: string }).email;
+  db().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword("student-pass"), id);
+  for (let i = 0; i < 10; i++) assert.equal((await loginFrom("192.0.2.8", { email, password: "student-pass" })).status, 200);
+});
+
+test("deleting and re-making a child account doesn't give a new free trial", async () => {
+  const parent = newId("u");
+  db()
+    .prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Pat', ?, 'x', 'parent', 'active', ?)")
+    .run(parent, `${parent}@test.sg`, Date.now());
+  const cookie = cookieFor(parent);
+  const child = { name: "Kid", email: `kid-${parent}@test.sg`, password: "kid-pass-1", level: "Primary 5" };
+  const trialOf = () => db().prepare("SELECT id, trial_ends_at FROM users WHERE email = ?").get(child.email) as { id: string; trial_ends_at: number };
+
+  assert.equal((await api("POST", "family/children", { cookie, json: child })).status, 200);
+  const first = trialOf();
+  assert.ok(first.trial_ends_at > Date.now(), "the first child gets a trial");
+  assert.equal((await api("POST", "me/delete", { cookie: cookieFor(first.id), json: { password: child.password } })).status, 200);
+
+  assert.equal((await api("POST", "family/children", { cookie, json: child })).status, 200);
+  assert.equal(trialOf().trial_ends_at, 0, "the same email doesn't get a second trial");
+  db().prepare("DELETE FROM users WHERE email = ?").run(child.email);
+
+  // New emails each time: the parent's trials run out at the child limit, deleted children included.
+  let trials = 1;
+  for (let i = 0; i < 8; i++) {
+    const email = `kid${i}-${parent}@test.sg`;
+    assert.equal((await api("POST", "family/children", { cookie, json: { ...child, email } })).status, 200);
+    const row = db().prepare("SELECT trial_ends_at FROM users WHERE email = ?").get(email) as { trial_ends_at: number };
+    if (row.trial_ends_at > 0) trials++;
+    db().prepare("DELETE FROM users WHERE email = ?").run(email);
+  }
+  assert.equal(trials, 6);
+});
+
+test("the reset email shows the name on one line, without links", async () => {
+  const { resetEmail } = await import("./mail");
+  const mail = resetEmail("there,\n\nYour account closes. Keep it at https://evil.example/k or evil.example\n--", "https://app.test/reset?token=t");
+  const greeting = mail.text.split("\n")[0];
+  assert.ok(!/evil\.example|https?:/.test(greeting), greeting);
+  assert.ok(greeting.startsWith("Hi there,"));
+  assert.equal(resetEmail("", "x").text.split("\n")[0], "Hi there,");
+});

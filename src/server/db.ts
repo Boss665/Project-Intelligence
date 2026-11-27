@@ -128,6 +128,13 @@ CREATE TABLE IF NOT EXISTS promo_codes (
   expires TEXT NOT NULL,
   active INTEGER NOT NULL DEFAULT 1
 );
+-- Every free trial ever given, kept when an account is deleted, so deleting
+-- and re-making an account (or a parent's child) doesn't give a new trial.
+CREATE TABLE IF NOT EXISTS trial_grants (
+  email TEXT PRIMARY KEY,
+  parent_id TEXT NOT NULL DEFAULT '',
+  granted_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS promo_redemptions (
   code_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
@@ -258,6 +265,8 @@ function upgrade(conn: DatabaseSync) {
       conn.prepare("UPDATE users SET trial_ends_at = ? WHERE role = 'student' AND status != 'waiting'").run(Date.now() + 7 * 86_400_000);
     }
   }
+  // Trials given before trial_grants existed count as given.
+  conn.exec("INSERT OR IGNORE INTO trial_grants (email, parent_id, granted_at) SELECT email, parent_id, created_at FROM users WHERE trial_ends_at > 0");
   // Singapore is the only region for now.
   conn.exec("UPDATE users SET region = 'Singapore' WHERE region = ''");
 

@@ -59,8 +59,25 @@ export function checkAccess(user: UserRow) {
   throw new HttpError(402, message, "no-access");
 }
 
-/** Starts a student's or chat member's free trial, once. Does nothing if they've had one or have paid. */
+/** Most free trials a parent can hand out over the account's life, matching the child limit. */
+export const MAX_PARENT_TRIALS = 6;
+
+/**
+ * Starts a student's or chat member's free trial, once. Does nothing if they've
+ * had one or have paid, if this email has had a trial before (even on a
+ * deleted account), or if the parent who made the account has used up theirs.
+ */
 export function startTrial(userId: string, now = Date.now()) {
+  const user = db()
+    .prepare("SELECT email, parent_id, role, trial_ends_at, paid_until FROM users WHERE id = ?")
+    .get(userId) as { email: string; parent_id: string; role: string; trial_ends_at: number; paid_until: number } | undefined;
+  if (!user || (user.role !== "student" && user.role !== "member") || user.trial_ends_at !== 0 || user.paid_until !== 0) return;
+  if (user.parent_id) {
+    const given = db().prepare("SELECT COUNT(*) AS n FROM trial_grants WHERE parent_id = ?").get(user.parent_id) as { n: number };
+    if (given.n >= MAX_PARENT_TRIALS) return;
+  }
+  const grant = db().prepare("INSERT OR IGNORE INTO trial_grants (email, parent_id, granted_at) VALUES (?, ?, ?)").run(user.email, user.parent_id, now);
+  if (grant.changes === 0) return;
   const settings = billing();
   const ends = now + settings.trialDays * DAY_MS;
   const update = "UPDATE users SET trial_ends_at = ?, plan_id = ? WHERE id = ? AND role = ? AND trial_ends_at = 0 AND paid_until = 0";
