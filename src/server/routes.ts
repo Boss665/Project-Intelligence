@@ -71,6 +71,8 @@ import {
   HttpError,
   readProfile,
   recordAttempt,
+  refundAttempt,
+  takeAttempt,
   requireAccess,
   startSession,
   tooManyAttempts,
@@ -215,14 +217,15 @@ const signUp: Handler = async ({ request }) => {
   if (role === "student" && !levelOpen(level)) throw new HttpError(400, COMING_SOON_LEVEL);
 
   const ipKey = `signup:${clientIp(request)}`;
-  if (tooManyAttempts(ipKey, 5)) throw new HttpError(429, "Too many sign-ups from here. Try again in an hour.");
+  // Counted before the await, so a burst can't all pass. A 409 counts too, so
+  // this can't be used to check many addresses for accounts.
+  if (takeAttempt(ipKey, 5, 60 * 60_000)) throw new HttpError(429, "Too many sign-ups from here. Try again in an hour.");
   await checkHuman(input.turnstileToken, "signup", clientIp(request));
   const waiting = db().prepare("SELECT COUNT(*) AS n FROM users WHERE status = 'waiting'").get() as { n: number };
   if (waiting.n >= 500) throw new HttpError(503, "Sign-ups are paused for now. Please try again later.");
   if (db().prepare("SELECT 1 FROM users WHERE email = ?").get(email)) {
     throw new HttpError(409, "An account with this email already exists. Sign in instead.");
   }
-  recordAttempt(ipKey, 60 * 60_000);
 
   const id = newId("u");
   db()
@@ -233,37 +236,48 @@ const signUp: Handler = async ({ request }) => {
   return withCookie({ role, status: "waiting" }, startSession(id));
 };
 
+/** Checked when the email has no account, so a wrong email takes as long as a wrong password. */
+const DUMMY_HASH = hashPassword("no-account-timing-placeholder");
+/** Wrong two-step codes allowed per account per window, whichever addresses they come from. */
+const TOTP_FAILS_PER_ACCOUNT = 10;
+
 const signIn: Handler = async ({ request }) => {
   const input = await body(request);
   const email = text(input.email, 200).toLowerCase();
   const password = typeof input.password === "string" ? input.password : "";
   const key = `login:${clientIp(request)}:${email}`;
-  if (tooManyAttempts(key, 8)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  // Counted before the await, so requests sent at once can't all pass; given back on success.
+  if (takeAttempt(key, 8, WINDOW)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
   await checkHuman(input.turnstileToken, "login", clientIp(request));
   const user = db().prepare("SELECT * FROM users WHERE email = ?").get(email) as UserRow | undefined;
 
   // The admin's backup sign-in, for a lost password or phone: the backup code instead of password and app code.
   if (input.backupCode !== undefined) {
-    if (!user || user.role !== "admin" || !backupCodeMatches(input.backupCode)) {
-      recordAttempt(key, WINDOW);
-      throw new HttpError(401, "That email or backup code isn't right.");
-    }
+    // Checked first, so the time taken doesn't depend on whether the email exists.
+    const codeOk = backupCodeMatches(input.backupCode);
+    if (!user || user.role !== "admin" || !codeOk) throw new HttpError(401, "That email or backup code isn't right.");
+    refundAttempt(key);
     return withCookie({ role: user.role, status: user.status }, startSession(user.id));
   }
 
-  if (!user || !verifyPassword(password, user.password_hash)) {
-    recordAttempt(key, WINDOW);
-    throw new HttpError(401, "That email or password isn't right.");
-  }
+  const passwordOk = verifyPassword(password, user?.password_hash ?? DUMMY_HASH);
+  if (!user || !passwordOk) throw new HttpError(401, "That email or password isn't right.");
   if (user.totp_secret) {
-    if (!input.totpCode) throw new HttpError(401, "Enter the 6-digit code from your authenticator app.", "totp");
+    if (!input.totpCode) {
+      refundAttempt(key); // the password was right; asking for the code isn't a failed try
+      throw new HttpError(401, "Enter the 6-digit code from your authenticator app.", "totp");
+    }
+    // Per account as well as per address, so spreading guesses over many addresses doesn't help.
+    const accountKey = `totp-login:${user.id}`;
+    if (tooManyAttempts(accountKey, TOTP_FAILS_PER_ACCOUNT)) throw new HttpError(429, "Too many wrong codes. Wait 15 minutes and try again.");
     const step = checkTotp(decrypt(user.totp_secret), input.totpCode, user.totp_last_step);
     if (step === null) {
-      recordAttempt(key, WINDOW);
+      recordAttempt(accountKey, WINDOW);
       throw new HttpError(401, "That code isn't right. Try the newest code in your app.", "totp");
     }
     db().prepare("UPDATE users SET totp_last_step = ? WHERE id = ?").run(step, user.id);
   }
+  refundAttempt(key);
   return withCookie({ role: user.role, status: user.status }, startSession(user.id));
 };
 
@@ -287,9 +301,10 @@ const forgotPassword: Handler = async ({ request }) => {
   if (tooManyAttempts(ipKey, 10) || tooManyAttempts(emailKey, 3)) {
     throw new HttpError(429, "Too many reset emails. Try again in an hour.");
   }
-  await checkHuman(input.turnstileToken, "forgot", ip);
+  // Counted before the await, so a burst can't send more than the limit.
   recordAttempt(ipKey, 60 * 60_000);
   recordAttempt(emailKey, 60 * 60_000);
+  await checkHuman(input.turnstileToken, "forgot", ip);
 
   const user = db().prepare("SELECT * FROM users WHERE email = ?").get(email) as UserRow | undefined;
   if (user && user.role !== "admin") {

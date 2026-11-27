@@ -168,6 +168,23 @@ export function recordAttempt(key: string, windowMs: number) {
 }
 
 /**
+ * Counts one attempt now and says whether the key was already at its limit.
+ * Call it before any await, so requests sent at the same time can't all pass
+ * the check before any of them is counted.
+ */
+export function takeAttempt(key: string, max: number, windowMs: number) {
+  if (tooManyAttempts(key, max)) return true;
+  recordAttempt(key, windowMs);
+  return false;
+}
+
+/** Gives back an attempt taken with takeAttempt, for one that succeeded. */
+export function refundAttempt(key: string) {
+  const entry = attempts.get(key);
+  if (entry && entry.count > 0) entry.count -= 1;
+}
+
+/**
  * The visitor's address, for rate limits. Visitors can send their own
  * X-Forwarded-For, so this takes the *last* entry: the one added by the proxy
  * right in front of the app (Caddy). Behind Cloudflare, set CLIENT_IP_HEADER

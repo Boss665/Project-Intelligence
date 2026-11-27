@@ -39,13 +39,29 @@ export async function sendMail(to: string, subject: string, text: string) {
   return true;
 }
 
+/**
+ * The name as typed at sign-up, made safe to put in an email: one line, no
+ * links or web addresses. Email addresses aren't verified, so whoever typed
+ * the name may not own the inbox.
+ */
+function mailName(name: string) {
+  const safe = name
+    .replace(/[\r\n\t\u2028\u2029]+/g, " ")
+    .split(" ")
+    .filter((word) => !/[:/@]|\w\.\w/.test(word))
+    .join(" ")
+    .trim()
+    .slice(0, 40);
+  return safe || "there";
+}
+
 /** One account works on Study and the Chat site; the email names the site it was asked for on. */
 export function resetEmail(name: string, link: string, chat = false) {
   const site = chat ? CHAT_NAME : APP_NAME;
   return {
     subject: `Reset your ${site} password`,
     text:
-      `Hi ${name || "there"},\n\n` +
+      `Hi ${mailName(name)},\n\n` +
       `Someone asked to reset the password for your ${site} account. To choose a new one, open this link within the next hour:\n\n` +
       `${link}\n\n` +
       `If that wasn't you, ignore this email: your password stays the same.\n`,
