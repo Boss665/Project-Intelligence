@@ -238,35 +238,24 @@ const signUp: Handler = async ({ request }) => {
 
 /** Checked when the email has no account, so a wrong email takes as long as a wrong password. */
 const DUMMY_HASH = hashPassword("no-account-timing-placeholder");
+/** Credential attempts from any address, after the human check. */
+const CREDENTIAL_ATTEMPTS_PER_EMAIL = 24;
 /** Wrong two-step codes allowed per account per window, whichever addresses they come from. */
 const TOTP_FAILS_PER_ACCOUNT = 10;
-/**
- * Wrong password/backup-code tries allowed per account per window, whichever
- * addresses they come from. The per-address limit below can be defeated by an
- * attacker whose address keeps changing (a rotating proxy, or every request
- * arriving with a different front-of-house address); this account-wide cap
- * still holds, so password and backup-code guessing stays bounded.
- */
-const LOGIN_FAILS_PER_ACCOUNT = 15;
 
 const signIn: Handler = async ({ request }) => {
   const input = await body(request);
   const email = text(input.email, 200).toLowerCase();
   const password = typeof input.password === "string" ? input.password : "";
-  const key = `login:${clientIp(request)}:${email}`;
-  const accountKey = `login-account:${email}`;
-  const refundLogin = () => {
-    refundAttempt(key);
-    refundAttempt(accountKey);
-  };
+  const ip = clientIp(request);
+  const key = `login:${ip}:${email}`;
   // Counted before the await, so requests sent at once can't all pass; given back on success.
-  // Both a per-address and a per-account limit are counted: the per-account one
-  // still holds when the attacker's address keeps changing, which the per-address
-  // one alone can't (see LOGIN_FAILS_PER_ACCOUNT).
-  if (takeAttempt(key, 8, WINDOW) || takeAttempt(accountKey, LOGIN_FAILS_PER_ACCOUNT, WINDOW)) {
+  if (takeAttempt(key, 8, WINDOW)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  await checkHuman(input.turnstileToken, "login", ip);
+  const emailKey = `login-email:${email}`;
+  if (takeAttempt(emailKey, CREDENTIAL_ATTEMPTS_PER_EMAIL, WINDOW)) {
     throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
   }
-  await checkHuman(input.turnstileToken, "login", clientIp(request));
   const user = db().prepare("SELECT * FROM users WHERE email = ?").get(email) as UserRow | undefined;
 
   // The admin's backup sign-in, for a lost password or phone: the backup code instead of password and app code.
@@ -274,15 +263,17 @@ const signIn: Handler = async ({ request }) => {
     // Checked first, so the time taken doesn't depend on whether the email exists.
     const codeOk = backupCodeMatches(input.backupCode);
     if (!user || user.role !== "admin" || !codeOk) throw new HttpError(401, "That email or backup code isn't right.");
-    refundLogin();
+    refundAttempt(emailKey);
+    refundAttempt(key);
     return withCookie({ role: user.role, status: user.status }, startSession(user.id));
   }
 
   const passwordOk = verifyPassword(password, user?.password_hash ?? DUMMY_HASH);
   if (!user || !passwordOk) throw new HttpError(401, "That email or password isn't right.");
+  refundAttempt(emailKey); // Wrong authenticator codes are tracked separately below.
   if (user.totp_secret) {
     if (!input.totpCode) {
-      refundLogin(); // the password was right; asking for the code isn't a failed try
+      refundAttempt(key); // the password was right; asking for the code isn't a failed try
       throw new HttpError(401, "Enter the 6-digit code from your authenticator app.", "totp");
     }
     // Per account as well as per address, so spreading guesses over many addresses doesn't help.
@@ -295,7 +286,7 @@ const signIn: Handler = async ({ request }) => {
     }
     db().prepare("UPDATE users SET totp_last_step = ? WHERE id = ?").run(step, user.id);
   }
-  refundLogin();
+  refundAttempt(key);
   return withCookie({ role: user.role, status: user.status }, startSession(user.id));
 };
 
@@ -316,17 +307,15 @@ const forgotPassword: Handler = async ({ request }) => {
   if (!EMAIL.test(email)) throw new HttpError(400, "Enter a valid email address.");
   const ipKey = `forgot:${ip}`;
   const emailKey = `forgot-email:${email}`;
-  if (tooManyAttempts(ipKey, 10) || tooManyAttempts(emailKey, 3)) {
+  // Limit the work sent to Turnstile per address, even for rejected requests.
+  if (takeAttempt(ipKey, 10, 60 * 60_000)) {
     throw new HttpError(429, "Too many reset emails. Try again in an hour.");
   }
-  // The per-address count is taken before the await, so a burst from one
-  // address can't send more than its share.
-  recordAttempt(ipKey, 60 * 60_000);
-  // The bot check comes before the per-email count, so a stranger can't use up
-  // someone else's reset quota with requests that fail the check: only a
-  // human-verified request spends that email's three-an-hour allowance.
   await checkHuman(input.turnstileToken, "forgot", ip);
-  recordAttempt(emailKey, 60 * 60_000);
+  // Only verified requests spend the email quota. Reserve a slot before sending.
+  if (takeAttempt(emailKey, 3, 60 * 60_000)) {
+    throw new HttpError(429, "Too many reset emails. Try again in an hour.");
+  }
 
   const user = db().prepare("SELECT * FROM users WHERE email = ?").get(email) as UserRow | undefined;
   if (user && user.role !== "admin") {

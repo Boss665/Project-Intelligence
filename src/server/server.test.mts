@@ -23,7 +23,7 @@ process.env.NEXT_PUBLIC_TEST_LAUNCH = "0";
 const { db, getItem, getSetting, saveItem, setSetting } = await import("./db");
 const { startOf } = await import("./time");
 const { addPaidDays, discounted, startTrial } = await import("./billing");
-const { startSession } = await import("./auth");
+const { clientIp, startSession } = await import("./auth");
 const { encrypt, hashPassword, newId } = await import("./crypto");
 const { generate } = await import("./ai");
 const { handle } = await import("./routes");
@@ -696,6 +696,50 @@ test("the test launch: Lite only, no payments, sign-up by email, Primary levels 
 
 /* ---------- fixes from the security audit ---------- */
 
+test("the configured proxy visitor IP is canonical and never falls back to a forwarded header", () => {
+  const previous = process.env.CLIENT_IP_HEADER;
+  process.env.CLIENT_IP_HEADER = "x-nightfall-client-ip";
+  try {
+    const visitor = (value?: string) => clientIp(new Request("http://app.test", {
+      headers: { "x-forwarded-for": "192.0.2.10", ...(value ? { "x-nightfall-client-ip": value } : {}) },
+    }));
+    assert.equal(visitor("2001:0DB8:0:0:0:0:0:8"), "2001:db8::8");
+    assert.equal(visitor("2001:db8::8"), "2001:db8::8");
+    assert.equal(visitor("192.0.2.15"), "192.0.2.15");
+    assert.equal(visitor("192.0.2.15, 192.0.2.16"), "local");
+    assert.equal(visitor(), "local");
+  } finally {
+    if (previous === undefined) delete process.env.CLIENT_IP_HEADER;
+    else process.env.CLIENT_IP_HEADER = previous;
+  }
+});
+
+test("only verified password reset requests spend the email quota", async (t) => {
+  const previous = process.env.TURNSTILE_SECRET_KEY;
+  process.env.TURNSTILE_SECRET_KEY = "test-secret";
+  t.mock.method(globalThis, "fetch", async (_: unknown, init?: RequestInit) => {
+    const token = (init?.body as URLSearchParams).get("response");
+    return Response.json({ success: token === "verified", action: "forgot" });
+  });
+  const request = (ip: string, token: string) => handle(new Request("http://app.test/api/auth/forgot", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-forwarded-for": ip },
+    body: JSON.stringify({ email: "reset-quota@test.sg", turnstileToken: token }),
+  }), ["auth", "forgot"]);
+  try {
+    const rejected = await Promise.all(Array.from({ length: 10 }, () => request("192.0.2.40", "rejected")));
+    assert.ok(rejected.every((r) => r.status === 403));
+    assert.equal((await request("192.0.2.40", "verified")).status, 429, "failed checks still spend the address quota");
+
+    const verified = await Promise.all(Array.from({ length: 5 }, () => request("192.0.2.41", "verified")));
+    assert.equal(verified.filter((r) => r.status === 200).length, 3);
+    assert.equal(verified.filter((r) => r.status === 429).length, 2);
+  } finally {
+    if (previous === undefined) delete process.env.TURNSTILE_SECRET_KEY;
+    else process.env.TURNSTILE_SECRET_KEY = previous;
+  }
+});
+
 /** A sign-in request from a given address (the last X-Forwarded-For entry is what the app reads). */
 function loginFrom(ip: string, json: unknown) {
   return handle(
@@ -762,7 +806,16 @@ test("a successful sign-in doesn't use up the attempt limit", async () => {
   const id = addStudent();
   const email = (db().prepare("SELECT email FROM users WHERE id = ?").get(id) as { email: string }).email;
   db().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword("student-pass"), id);
-  for (let i = 0; i < 10; i++) assert.equal((await loginFrom("192.0.2.8", { email, password: "student-pass" })).status, 200);
+  for (let i = 0; i < 25; i++) assert.equal((await loginFrom("192.0.2.8", { email, password: "student-pass" })).status, 200);
+});
+
+test("the credential attempt limit is shared by different visitor addresses", async () => {
+  const email = "credential-quota@test.sg";
+  const attempts = await Promise.all(Array.from({ length: 25 }, (_, i) =>
+    loginFrom(`192.0.2.${100 + i}`, { email, password: "wrong" })
+  ));
+  assert.equal(attempts.filter((r) => r.status === 401).length, 24);
+  assert.equal(attempts.filter((r) => r.status === 429).length, 1);
 });
 
 test("deleting and re-making a child account doesn't give a new free trial", async () => {
