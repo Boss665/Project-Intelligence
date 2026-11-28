@@ -1,4 +1,5 @@
 /** Sign-in sessions: a random token in a cookie, stored hashed in the database. */
+import { isIP } from "node:net";
 import { cleanProfile } from "@/lib/profile";
 import type { PlanId, Role, StudentProfile } from "@/lib/types";
 import { db } from "./db";
@@ -185,13 +186,16 @@ export function refundAttempt(key: string) {
 }
 
 /**
- * The visitor's address, for rate limits. Visitors can send their own
- * X-Forwarded-For, so this takes the *last* entry: the one added by the proxy
- * right in front of the app (Caddy). Behind Cloudflare, set CLIENT_IP_HEADER
- * to cf-connecting-ip instead, since Caddy then only sees Cloudflare's address.
+ * The visitor's address for rate limits. CLIENT_IP_HEADER must be a header
+ * overwritten by the private reverse proxy (see DEPLOY.md). For Caddy
+ * without Cloudflare, use the last address Caddy adds to X-Forwarded-For.
  */
 export function clientIp(request: Request) {
   const header = process.env.CLIENT_IP_HEADER?.trim().toLowerCase();
-  if (header) return request.headers.get(header)?.trim() || "local";
-  return request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "local";
+  const address = (header ? request.headers.get(header) : request.headers.get("x-forwarded-for")?.split(",").at(-1))?.trim();
+  if (!address || address.includes("%")) return "local";
+  if (isIP(address) === 4) return address;
+  if (isIP(address) !== 6) return "local";
+  // Use one representation even if the proxy changes how it formats IPv6.
+  return new URL(`http://[${address}]`).hostname.slice(1, -1);
 }

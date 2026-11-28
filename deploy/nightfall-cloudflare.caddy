@@ -1,0 +1,17 @@
+# Import inside every public Nightfall site block in place of reverse_proxy.
+(nightfall_cloudflare) {
+	tls {
+		client_auth {
+			mode require_and_verify
+			trust_pool file {
+				pem_file /etc/caddy/cloudflare-origin-pull-ca.pem
+			}
+		}
+	}
+
+	header Strict-Transport-Security "max-age=31536000"
+
+	reverse_proxy web:3000 {
+		header_up X-Nightfall-Client-IP {client_ip}
+	}
+}

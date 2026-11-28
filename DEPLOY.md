@@ -201,9 +201,11 @@ Both lines should show `213.35.114.162`. Then add the website to the Caddyfile (
 
 ```bash
 cd /opt/routing-stack
-grep -q '^nightfall-lightspeedai.xyz' Caddyfile || printf '\nnightfall-lightspeedai.xyz, www.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 1MB\n\t}\n\treverse_proxy web:3000\n}\n' >> Caddyfile
-docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-docker compose restart caddy
+PROXY='reverse_proxy web:3000'
+if grep -qF '(nightfall_cloudflare)' Caddyfile; then PROXY='import nightfall_cloudflare'; fi
+grep -q '^nightfall-lightspeedai.xyz' Caddyfile || printf '\nnightfall-lightspeedai.xyz, www.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 1MB\n\t}\n\t%s\n}\n' "$PROXY" >> Caddyfile
+docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &&
+  docker compose restart caddy
 ```
 
 Caddy gets the HTTPS certificates for the new names by itself on the first visit. Open https://nightfall-lightspeedai.xyz: you should see the products page, and **Open Nightfall Study** should take you to `app.`. Until the DNS records exist, Caddy logs certificate errors for these names; the app on `app.` keeps working.
@@ -215,13 +217,15 @@ When Worldbuilder or Tactical Simulator launch, they get their own subdomain (`w
 The same app also serves Nightfall Chat, the everyday-chat site, at `https://chat.nightfall-lightspeedai.xyz`. It shares the database, accounts and plans with Study; the old Chat page on `app.` (`/chat`) now sends people there.
 
 1. At your domain registrar (or in Cloudflare, if it's in front), add a DNS **A** record for `chat` pointing to `213.35.114.162`. Behind Cloudflare, turn its orange cloud on, like `app.`. Check it arrived with `getent hosts chat.nightfall-lightspeedai.xyz`.
-2. Add the site to the Caddyfile (only added once), check it and restart Caddy. If you did [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls), copy the `tls { client_auth … }` part from the `app.` block into this one too:
+2. Add the site to the Caddyfile (only added once), check it and restart Caddy. If the shared Cloudflare configuration from [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls) is already in place, the command imports it.
 
 ```bash
 cd /opt/routing-stack
-grep -q '^chat\.nightfall-lightspeedai\.xyz' Caddyfile || printf '\nchat.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 1MB\n\t}\n\treverse_proxy web:3000\n}\n' >> Caddyfile
-docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-docker compose restart caddy
+PROXY='reverse_proxy web:3000'
+if grep -qF '(nightfall_cloudflare)' Caddyfile; then PROXY='import nightfall_cloudflare'; fi
+grep -q '^chat\.nightfall-lightspeedai\.xyz' Caddyfile || printf '\nchat.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 1MB\n\t}\n\t%s\n}\n' "$PROXY" >> Caddyfile
+docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &&
+  docker compose restart caddy
 ```
 
 3. Turnstile needs nothing new if its widget lists `nightfall-lightspeedai.xyz`: a hostname there covers its subdomains too, `chat.` included. (Only if the bot check on the Chat site's sign-in shows an error, add `chat.nightfall-lightspeedai.xyz` under **Turnstile → your widget → Hostname management**.)
@@ -235,7 +239,7 @@ To try the Chat site on your own computer, open http://chat.localhost:3000 (brow
 The admin panel for every product (Study and the Chat site) lives at `https://home.nightfall-lightspeedai.xyz`. `/admin` on `app.` or `chat.` sends you there, and so does the admin's recovery sign-in (`/login/recovery`). Any other page on `home.` goes to Study.
 
 1. Add a DNS **A** record for `home` pointing to `213.35.114.162` (orange cloud on, if Cloudflare is in front). Check it with `getent hosts home.nightfall-lightspeedai.xyz`.
-2. Add the `home.` block to the Caddyfile, with the same `/admin` gate password as `app.`, then take the gate off `app.` (its `/admin` only redirects now, so the gate there would just ask twice). This keeps a copy first and changes nothing if run again:
+2. Add the `home.` block to the Caddyfile, with the same `/admin` gate password as `app.`, then take the gate off `app.` (its `/admin` only redirects now, so the gate there would just ask twice). This keeps a copy first and changes nothing if run again. If the shared Cloudflare configuration is already in place, the command imports it.
 
 ```bash
 cd /opt/routing-stack
@@ -247,13 +251,15 @@ echo "${HASH:0:4}"
 The last line should print `$2a$` (the gate's hash, copied from the `app.` block). If it prints nothing, make a new one with the two `read`/`HASH=` lines from [step 5](#5-point-caddy-at-the-app). Then:
 
 ```bash
-grep -q '^home\.nightfall-lightspeedai\.xyz' Caddyfile || printf '\nhome.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 25MB\n\t}\n\tbasic_auth /admin* {\n\t\tadmin %s\n\t}\n\treverse_proxy web:3000\n}\n' "$HASH" >> Caddyfile
+PROXY='reverse_proxy web:3000'
+if grep -qF '(nightfall_cloudflare)' Caddyfile; then PROXY='import nightfall_cloudflare'; fi
+grep -q '^home\.nightfall-lightspeedai\.xyz' Caddyfile || printf '\nhome.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 25MB\n\t}\n\tbasic_auth /admin* {\n\t\tadmin %s\n\t}\n\t%s\n}\n' "$HASH" "$PROXY" >> Caddyfile
 sed -i '/^app\.nightfall-lightspeedai\.xyz {/,/^}/{/^\tbasic_auth \/admin\* {/,/^\t}/d}' Caddyfile
-docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-docker compose restart caddy
+docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &&
+  docker compose restart caddy
 ```
 
-If you did [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls), copy the `tls { client_auth … }` part from the `app.` block into the `home.` (and `chat.`) blocks too. To undo: `cp Caddyfile.before-home Caddyfile && docker compose restart caddy`.
+To undo: `cp Caddyfile.before-home Caddyfile && docker compose restart caddy`.
 
 3. Turnstile: as for `chat.`, `nightfall-lightspeedai.xyz` in the widget's hostnames covers `home.` too.
 
@@ -281,14 +287,8 @@ docker compose restart caddy
 2. Cloudflare copies your DNS records. Check there are **A** records for `app`, `@` and `www` pointing to `213.35.114.162`, each with the cloud **orange** (Proxied).
 3. At your domain registrar, change the nameservers to the two Cloudflare gives you. It can take up to a day; Cloudflare emails you when it's active.
 4. In Cloudflare, under **SSL/TLS → Overview**, choose **Full (strict)**. Caddy's certificates keep working behind it.
-5. Tell the app to read visitors' real addresses from Cloudflare, or every visitor shares one rate limit. Add this line to `web.env`, then apply it:
-
-   ```bash
-   echo 'CLIENT_IP_HEADER=cf-connecting-ip' >> /opt/routing-stack/web.env
-   cd /opt/routing-stack && docker compose up -d web
-   ```
-
-6. **Close the back door.** Until the server only accepts web traffic from Cloudflare, anyone who knows (or finds) `213.35.114.162` can go around Cloudflare, and could also fake the `cf-connecting-ip` header. If the server uses `ufw`, this allows ports 80 and 443 only from Cloudflare's published addresses. It doesn't touch SSH (port 22), so you can't lock yourself out, but run `sudo ufw status` first: if ufw isn't active, check with your hosting provider's firewall instead.
+5. Configure the trusted visitor IP and authenticated HTTPS for every host as described in [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls).
+6. Restrict inbound web traffic to Cloudflare at the hosting firewall, for IPv4 and IPv6. If Docker publishes Caddy's ports, the hosting firewall or a Docker-aware firewall must enforce those restrictions. If the server uses `ufw`, this allows ports 80 and 443 only from Cloudflare's published addresses. It doesn't touch SSH (port 22), so you can't lock yourself out, but run `sudo ufw status` first: if ufw isn't active, check with your hosting provider's firewall instead.
 
    ```bash
    for ip in $(curl -fsS https://www.cloudflare.com/ips-v4) $(curl -fsS https://www.cloudflare.com/ips-v6); do sudo ufw allow proto tcp from "$ip" to any port 80,443; done
@@ -352,38 +352,43 @@ The admin account is not emailed (its password is `ADMIN_PASSWORD`, and the back
 
 ### 10. Only accept traffic from Cloudflare (Authenticated Origin Pulls)
 
-Step 7's firewall closes the back door at the network. This closes it in Caddy as well, in case the firewall is ever missed or changed: Cloudflare shows Caddy a certificate on every request, and Caddy refuses any connection without it. Someone who finds the server's address and connects directly gets an error instead of the app. Do this only once Cloudflare is in front (step 7b), and in this order:
+Use this procedure on fresh installs and on existing Caddyfiles that already have client authentication on some hosts. It covers the apex, `www.`, `app.`, `chat.` and `home.` hostnames.
 
-1. In Cloudflare, open **SSL/TLS → Origin Server** and turn on **Authenticated Origin Pulls**. Nothing changes yet: Cloudflare starts showing its certificate, and Caddy doesn't ask for it until the next step.
-2. On the server, add the check to both sites in the Caddyfile (it keeps a copy first, and changes nothing if the check is already there), then check and restart Caddy:
+1. In Cloudflare DNS, confirm all five records are **Proxied**. Set **SSL/TLS → Overview** to **Full (strict)**. Enable zone-wide **Authenticated Origin Pulls** under **SSL/TLS → Origin Server**. The Caddy configuration below uses Cloudflare's shared origin-pull certificate. Keep the hosting firewall restricted to Cloudflare ranges. If the zone uses a custom origin-pull certificate, use its corresponding trust certificate instead.
+2. Back up the current Caddyfile and download the trust certificate. Verify that it parses as a certificate before mounting it.
 
-```bash
-cd /opt/routing-stack
-cp Caddyfile Caddyfile.before-origin-lock
-CA=$(curl -fsS https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem | grep -v -- '-----' | tr -d '\n')
-echo "${CA:0:4}"
-grep -q client_auth Caddyfile || sed -i -E '/^(app\.nightfall-lightspeedai\.xyz \{|nightfall-lightspeedai\.xyz, )/a\\ttls {\n\t\tclient_auth {\n\t\t\tmode require_and_verify\n\t\t\ttrust_pool inline {\n\t\t\t\ttrust_der '"$CA"'\n\t\t\t}\n\t\t}\n\t}' Caddyfile
-docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro,Z" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-docker compose restart caddy
-```
+   ```bash
+   cd /opt/routing-stack
+   cp -p Caddyfile "Caddyfile.before-origin-lock.$(date +%Y%m%d%H%M%S)"
+   curl -fsS https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem -o cloudflare-origin-pull-ca.pem
+   openssl x509 -in cloudflare-origin-pull-ca.pem -noout -subject -issuer -dates
+   ```
 
-The `echo` line should print `MII` and a letter (the start of the certificate); if it prints nothing, the download failed, so stop and run it again. `validate` should end with `Valid configuration`; if it doesn't, don't restart, and put the copy back (below).
+   Add `./cloudflare-origin-pull-ca.pem:/etc/caddy/cloudflare-origin-pull-ca.pem:ro` to the **existing** Caddy service's volumes in Compose. Confirm Caddy is the public HTTPS listener and `web:3000` has no publicly published port.
+3. Merge the following into the Caddyfile's global options block. Replace `CLOUDFLARE_CIDRS` with the space-separated ranges from [Cloudflare's published IPv4 and IPv6 lists](https://www.cloudflare.com/ips/). Use the complete current lists and keep them up to date. These rules assume Cloudflare connects to Caddy directly. If an additional load balancer sits in front of Caddy, establish how it authenticates Cloudflare and passes the visitor address before applying these rules.
 
-3. Check both ways. Through Cloudflare, https://app.nightfall-lightspeedai.xyz and https://nightfall-lightspeedai.xyz should open as before. Straight to the server, this should **fail** with an SSL or "certificate required" error (run it on your own computer):
+   ```caddyfile
+   {
+       servers :443 {
+           strict_sni_host on
+           trusted_proxies static CLOUDFLARE_CIDRS
+           client_ip_headers CF-Connecting-IP
+       }
+   }
+   ```
 
-```bash
-curl -sS --resolve app.nightfall-lightspeedai.xyz:443:213.35.114.162 https://app.nightfall-lightspeedai.xyz/api/health
-```
+4. Copy the contents of [the shared Caddy snippet](deploy/nightfall-cloudflare.caddy) after the global options. In each public Nightfall site block, replace its existing `tls` client-auth configuration and `reverse_proxy web:3000` with `import nightfall_cloudflare`. Keep existing request body limits and the admin Basic Auth gate. The four site blocks are typically apex and `www.` together, then `app.`, `chat.` and `home.` individually. Every block needs the import. The snippet requires a verified client certificate, sends HSTS over HTTPS, and overwrites `X-Nightfall-Client-IP` with the address Caddy resolved. Caddy only reads `CF-Connecting-IP` from a trusted network peer.
+5. Validate with the Compose mounts and reload Caddy. A new certificate mount requires recreating the Caddy container. If validation fails, leave the running container in place and correct the candidate configuration.
 
-To undo it (say, to leave Cloudflare), put the copy back and restart Caddy, then turn the switch off in Cloudflare:
+   ```bash
+   docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+   docker compose up -d --force-recreate caddy
+   ```
 
-```bash
-cd /opt/routing-stack && cp Caddyfile.before-origin-lock Caddyfile && docker compose restart caddy
-```
+   Once the new proxy config is active, replace any existing `CLIENT_IP_HEADER` line in `web.env` with `CLIENT_IP_HEADER=x-nightfall-client-ip`, then run `docker compose up -d --force-recreate web`. Keep the production `TURNSTILE_SECRET_KEY` configured.
+6. Verify every host loads through Cloudflare and returns HSTS. From a network outside Cloudflare, confirm the origin firewall blocks direct connections. Also check each site's TLS policy in staging or from an approved network that can reach the origin: connections without a trusted client certificate must fail. Verify a normal sign-in and reset on a dedicated test account, confirm the same visitor maps to the same rate-limit bucket across Cloudflare edges, and check that a visiting browser can still load Turnstile and complete sign-in under the CSP.
 
-Certificate renewals keep working: Caddy renews over plain HTTP on port 80, which this doesn't touch.
-
----
+For rollback, restore the backed-up Caddyfile and its matching `CLIENT_IP_HEADER` setting together. Keep the hosting firewall restrictions in place.
 
 ## Updating after a change on GitHub
 
@@ -441,7 +446,7 @@ cd /opt/routing-stack && docker compose up -d web
 | `ADMIN_ORIGIN` | Optional. Where `/admin` on the other sites is sent. Defaults to `https://home.nightfall-lightspeedai.xyz`. |
 | `APP_SECRET` | Optional. The secret that encrypts saved API keys. Leave it out and the app makes one and keeps it in the data volume, which is the simplest choice. |
 | `TURNSTILE_SECRET_KEY` | The Cloudflare Turnstile **secret** key, which checks that sign-ins and sign-ups come from a person, not a bot (see [Turnstile](#turnstile-bot-check-on-sign-in-and-sign-up)). Without it the check is skipped. |
-| `CLIENT_IP_HEADER` | Optional. Where to read a visitor's real address for rate limits. Leave it out behind Caddy alone; set it to `cf-connecting-ip` behind Cloudflare (see [step 7](#7-protect-against-floods-ddos)). |
+| `CLIENT_IP_HEADER` | Optional. Where to read a visitor's real address for rate limits. Leave it out behind Caddy alone. For Cloudflare, use `x-nightfall-client-ip` only after the trusted Caddy configuration is live (see [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls)). |
 | `APP_TIMEZONE` | Optional. The time zone for "today" and the daily message cap. Defaults to `Asia/Singapore`. |
 
 Two things to know:
@@ -491,7 +496,7 @@ docker compose logs --tail=50 web caddy
 | What you see | What it means and what to do |
 | --- | --- |
 | Can't sign in as admin | The `web` log says `No admin account yet` when `web.env` wasn't read. Check the file exists, that `docker-compose.override.yml` has the `env_file` line, then run `docker compose up -d web`. |
-| "Too many tries. Wait 15 minutes" | Eight wrong passwords for one email in 15 minutes. Wait, or restart the app with `docker compose restart web` to clear the count. |
+| "Too many tries. Wait 15 minutes" | Wait for the 15-minute window to expire. The app caps attempts per address and email, and also caps verified credential attempts for an email across addresses. |
 | "The AI couldn't answer just now" | The `web` log has a line starting `[ai]` with the gateway's or provider's error. See [SETUP.md](SETUP.md#if-the-ai-doesnt-answer). |
 | 502 Bad Gateway | If the Caddy log says `lookup web ... no such host`, the app isn't on Caddy's network: redo [step 3](#3-add-the-app-to-the-stack), then `docker compose up -d web`. Otherwise the app isn't running yet or crashed: check `docker compose ps web` and the `web` logs. |
 | The build stops with "killed" | The server ran out of memory while building. Check swap is on with `free -h`; the VM needs its swap file switched on to build. |
