@@ -257,6 +257,85 @@ test("forgot password: an emailed one-hour link sets a new password and signs th
   }
 });
 
+test("sign-in guessing is capped per account even when the address keeps changing", async () => {
+  const id = addStudent();
+  const email = (db().prepare("SELECT email FROM users WHERE id = ?").get(id) as { email: string }).email;
+  // Each try arrives with a different address (the last X-Forwarded-For hop),
+  // so the per-address limit never trips; the per-account limit still must.
+  const attempt = (ip: string) =>
+    handle(
+      new Request("http://app.test/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": `spoofed, ${ip}` },
+        body: JSON.stringify({ email, password: "wrong" }),
+      }),
+      ["auth", "login"],
+    );
+  let blocked = -1;
+  for (let i = 0; i < 25; i++) {
+    const status = (await attempt(`203.0.113.${i}`)).status;
+    if (status === 429) {
+      blocked = i;
+      break;
+    }
+    assert.equal(status, 401, `try ${i} from a fresh address is a normal wrong-password 401`);
+  }
+  assert.ok(blocked >= 1, "the account locks after the per-account limit, whatever the address");
+});
+
+test("a failed bot check doesn't use up an account's password-reset quota", async () => {
+  const realFetch = globalThis.fetch;
+  const sent: string[] = [];
+  let pass = false;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url = String(input);
+    if (url.startsWith("https://challenges.cloudflare.com/turnstile/")) {
+      return new Response(JSON.stringify({ success: pass, action: "forgot" }), { status: 200 });
+    }
+    if (url.startsWith("https://api.resend.com/")) {
+      sent.push(String(init?.body));
+      return new Response("{}", { status: 200 });
+    }
+    return realFetch(input, init);
+  }) as typeof fetch;
+  process.env.TURNSTILE_SECRET_KEY = "test-secret";
+  process.env.RESEND_API_KEY = "re_test";
+  process.env.MAIL_FROM = "Test <no-reply@test.sg>";
+  process.env.APP_ORIGIN = "https://app.test";
+  try {
+    const id = addStudent();
+    const email = (db().prepare("SELECT email FROM users WHERE id = ?").get(id) as { email: string }).email;
+    const forgot = (token: string) =>
+      handle(
+        new Request("http://app.test/api/auth/forgot", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.9" },
+          body: JSON.stringify({ email, turnstileToken: token }),
+        }),
+        ["auth", "forgot"],
+      );
+    const wait = () => new Promise((r) => setTimeout(r, 50));
+
+    // Three requests that fail the bot check: each refused, and none spends the
+    // account's three-an-hour reset quota (before the fix, each one did).
+    for (let i = 0; i < 3; i++) assert.equal((await forgot("bad-token")).status, 403);
+    await wait();
+    assert.equal(sent.length, 0, "a failed bot check sends no email");
+
+    // A genuine request still gets through: its quota wasn't eaten by the bots.
+    pass = true;
+    assert.equal((await forgot("good-token")).status, 200);
+    await wait();
+    assert.equal(sent.length, 1, "the real request still has its reset quota");
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.TURNSTILE_SECRET_KEY;
+    delete process.env.RESEND_API_KEY;
+    delete process.env.MAIL_FROM;
+    delete process.env.APP_ORIGIN;
+  }
+});
+
 test("the app's rules are in every system prompt, whatever the admin's prompts say", () => {
   const prompt = buildSystemPrompt({ tier: "standard", mode: "chat", level: "Primary 5" }, { shared: "Be nice." });
   assert.ok(prompt.includes(GUARD));

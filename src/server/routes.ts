@@ -240,14 +240,32 @@ const signUp: Handler = async ({ request }) => {
 const DUMMY_HASH = hashPassword("no-account-timing-placeholder");
 /** Wrong two-step codes allowed per account per window, whichever addresses they come from. */
 const TOTP_FAILS_PER_ACCOUNT = 10;
+/**
+ * Wrong password/backup-code tries allowed per account per window, whichever
+ * addresses they come from. The per-address limit below can be defeated by an
+ * attacker whose address keeps changing (a rotating proxy, or every request
+ * arriving with a different front-of-house address); this account-wide cap
+ * still holds, so password and backup-code guessing stays bounded.
+ */
+const LOGIN_FAILS_PER_ACCOUNT = 15;
 
 const signIn: Handler = async ({ request }) => {
   const input = await body(request);
   const email = text(input.email, 200).toLowerCase();
   const password = typeof input.password === "string" ? input.password : "";
   const key = `login:${clientIp(request)}:${email}`;
+  const accountKey = `login-account:${email}`;
+  const refundLogin = () => {
+    refundAttempt(key);
+    refundAttempt(accountKey);
+  };
   // Counted before the await, so requests sent at once can't all pass; given back on success.
-  if (takeAttempt(key, 8, WINDOW)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  // Both a per-address and a per-account limit are counted: the per-account one
+  // still holds when the attacker's address keeps changing, which the per-address
+  // one alone can't (see LOGIN_FAILS_PER_ACCOUNT).
+  if (takeAttempt(key, 8, WINDOW) || takeAttempt(accountKey, LOGIN_FAILS_PER_ACCOUNT, WINDOW)) {
+    throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  }
   await checkHuman(input.turnstileToken, "login", clientIp(request));
   const user = db().prepare("SELECT * FROM users WHERE email = ?").get(email) as UserRow | undefined;
 
@@ -256,7 +274,7 @@ const signIn: Handler = async ({ request }) => {
     // Checked first, so the time taken doesn't depend on whether the email exists.
     const codeOk = backupCodeMatches(input.backupCode);
     if (!user || user.role !== "admin" || !codeOk) throw new HttpError(401, "That email or backup code isn't right.");
-    refundAttempt(key);
+    refundLogin();
     return withCookie({ role: user.role, status: user.status }, startSession(user.id));
   }
 
@@ -264,7 +282,7 @@ const signIn: Handler = async ({ request }) => {
   if (!user || !passwordOk) throw new HttpError(401, "That email or password isn't right.");
   if (user.totp_secret) {
     if (!input.totpCode) {
-      refundAttempt(key); // the password was right; asking for the code isn't a failed try
+      refundLogin(); // the password was right; asking for the code isn't a failed try
       throw new HttpError(401, "Enter the 6-digit code from your authenticator app.", "totp");
     }
     // Per account as well as per address, so spreading guesses over many addresses doesn't help.
@@ -277,7 +295,7 @@ const signIn: Handler = async ({ request }) => {
     }
     db().prepare("UPDATE users SET totp_last_step = ? WHERE id = ?").run(step, user.id);
   }
-  refundAttempt(key);
+  refundLogin();
   return withCookie({ role: user.role, status: user.status }, startSession(user.id));
 };
 
@@ -301,10 +319,14 @@ const forgotPassword: Handler = async ({ request }) => {
   if (tooManyAttempts(ipKey, 10) || tooManyAttempts(emailKey, 3)) {
     throw new HttpError(429, "Too many reset emails. Try again in an hour.");
   }
-  // Counted before the await, so a burst can't send more than the limit.
+  // The per-address count is taken before the await, so a burst from one
+  // address can't send more than its share.
   recordAttempt(ipKey, 60 * 60_000);
-  recordAttempt(emailKey, 60 * 60_000);
+  // The bot check comes before the per-email count, so a stranger can't use up
+  // someone else's reset quota with requests that fail the check: only a
+  // human-verified request spends that email's three-an-hour allowance.
   await checkHuman(input.turnstileToken, "forgot", ip);
+  recordAttempt(emailKey, 60 * 60_000);
 
   const user = db().prepare("SELECT * FROM users WHERE email = ?").get(email) as UserRow | undefined;
   if (user && user.role !== "admin") {
