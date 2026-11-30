@@ -448,6 +448,83 @@ export async function importUpload(
   return listUploads().find((u) => u.id === id)!;
 }
 
+/* ---------- writing new questions to fill gaps ---------- */
+
+const TYPE_LINE: Record<QuestionType | "any", string> = {
+  any: "Use the question types this subject and level use in school papers.",
+  mcq: "Every question is mcq, with four options and exactly one correct.",
+  short: "Every question is short: a one-line answer.",
+  structured: "Every question is structured: working or several parts.",
+  open: "Every question is open: answered in sentences.",
+};
+
+/**
+ * Asks the AI for new questions, with answers, and adds them to the bank as
+ * live AI-written questions (the admin can still edit or remove them).
+ * Used when a drill or paper needs more questions than the bank has.
+ */
+export async function writeQuestionsWithAI(
+  user: UserRow,
+  want: { subject: string; level: string; topics: string[]; count: number; difficulty?: Difficulty; type?: QuestionType | "any" }
+): Promise<BankQuestion[]> {
+  const count = Math.max(1, Math.min(20, want.count));
+  const topics = want.topics.filter(Boolean);
+  const levelWord = { 1: "easy", 2: "medium", 3: "hard" } as const;
+  const reply = await generate(user, {
+    mode: "worksheets",
+    subject: want.subject,
+    level: want.level,
+    maxReplyTokens: READ_REPLY_TOKENS,
+    instructions:
+      `OUTPUT FORMAT\nWrite exactly ${count} new practice questions. ${TYPE_LINE[want.type ?? "any"]} ` +
+      (want.difficulty ? `Make every question ${levelWord[want.difficulty]} for this level. ` : "Mix easy, medium and hard. ") +
+      "Question types: mcq = four options, exactly one correct; short = a one-line answer; structured = working or several parts; open = answered in sentences.\n" +
+      'Reply with only JSON, no other text: {"questions": [{"topic": "one of the topics given", "difficulty": 1, "type": "mcq", "text": "...", ' +
+      '"options": ["mcq only"], "parts": ["structured only"], "marks": 2, "answer": "the correct answer with its unit; for mcq the correct option text; for written answers the marking points", ' +
+      '"explanation": "one or two lines on how to get the answer"}]}. difficulty is 1 easy, 2 medium or 3 hard. ' +
+      "Don't number the questions, options or parts. Describe any diagram in words inside the question.",
+    messages: [{ role: "user", text: `Subject: ${want.subject}\nLevel: ${want.level}\nTopics: ${topics.join("; ") || "any topic in the syllabus"}` }],
+  });
+  const parsed = parseJsonReply<{ questions?: unknown }>(reply);
+  const drafts = (Array.isArray(parsed.questions) ? parsed.questions : [])
+    .map((raw) => cleanDraft(raw, topics[0] ?? ""))
+    .filter((d): d is QuestionDraft => typeof d !== "string")
+    .map((d) => ({
+      ...d,
+      // Keep the topic names the bank already uses, so mastery groups them together.
+      topic: topics.find((t) => t.toLowerCase() === d.topic.toLowerCase()) ?? (topics.length === 1 ? topics[0] : d.topic),
+      difficulty: want.difficulty ?? d.difficulty,
+    }))
+    .slice(0, count);
+  if (drafts.length === 0) throw new HttpError(502, "The AI didn't return any questions. Please try again.");
+  const ids = insertQuestions(drafts, { subject: want.subject, level: want.level, source: "ai", status: "live" });
+  return ids.map((id) => getQuestion(id)!);
+}
+
+/** Live questions matching a filter, least used first, then in random order. */
+export function liveCandidates(filter: { subject: string; level: string; topics?: string[]; difficulty?: Difficulty; type?: QuestionType | "any" }) {
+  const where = ["subject = ?", "level = ?", "status = 'live'"];
+  const args: Array<string | number> = [filter.subject, filter.level];
+  if (filter.topics?.length) {
+    where.push(`topic IN (${filter.topics.map(() => "?").join(", ")})`);
+    args.push(...filter.topics);
+  }
+  if (filter.difficulty) {
+    where.push("difficulty = ?");
+    args.push(filter.difficulty);
+  }
+  if (filter.type && filter.type !== "any") {
+    where.push("type = ?");
+    args.push(filter.type);
+  }
+  const rows = db()
+    .prepare(
+      `SELECT q.*, (SELECT COUNT(*) FROM attempts a WHERE a.question_id = q.id) AS used FROM questions q WHERE ${where.join(" AND ")} ORDER BY used, random() LIMIT 400`
+    )
+    .all(...args) as unknown as QuestionRow[];
+  return rows.map(toQuestion);
+}
+
 /* ---------- the admin's bank screens ---------- */
 
 export interface QuestionFilter {

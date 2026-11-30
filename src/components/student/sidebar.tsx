@@ -1,31 +1,6 @@
 "use client";
 
-import {
-  ArrowUpRight,
-  BookOpen,
-  Bookmark,
-  ChevronDown,
-  ChevronRight,
-  CreditCard,
-  FileText,
-  Globe,
-  GraduationCap,
-  KeyRound,
-  LifeBuoy,
-  LogOut,
-  Menu,
-  MessageCircle,
-  PanelLeft,
-  ShieldCheck,
-  SlidersHorizontal,
-  SquarePen,
-  Trash2,
-  User,
-  UserPen,
-  UserX,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowUpRight, BookOpen, Bookmark, ChevronDown, ChevronRight, CreditCard, FileText, Globe, GraduationCap, KeyRound, LifeBuoy, LogOut, Menu, MessageCircle, PanelLeft, ShieldCheck, SlidersHorizontal, SquarePen, Trash2, User, UserPen, UserX, X, Target, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -52,6 +27,7 @@ interface NavItem {
 const MAIN_NAV: NavItem[] = [
   { href: "/study", label: "Study", icon: BookOpen },
   { href: "/worksheets", label: "Worksheets", icon: FileText },
+  { href: "/practice", label: "Practice", icon: Target },
   { href: "/tutoring", label: "Tutoring", icon: GraduationCap },
   { href: "/syllabus", label: "Syllabus", icon: Bookmark },
 ];

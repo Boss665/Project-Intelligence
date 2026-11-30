@@ -313,6 +313,145 @@ export interface BankCoverage {
   hard: number;
 }
 
+/* ---------- Practice (drills and test papers) ---------- */
+
+/** A question as a student sees it before answering: no answer or explanation. */
+export interface PracticeQuestion {
+  id: string;
+  type: QuestionType;
+  text: string;
+  options?: string[];
+  parts?: string[];
+  marks: number;
+  topic: string;
+  difficulty: Difficulty;
+}
+
+/** One marked answer, with the model answer revealed. */
+export interface MarkedAnswer {
+  questionId: string;
+  /** What the student wrote; for MCQ, the option number counting from 0. */
+  response: string;
+  marksGot: number;
+  marksMax: number;
+  feedback: string;
+  answer: string;
+  explanation: string;
+}
+
+export type PracticeKind = "drill" | "paper";
+
+export interface PracticeSession {
+  id: string;
+  kind: PracticeKind;
+  title: string;
+  subject: string;
+  level: string;
+  paperId: string;
+  questions: PracticeQuestion[];
+  /** Answers saved so far on a paper, not yet marked. */
+  responses: Record<string, string>;
+  marked: MarkedAnswer[];
+  /** Minutes allowed for a paper; 0 for no time limit. */
+  durationMin: number;
+  startedAt: number;
+  finishedAt: number | null;
+  score: number;
+  maxScore: number;
+}
+
+export interface SessionSummary {
+  id: string;
+  kind: PracticeKind;
+  title: string;
+  subject: string;
+  startedAt: number;
+  finishedAt: number | null;
+  score: number;
+  maxScore: number;
+}
+
+/** How well a student knows a topic: a 0–100 score that leans on recent answers; null if never practised. */
+export interface TopicMastery {
+  topic: string;
+  score: number | null;
+  attempts: number;
+  lastSeen: number | null;
+}
+
+export interface PracticeOverview {
+  subject: string;
+  level: string;
+  /** Every topic with questions in the bank or practised before, weakest first. */
+  topics: TopicMastery[];
+  /** The topics a "Practise these" drill covers. */
+  weak: string[];
+  recent: SessionSummary[];
+}
+
+/** A published test paper, as listed for students. */
+export interface StudentPaper {
+  id: string;
+  title: string;
+  subject: string;
+  level: string;
+  durationMin: number;
+  totalMarks: number;
+  questionCount: number;
+  /** Best finished score, or null if not sat yet. */
+  best: number | null;
+  /** A paper started and not yet handed in, to carry on with. */
+  openSessionId: string | null;
+}
+
+/* ---------- Test papers (admin) ---------- */
+
+/** Share of easy, medium and hard questions in a section, as percentages. */
+export interface DifficultyMix {
+  easy: number;
+  medium: number;
+  hard: number;
+}
+
+export interface PaperSection {
+  title: string;
+  /** Topics to draw from; empty means any topic. */
+  topics: string[];
+  type: QuestionType | "any";
+  count: number;
+  mix: DifficultyMix;
+  questionIds: string[];
+}
+
+/** Questions a section asked for that the bank didn't have. */
+export interface Shortfall {
+  section: number;
+  difficulty: Difficulty;
+  missing: number;
+}
+
+export type PaperStatus = "draft" | "published";
+
+export interface Paper {
+  id: string;
+  title: string;
+  subject: string;
+  level: string;
+  durationMin: number;
+  status: PaperStatus;
+  sections: PaperSection[];
+  shortfalls: Shortfall[];
+  questionCount: number;
+  totalMarks: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** A paper with its questions (and answers), for the admin's editor. */
+export interface PaperDetail extends Paper {
+  questions: Record<string, BankQuestion>;
+}
+
 export interface TutoringSession {
   id: string;
   topic: string;

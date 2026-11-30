@@ -158,6 +158,61 @@ CREATE TABLE IF NOT EXISTS questions (
 );
 CREATE INDEX IF NOT EXISTS questions_by_topic ON questions (subject, level, topic, difficulty, status);
 CREATE INDEX IF NOT EXISTS questions_by_upload ON questions (upload_id);
+CREATE TABLE IF NOT EXISTS papers (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  level TEXT NOT NULL,
+  duration_min INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  sections TEXT NOT NULL,
+  shortfalls TEXT NOT NULL DEFAULT '[]',
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS papers_by_level ON papers (subject, level, status);
+CREATE TABLE IF NOT EXISTS practice_sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  level TEXT NOT NULL,
+  paper_id TEXT NOT NULL DEFAULT '',
+  questions TEXT NOT NULL,
+  responses TEXT NOT NULL DEFAULT '{}',
+  marked TEXT NOT NULL DEFAULT '[]',
+  duration_min INTEGER NOT NULL DEFAULT 0,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER,
+  score REAL NOT NULL DEFAULT 0,
+  max_score REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS sessions_by_user ON practice_sessions (user_id, started_at);
+CREATE INDEX IF NOT EXISTS sessions_by_paper ON practice_sessions (paper_id, user_id);
+CREATE TABLE IF NOT EXISTS attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  question_id TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  marks_got REAL NOT NULL,
+  marks_max REAL NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS attempts_by_user ON attempts (user_id, created_at);
+CREATE INDEX IF NOT EXISTS attempts_by_question ON attempts (question_id);
+CREATE TABLE IF NOT EXISTS topic_mastery (
+  user_id TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  score REAL NOT NULL,
+  attempts INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL,
+  PRIMARY KEY (user_id, subject, topic)
+);
 CREATE TABLE IF NOT EXISTS question_uploads (
   id TEXT PRIMARY KEY,
   admin_id TEXT NOT NULL,

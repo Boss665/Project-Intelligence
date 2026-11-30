@@ -21,7 +21,14 @@ import type {
   FamilyOverview,
   GatewaySettings,
   HelpLevel,
+  MarkedAnswer,
   Mode,
+  Paper,
+  PaperDetail,
+  PaperSection,
+  PracticeOverview,
+  PracticeSession,
+  StudentPaper,
   MyUsage,
   ParentAccount,
   Payment,
@@ -73,6 +80,11 @@ export const keys = {
   spend: "admin/spend",
   usage: (period: UsagePeriod) => ["admin/usage", period] as const,
   questionUploads: "admin/question-uploads",
+  practice: (subject: string) => ["practice/overview", subject] as const,
+  studentPapers: (subject: string) => ["practice/papers", subject] as const,
+  practiceSession: (id: string) => ["practice/session", id] as const,
+  papers: "admin/papers",
+  paper: (id: string) => ["admin/paper", id] as const,
   bank: (filter: BankFilter) => ["admin/questions", filter] as const,
   coverage: (subject: string, level: string) => ["admin/questions/coverage", subject, level] as const,
 };
@@ -252,6 +264,42 @@ export function createStudySet(input: { notes: string; kind: StudySet["kind"]; f
 
 export const deleteStudySet = (id: string) => call<void>("DELETE", `/study-sets/${id}`);
 
+/* ---------- student: practice ---------- */
+
+export const practiceOverview = (subject: string) => get<PracticeOverview>(`/practice/overview${query({ subject })}`);
+export const startDrill = (subject: string, topics: string[]) => call<PracticeSession>("POST", "/practice/drills", { subject, topics });
+export const getPracticeSession = (id: string) => get<PracticeSession>(`/practice/sessions/${id}`);
+export const answerDrill = (id: string, questionId: string, response: string) =>
+  call<MarkedAnswer>("POST", `/practice/sessions/${id}/answer`, { questionId, response });
+export const saveResponses = (id: string, responses: Record<string, string>) =>
+  call<{ saved: number }>("PUT", `/practice/sessions/${id}/responses`, { responses }, true);
+export const finishPractice = (id: string, responses?: Record<string, string>) =>
+  call<PracticeSession>("POST", `/practice/sessions/${id}/finish`, responses ? { responses } : {});
+export const listStudentPapers = (subject: string) => get<StudentPaper[]>(`/practice/papers${query({ subject })}`);
+export const startPaper = (id: string) => call<PracticeSession>("POST", `/practice/papers/${id}/start`);
+/** Where the browser downloads a paper's zip from. */
+export const paperZipUrl = (id: string, formats: string[]) => `/api/practice/papers/${id}/download${query({ formats: formats.join(",") })}`;
+
+/** Downloads several papers as one zip, and saves it with the name the server gives. */
+export async function downloadPapers(ids: string[], formats: string[]) {
+  const response = await fetch("/api/practice/papers/download", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ids, formats }),
+  });
+  if (!response.ok) {
+    const problem = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(problem.error ?? "Couldn't download those papers.");
+  }
+  const name = /filename\*=UTF-8''([^;]+)/.exec(response.headers.get("content-disposition") ?? "")?.[1];
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await response.blob());
+  link.download = name ? decodeURIComponent(name) : "Test papers.zip";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}
+
 /* ---------- student: worksheets ---------- */
 
 export const listWorksheets = () => get<Worksheet[]>("/worksheets");
@@ -319,6 +367,21 @@ export function uploadQuestions(input: { files: File[]; subject: string; level: 
   form.set("level", input.level);
   return call<QuestionUpload>("POST", "/admin/question-uploads", form);
 }
+
+/* ---------- admin: test papers ---------- */
+
+export const listPapers = () => get<Paper[]>("/admin/papers");
+export const getPaper = (id: string) => get<PaperDetail>(`/admin/papers/${id}`);
+export const createPaper = (input: { title: string; subject: string; level: string; durationMin: number; sections: Array<Partial<PaperSection>> }) =>
+  call<PaperDetail>("POST", "/admin/papers", input);
+export const editPaper = (id: string, changes: Partial<Pick<Paper, "title" | "durationMin" | "status" | "sections">>) =>
+  call<PaperDetail>("PATCH", `/admin/papers/${id}`, changes);
+export const swapPaperQuestion = (id: string, questionId: string) => call<PaperDetail>("POST", `/admin/papers/${id}/swap`, { questionId });
+export const fillPaperWithAI = (id: string) => call<PaperDetail>("POST", `/admin/papers/${id}/fill-ai`);
+export const duplicatePaper = (id: string) => call<PaperDetail>("POST", `/admin/papers/${id}/duplicate`);
+export const deletePaper = (id: string) => call<void>("DELETE", `/admin/papers/${id}`);
+/** Where the browser downloads a paper's zip from (the admin's copy has the answers). */
+export const adminPaperZipUrl = (id: string, formats: string[]) => `/api/admin/papers/${id}/download${query({ formats: formats.join(",") })}`;
 
 /* ---------- admin: users ---------- */
 

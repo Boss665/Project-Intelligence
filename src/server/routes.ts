@@ -83,6 +83,8 @@ import { appOrigin, chatOrigin, resetEmail, sendMail } from "./mail";
 import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, type StoredGateway } from "./db";
 import { extractText } from "./extract";
 import * as bank from "./question-bank";
+import * as papers from "./papers";
+import * as practice from "./practice";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 import { checkTotp, newTotpSecret, totpUri } from "./totp";
@@ -935,6 +937,72 @@ const bankTemplate: Handler = () =>
     },
   });
 
+/* ---------- admin: test papers ---------- */
+
+const listAdminPapers: Handler = () => papers.listPapers();
+const getAdminPaper: Handler = ({ params }) => papers.getPaper(params.id);
+const createAdminPaper: Handler = async ({ request, user }) => papers.createPaper(user, await body(request));
+const editAdminPaper: Handler = async ({ request, params }) => papers.editPaper(params.id, await body(request));
+const swapPaperQuestion: Handler = async ({ request, params }) => papers.swapQuestion(params.id, text((await body(request)).questionId, 60));
+const fillPaperWithAI: Handler = ({ params, user }) => papers.fillWithAI(user, params.id);
+const duplicateAdminPaper: Handler = ({ params, user }) => papers.duplicatePaper(user, params.id);
+const deleteAdminPaper: Handler = ({ params }) => papers.deletePaper(params.id);
+const downloadAdminPaper: Handler = ({ params, url }) =>
+  papers.bundlePapers([papers.getPaper(params.id)], papers.formatsOf(url.searchParams.get("formats")), () => url.searchParams.get("answers") !== "0");
+
+/* ---------- student: practice ---------- */
+
+const practiceOverview: Handler = ({ user, url }) => practice.overview(user, text(url.searchParams.get("subject"), 60));
+
+const startDrill: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const topics = (Array.isArray(input.topics) ? input.topics : []).map((t) => text(t, 100)).filter(Boolean).slice(0, 5);
+  return practice.startDrill(user, text(input.subject, 60), topics);
+};
+
+const getPracticeSession: Handler = ({ user, params }) => {
+  const session = practice.getSession(user, params.id);
+  // A paper's marks and answers only come back once it's handed in.
+  return session.kind === "paper" && !session.finishedAt ? { ...session, marked: [] } : session;
+};
+
+const answerDrill: Handler = async ({ request, user, params }) => {
+  const input = await body(request);
+  return practice.answerDrill(user, params.id, text(input.questionId, 60), typeof input.response === "string" ? input.response : "");
+};
+
+const saveResponses: Handler = async ({ request, user, params }) => {
+  const input = await body(request);
+  return practice.saveResponses(user, params.id, (input.responses && typeof input.responses === "object" ? input.responses : {}) as Record<string, unknown>);
+};
+
+const finishPractice: Handler = async ({ request, user, params }) => {
+  const input = await body(request).catch(() => ({}) as Record<string, unknown>);
+  const responses = input.responses && typeof input.responses === "object" ? (input.responses as Record<string, unknown>) : undefined;
+  return practice.finishSession(user, params.id, responses);
+};
+
+const listStudentPapers: Handler = ({ user, url }) => practice.papersFor(user, text(url.searchParams.get("subject"), 60) || undefined);
+const startStudentPaper: Handler = ({ user, params }) => practice.startPaper(user, params.id);
+
+/** Published papers at the student's level; the answers only for papers they've handed in. */
+function studentPapers(user: UserRow, ids: string[]) {
+  return ids.map((id) => {
+    const paper = papers.getPublishedPaper(id);
+    if (!paper || paper.level !== user.level) throw new HttpError(404, "Paper not found.");
+    return paper;
+  });
+}
+
+const downloadStudentPaper: Handler = ({ user, params, url }) =>
+  papers.bundlePapers(studentPapers(user, [params.id]), papers.formatsOf(url.searchParams.get("formats")), (p) => practice.hasFinishedPaper(user, p.id));
+
+const downloadStudentPapers: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const chosen = ids(input.ids).slice(0, 20);
+  return papers.bundlePapers(studentPapers(user, chosen), papers.formatsOf(input.formats), (p) => practice.hasFinishedPaper(user, p.id));
+};
+
 /* ---------- student: promo codes ---------- */
 
 interface PromoRow {
@@ -1009,7 +1077,7 @@ async function deleteAccount(id: string) {
   }
   db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(id);
   const docs = db().prepare("SELECT id FROM syllabus_docs WHERE user_id = ?").all(id) as Array<{ id: string }>;
-  for (const table of ["sessions", "items", "syllabus_docs", "promo_redemptions"]) {
+  for (const table of ["sessions", "items", "syllabus_docs", "promo_redemptions", "practice_sessions", "attempts", "topic_mastery"]) {
     db().prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
   }
   db().prepare("DELETE FROM users WHERE id = ?").run(id);
@@ -1739,6 +1807,16 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["DELETE", "/syllabus/:id", "student", removeSyllabus],
   ["GET", "/syllabus/:id/file", "student", openSyllabus],
   ["POST", "/promo", "student", applyPromo],
+  ["GET", "/practice/overview", "student", practiceOverview],
+  ["POST", "/practice/drills", "student", startDrill],
+  ["GET", "/practice/sessions/:id", "student", getPracticeSession],
+  ["POST", "/practice/sessions/:id/answer", "student", answerDrill],
+  ["PUT", "/practice/sessions/:id/responses", "student", saveResponses],
+  ["POST", "/practice/sessions/:id/finish", "student", finishPractice],
+  ["GET", "/practice/papers", "student", listStudentPapers],
+  ["POST", "/practice/papers/download", "student", downloadStudentPapers],
+  ["POST", "/practice/papers/:id/start", "student", startStudentPaper],
+  ["GET", "/practice/papers/:id/download", "student", downloadStudentPaper],
 
   ["GET", "/family", "parent", getFamily],
   ["POST", "/family/children", "parent", addChild],
@@ -1789,6 +1867,15 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["DELETE", "/admin/question-uploads/:id", "admin", undoBankUpload],
   ["GET", "/admin/question-uploads/:id/pages/:page", "admin", bankPage],
   ["GET", "/admin/question-template.csv", "admin", bankTemplate],
+  ["GET", "/admin/papers", "admin", listAdminPapers],
+  ["POST", "/admin/papers", "admin", createAdminPaper],
+  ["GET", "/admin/papers/:id", "admin", getAdminPaper],
+  ["PATCH", "/admin/papers/:id", "admin", editAdminPaper],
+  ["DELETE", "/admin/papers/:id", "admin", deleteAdminPaper],
+  ["POST", "/admin/papers/:id/swap", "admin", swapPaperQuestion],
+  ["POST", "/admin/papers/:id/fill-ai", "admin", fillPaperWithAI],
+  ["POST", "/admin/papers/:id/duplicate", "admin", duplicateAdminPaper],
+  ["GET", "/admin/papers/:id/download", "admin", downloadAdminPaper],
   ["GET", "/admin/usage", "admin", getUsage],
   ["GET", "/admin/spend", "admin", getSpend],
   ["PUT", "/admin/spend", "admin", putSpend],
@@ -1803,6 +1890,13 @@ const HEAVY: Record<string, RateBucket> = {
   "POST /tutoring/:id/reply": "ai",
   "POST /admin/students/:id/syllabus": "files",
   "POST /admin/question-uploads": "files",
+  "POST /practice/drills": "ai",
+  "POST /practice/sessions/:id/answer": "ai",
+  "POST /practice/sessions/:id/finish": "ai",
+  "POST /admin/papers/:id/fill-ai": "ai",
+  "GET /practice/papers/:id/download": "files",
+  "POST /practice/papers/download": "files",
+  "GET /admin/papers/:id/download": "files",
   "GET /worksheets/:id/export": "files",
 };
 
