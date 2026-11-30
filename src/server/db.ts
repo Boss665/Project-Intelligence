@@ -142,6 +142,33 @@ CREATE TABLE IF NOT EXISTS promo_redemptions (
   payment_id TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (code_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS questions (
+  id TEXT PRIMARY KEY,
+  subject TEXT NOT NULL,
+  level TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  difficulty INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  data TEXT NOT NULL,
+  source TEXT NOT NULL,
+  upload_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS questions_by_topic ON questions (subject, level, topic, difficulty, status);
+CREATE INDEX IF NOT EXISTS questions_by_upload ON questions (upload_id);
+CREATE TABLE IF NOT EXISTS question_uploads (
+  id TEXT PRIMARY KEY,
+  admin_id TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  level TEXT NOT NULL,
+  status TEXT NOT NULL,
+  found INTEGER NOT NULL DEFAULT 0,
+  problems TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL
+);
 `;
 
 const DEFAULT_TIERS: TierSettings = {

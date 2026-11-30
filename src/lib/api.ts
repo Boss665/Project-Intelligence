@@ -10,6 +10,9 @@
  */
 import { DEFAULT_PROMPTS } from "./prompts";
 import type {
+  BankCoverage,
+  BankQuestion,
+  BankStatus,
   BillingSettings,
   ChatList,
   ChatMessage,
@@ -29,6 +32,7 @@ import type {
   PromptBlock,
   PromptVersion,
   Provider,
+  QuestionUpload,
   ProviderDraft,
   QuestionMix,
   SpendSettings,
@@ -68,7 +72,20 @@ export const keys = {
   billing: "admin/billing",
   spend: "admin/spend",
   usage: (period: UsagePeriod) => ["admin/usage", period] as const,
+  questionUploads: "admin/question-uploads",
+  bank: (filter: BankFilter) => ["admin/questions", filter] as const,
+  coverage: (subject: string, level: string) => ["admin/questions/coverage", subject, level] as const,
 };
+
+/** What the question bank screen filters by; empty means any. */
+export interface BankFilter {
+  subject?: string;
+  level?: string;
+  topic?: string;
+  difficulty?: 1 | 2 | 3;
+  status?: BankStatus;
+  upload?: string;
+}
 
 /* ---------- talking to the server ---------- */
 
@@ -268,6 +285,36 @@ export const removeSyllabusDoc = (id: string) => call<void>("DELETE", `/syllabus
 /* ---------- student: plans ---------- */
 
 export const applyPromoCode = (code: string) => call<PromoResult>("POST", "/promo", { code });
+
+/* ---------- admin: question bank ---------- */
+
+function query(params: object) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== "") search.set(key, String(value));
+  const text = search.toString();
+  return text ? `?${text}` : "";
+}
+
+export const listBankQuestions = (filter: BankFilter) => get<BankQuestion[]>(`/admin/questions${query(filter)}`);
+export const bankCoverage = (subject: string, level: string) => get<BankCoverage[]>(`/admin/questions/coverage${query({ subject, level })}`);
+export const addBankQuestion = (subject: string, level: string, question: Partial<BankQuestion>) =>
+  call<BankQuestion>("POST", "/admin/questions", { subject, level, question });
+export const editBankQuestion = (id: string, changes: Partial<BankQuestion>) => call<BankQuestion>("PATCH", `/admin/questions/${id}`, changes);
+export const deleteBankQuestion = (id: string) => call<void>("DELETE", `/admin/questions/${id}`);
+export const reviewBankQuestions = (action: "approve" | "reject", ids: string[]) =>
+  call<{ changed?: number; removed?: number }>("POST", "/admin/questions/review", { action, ids });
+export const listQuestionUploads = () => get<QuestionUpload[]>("/admin/question-uploads");
+export const undoQuestionUpload = (id: string) => call<{ removed: number; kept: number }>("DELETE", `/admin/question-uploads/${id}`);
+/** Where the browser downloads the question bank CSV template from. */
+export const QUESTION_TEMPLATE_URL = "/api/admin/question-template.csv";
+
+export function uploadQuestions(input: { file: File; subject: string; level: string }) {
+  const form = new FormData();
+  form.set("file", input.file);
+  form.set("subject", input.subject);
+  form.set("level", input.level);
+  return call<QuestionUpload>("POST", "/admin/question-uploads", form);
+}
 
 /* ---------- admin: users ---------- */
 

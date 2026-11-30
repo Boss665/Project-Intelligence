@@ -255,6 +255,53 @@ export interface Worksheet {
   answers?: string[];
 }
 
+/* ---------- Question bank (admin) ---------- */
+
+/** 1 easy, 2 medium, 3 hard. */
+export type Difficulty = 1 | 2 | 3;
+/** review: waiting for an admin to approve it; live: students can be given it. */
+export type BankStatus = "review" | "live";
+/** bank: typed in by an admin; upload: read from an uploaded file; ai: written by the AI to fill a gap. */
+export type BankSource = "bank" | "upload" | "ai";
+
+export interface BankQuestion extends WorksheetQuestion {
+  id: string;
+  subject: string;
+  level: string;
+  topic: string;
+  difficulty: Difficulty;
+  /** The model answer, with marking points; never sent to students before they answer. */
+  answer: string;
+  explanation: string;
+  source: BankSource;
+  uploadId: string;
+  status: BankStatus;
+  createdAt: number;
+}
+
+export interface QuestionUpload {
+  id: string;
+  fileName: string;
+  subject: string;
+  level: string;
+  status: "ready" | "failed";
+  /** How many questions the file gave. */
+  found: number;
+  /** Rows of a CSV or JSON file that couldn't be used, and why. */
+  problems: string[];
+  /** Questions from this file still waiting for review. */
+  pending: number;
+  createdAt: number;
+}
+
+/** Questions in the bank for one subject and level, by topic and difficulty, so gaps are easy to see. */
+export interface BankCoverage {
+  topic: string;
+  easy: number;
+  medium: number;
+  hard: number;
+}
+
 export interface TutoringSession {
   id: string;
   topic: string;

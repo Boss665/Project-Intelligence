@@ -51,7 +51,7 @@ function api(method: string, route: string, init: { cookie?: string; json?: unkn
   if (init.cookie) headers.cookie = init.cookie;
   if (init.json !== undefined) headers["content-type"] = "application/json";
   const body = init.form ?? (init.json === undefined ? undefined : JSON.stringify(init.json));
-  return handle(new Request(`http://app.test/api/${route}`, { method, headers, body }), route.split("/"));
+  return handle(new Request(`http://app.test/api/${route}`, { method, headers, body }), route.split("?")[0].split("/"));
 }
 
 function restart() {
@@ -855,4 +855,99 @@ test("the reset email shows the name on one line, without links", async () => {
   assert.ok(!/evil\.example|https?:/.test(greeting), greeting);
   assert.ok(greeting.startsWith("Hi there,"));
   assert.equal(resetEmail("", "x").text.split("\n")[0], "Hi there,");
+});
+
+/* ---------- question bank ---------- */
+
+function bankForm(name: string, content: string, subject = "Mathematics", level = "Primary 5") {
+  const data = new FormData();
+  data.set("file", new File([content], name));
+  data.set("subject", subject);
+  data.set("level", level);
+  return data;
+}
+
+test("a question bank CSV adds good rows for review and reports the bad ones", async () => {
+  const cookie = adminCookie();
+  const csv =
+    "topic,difficulty,type,text,options,marks,answer\n" +
+    'Fractions,easy,mcq,"What is 1/2 + 1/4, in quarters?",1/4 | 2/4 | 3/4,1,3/4\n' +
+    ",hard,short,No topic here,,2,\n" +
+    "Decimals,3,short,,,2,\n" +
+    'Decimals,hard,short,"Round 3.456 to 1 decimal place.",,2,3.5\n';
+  const res = await api("POST", "admin/question-uploads", { cookie, form: bankForm("bank.csv", csv) });
+  assert.equal(res.status, 200);
+  const upload = (await res.json()) as { id: string; found: number; pending: number; problems: string[] };
+  assert.equal(upload.found, 2);
+  assert.equal(upload.pending, 2);
+  assert.deepEqual(upload.problems, ["Row 3 needs a topic.", "Row 4 has no question text."]);
+
+  const queued = (await (await api("GET", `admin/questions?upload=${upload.id}`, { cookie })).json()) as Array<{
+    id: string; topic: string; difficulty: number; type: string; options?: string[]; status: string; answer: string;
+  }>;
+  const mcq = queued.find((q) => q.type === "mcq")!;
+  assert.equal(mcq.topic, "Fractions");
+  assert.equal(mcq.difficulty, 1);
+  assert.deepEqual(mcq.options, ["1/4", "2/4", "3/4"]);
+  assert.equal(mcq.answer, "3/4");
+  assert.ok(queued.every((q) => q.status === "review"));
+
+  // Nothing is live (or counted) until the admin approves it.
+  const cover = async () => (await (await api("GET", "admin/questions/coverage?subject=Mathematics&level=Primary%205", { cookie })).json()) as unknown[];
+  assert.deepEqual(await cover(), []);
+  const approved = await api("POST", "admin/questions/review", { cookie, json: { action: "approve", ids: [mcq.id] } });
+  assert.deepEqual(await approved.json(), { changed: 1 });
+  assert.deepEqual(await cover(), [{ topic: "Fractions", easy: 1, medium: 0, hard: 0 }]);
+
+  // Undo removes what's still in review and keeps what was approved.
+  const undone = await api("DELETE", `admin/question-uploads/${upload.id}`, { cookie });
+  assert.deepEqual(await undone.json(), { removed: 1, kept: 1 });
+});
+
+test("a question bank JSON file works too, and students can't touch the bank", async () => {
+  const cookie = adminCookie();
+  const json = JSON.stringify({ questions: [{ topic: "Plants", difficulty: "medium", type: "open", text: "Explain why leaves are green.", marks: 2 }] });
+  const upload = (await (await api("POST", "admin/question-uploads", { cookie, form: bankForm("bank.json", json, "Science") })).json()) as { found: number };
+  assert.equal(upload.found, 1);
+
+  const student = cookieFor(addStudent());
+  assert.equal((await api("GET", "admin/questions", { cookie: student })).status, 403);
+  assert.equal((await api("POST", "admin/question-uploads", { cookie: student, form: bankForm("bank.json", json) })).status, 403);
+
+  const wrong = await api("POST", "admin/question-uploads", { cookie, form: bankForm("bank.exe", "x") });
+  assert.equal(wrong.status, 400);
+});
+
+test("a question the admin types in is live straight away, and can be edited", async () => {
+  const cookie = adminCookie();
+  const res = await api("POST", "admin/questions", {
+    cookie,
+    json: { subject: "Mathematics", level: "Primary 4", question: { topic: "Angles", difficulty: 2, type: "short", text: "How many degrees in a right angle?", marks: 1, answer: "90°" } },
+  });
+  const added = (await res.json()) as { id: string; status: string; source: string };
+  assert.equal(added.status, "live");
+  assert.equal(added.source, "bank");
+  const edited = (await (await api("PATCH", `admin/questions/${added.id}`, { cookie, json: { difficulty: "hard", status: "review" } })).json()) as {
+    difficulty: number; status: string; text: string;
+  };
+  assert.equal(edited.difficulty, 3);
+  assert.equal(edited.status, "review");
+  assert.equal(edited.text, "How many degrees in a right angle?");
+  assert.equal((await api("DELETE", `admin/questions/${added.id}`, { cookie })).status, 200);
+  assert.equal((await api("DELETE", `admin/questions/${added.id}`, { cookie })).status, 404);
+});
+
+test("an uploaded paper the AI can't read is listed as failed, with the reason", async () => {
+  const cookie = adminCookie();
+  const res = await api("POST", "admin/question-uploads", { cookie, form: bankForm("paper.txt", "1. What is 7 x 8?\n2. Name a prime number.") });
+  assert.equal(res.status, 200);
+  const upload = (await res.json()) as { status: string; found: number; problems: string[] };
+  assert.equal(upload.status, "failed");
+  assert.equal(upload.found, 0);
+  assert.ok(upload.problems.length > 0);
+});
+
+test("the CSV reader handles quotes, commas and line breaks inside cells", async () => {
+  const { parseCsv } = await import("./question-bank");
+  assert.deepEqual(parseCsv('a,b\r\n"x, y","say ""hi""\nthere"\n\n'), [["a", "b"], ["x, y", 'say "hi"\nthere']]);
 });

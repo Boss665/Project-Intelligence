@@ -48,6 +48,10 @@ export const MAX_SYLLABUS_PROMPT_CHARS = 4000;
 
 /** File types students can upload (study notes and syllabus documents). The server checks the same list. */
 export const UPLOAD_FILE_TYPES = ".pdf,.docx,.txt";
+/** Files the admin can upload to the question bank: papers to read with the AI, or a CSV/JSON list. */
+export const QUESTION_FILE_TYPES = ".pdf,.docx,.txt,.csv,.json";
+/** The most questions one uploaded file can add. */
+export const MAX_QUESTIONS_PER_UPLOAD = 200;
 
 export const SUBJECTS = ["Mathematics", "Science", "English", "[Your subject]"];
 /** Regions students can pick. Singapore only for now. */

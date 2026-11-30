@@ -5,7 +5,7 @@
  */
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { ACCESS_EMAIL, APP_NAME, LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS, UPLOAD_FILE_TYPES, levelOpen, paymentsOpen, signupOpen } from "@/lib/config";
+import { ACCESS_EMAIL, APP_NAME, LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, QUESTION_FILE_TYPES, REGIONS, UPLOAD_FILE_TYPES, levelOpen, paymentsOpen, signupOpen } from "@/lib/config";
 import { CHAT_KEEP_DAYS, openChatsOf } from "@/lib/limits";
 import { BUILT_IN_PLANS, CONTRIBUTOR_PLAN, planIncludes } from "@/lib/products";
 import { PROMPT_BLOCKS } from "@/lib/prompts";
@@ -82,6 +82,7 @@ import { decrypt, encrypt, hashPassword, newId, newToken, sha256, verifyPassword
 import { appOrigin, chatOrigin, resetEmail, sendMail } from "./mail";
 import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, type StoredGateway } from "./db";
 import { extractText } from "./extract";
+import * as bank from "./question-bank";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 import { checkTotp, newTotpSecret, totpUri } from "./totp";
@@ -554,12 +555,12 @@ const chat: Handler = async ({ request, user }) => {
 
 /* ---------- student: study sets ---------- */
 
-async function upload(form: FormData, field = "file") {
+async function upload(form: FormData, field = "file", types = UPLOAD_FILE_TYPES, wrongType = "Use a PDF, Word (.docx) or text file.") {
   const file = form.get(field);
   if (!(file instanceof File) || file.size === 0) return null;
   if (file.size > MAX_UPLOAD_MB * 1024 * 1024) throw new HttpError(413, `Files must be ${MAX_UPLOAD_MB} MB or smaller.`);
   const ext = file.name.toLowerCase().split(".").pop() ?? "";
-  if (!UPLOAD_FILE_TYPES.split(",").includes(`.${ext}`)) throw new HttpError(400, "Use a PDF, Word (.docx) or text file.");
+  if (!types.split(",").includes(`.${ext}`)) throw new HttpError(400, wrongType);
   return { name: file.name.slice(0, 200), bytes: new Uint8Array(await file.arrayBuffer()), size: file.size };
 }
 
@@ -850,6 +851,70 @@ const openSyllabus: Handler = async ({ user, params }) => {
     },
   });
 };
+
+/* ---------- admin: question bank ---------- */
+
+function bankFilter(url: URL): bank.QuestionFilter {
+  const get = (name: string) => text(url.searchParams.get(name), 100) || undefined;
+  const difficulty = get("difficulty");
+  const status = get("status");
+  return {
+    subject: get("subject"),
+    level: get("level"),
+    topic: get("topic"),
+    difficulty: difficulty ? bank.difficultyOf(difficulty) : undefined,
+    status: status === "live" || status === "review" ? status : undefined,
+    uploadId: get("upload"),
+  };
+}
+
+function ids(value: unknown) {
+  return (Array.isArray(value) ? value : []).filter((v): v is string => typeof v === "string").slice(0, 500);
+}
+
+const listBank: Handler = ({ url }) => bank.listQuestions(bankFilter(url));
+
+const addBankQuestion: Handler = async ({ request }) => {
+  const input = await body(request);
+  return bank.addQuestion(input.question, text(input.subject, 60), text(input.level, 60));
+};
+
+const editBankQuestion: Handler = async ({ request, params }) => bank.editQuestion(params.id, await body(request));
+
+const deleteBankQuestion: Handler = ({ params }) => {
+  if (!bank.deleteQuestions([params.id]).removed) throw new HttpError(404, "Question not found.");
+};
+
+/** Approves or rejects (deletes) questions waiting for review. */
+const reviewBank: Handler = async ({ request }) => {
+  const input = await body(request);
+  const action = oneOf(input.action, ["approve", "reject"] as const, "Pick approve or reject.");
+  const chosen = ids(input.ids);
+  return action === "approve" ? bank.setStatus(chosen, "live") : bank.deleteQuestions(chosen);
+};
+
+const bankCoverage: Handler = ({ url }) =>
+  bank.coverage(text(url.searchParams.get("subject"), 60), text(url.searchParams.get("level"), 60));
+
+const listBankUploads: Handler = () => bank.listUploads();
+
+const uploadQuestions: Handler = async ({ request, user }) => {
+  const form = await request.formData();
+  const file = await upload(form, "file", QUESTION_FILE_TYPES, "Use a PDF, Word (.docx), text, CSV or JSON file.");
+  if (!file) throw new HttpError(400, "Choose a file first.");
+  return bank.importUpload(user, file, text(form.get("subject"), 60), text(form.get("level"), 60));
+};
+
+const undoBankUpload: Handler = ({ params }) => bank.undoUpload(params.id);
+
+const bankTemplate: Handler = () =>
+  new Response(bank.CSV_TEMPLATE, {
+    headers: {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": 'attachment; filename="question-bank-template.csv"',
+      "cache-control": "no-store",
+    },
+  });
 
 /* ---------- student: promo codes ---------- */
 
@@ -1690,6 +1755,16 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/admin/promo-codes", "admin", addPromo],
   ["PATCH", "/admin/promo-codes/:id", "admin", patchPromo],
   ["DELETE", "/admin/promo-codes/:id", "admin", deletePromo],
+  ["GET", "/admin/questions", "admin", listBank],
+  ["POST", "/admin/questions", "admin", addBankQuestion],
+  ["GET", "/admin/questions/coverage", "admin", bankCoverage],
+  ["POST", "/admin/questions/review", "admin", reviewBank],
+  ["PATCH", "/admin/questions/:id", "admin", editBankQuestion],
+  ["DELETE", "/admin/questions/:id", "admin", deleteBankQuestion],
+  ["GET", "/admin/question-uploads", "admin", listBankUploads],
+  ["POST", "/admin/question-uploads", "admin", uploadQuestions],
+  ["DELETE", "/admin/question-uploads/:id", "admin", undoBankUpload],
+  ["GET", "/admin/question-template.csv", "admin", bankTemplate],
   ["GET", "/admin/usage", "admin", getUsage],
   ["GET", "/admin/spend", "admin", getSpend],
   ["PUT", "/admin/spend", "admin", putSpend],
@@ -1703,6 +1778,7 @@ const HEAVY: Record<string, RateBucket> = {
   "POST /tutoring": "ai",
   "POST /tutoring/:id/reply": "ai",
   "POST /admin/students/:id/syllabus": "files",
+  "POST /admin/question-uploads": "files",
   "GET /worksheets/:id/export": "files",
 };
 
