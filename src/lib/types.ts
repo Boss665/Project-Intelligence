@@ -1,3 +1,5 @@
+import type { ShopItem } from "./shop";
+
 /**
  * Shapes of the data the screens read and write. The server
  * (src/server) returns these same shapes.
@@ -41,6 +43,11 @@ export interface Tier {
 export interface TierSettings {
   tiers: Tier[];
   defaultTier: TierId;
+  /**
+   * The model that reads scanned papers and photos for the question bank.
+   * It must accept images. Empty: the Pro tier's model.
+   */
+  visionModelId?: string;
 }
 
 export interface Plan {
@@ -202,6 +209,8 @@ export interface UsageWindow {
   used: number;
   /** 0 means no limit. */
   limit: number;
+  /** Units added to the limit by AI boosts bought with points. */
+  boost?: number;
   /** When usage in this window next drops (epoch ms), or null if nothing is used. */
   resetsAt: number | null;
 }
@@ -253,6 +262,307 @@ export interface Worksheet {
   answerKey: boolean;
   /** One answer per question, when an answer key was asked for. */
   answers?: string[];
+}
+
+/* ---------- Question bank (admin) ---------- */
+
+/** 1 easy, 2 medium, 3 hard. */
+export type Difficulty = 1 | 2 | 3;
+/** review: waiting for an admin to approve it; live: students can be given it. */
+export type BankStatus = "review" | "live";
+/** bank: typed in by an admin; upload: read from an uploaded file; ai: written by the AI to fill a gap. */
+export type BankSource = "bank" | "upload" | "ai";
+
+export interface BankQuestion extends WorksheetQuestion {
+  id: string;
+  subject: string;
+  level: string;
+  topic: string;
+  difficulty: Difficulty;
+  /** The model answer, with marking points; never sent to students before they answer. */
+  answer: string;
+  explanation: string;
+  source: BankSource;
+  uploadId: string;
+  status: BankStatus;
+  createdAt: number;
+  /** For a question read from page images: the page it starts on (1 = first). */
+  page?: number;
+  /** The AI couldn't read all of it clearly, so check it against the page. */
+  unclear?: boolean;
+}
+
+export interface QuestionUpload {
+  id: string;
+  fileName: string;
+  subject: string;
+  level: string;
+  status: "ready" | "failed";
+  /** How many questions the file gave. */
+  found: number;
+  /** Rows of a CSV or JSON file that couldn't be used, and why. */
+  problems: string[];
+  /** Questions from this file still waiting for review. */
+  pending: number;
+  /** Page images kept for checking questions read from a scan or photos; 0 for text files. */
+  pages: number;
+  createdAt: number;
+}
+
+/** Questions in the bank for one subject and level, by topic and difficulty, so gaps are easy to see. */
+export interface BankCoverage {
+  topic: string;
+  easy: number;
+  medium: number;
+  hard: number;
+}
+
+/* ---------- Practice (drills and test papers) ---------- */
+
+/** A question as a student sees it before answering: no answer or explanation. */
+export interface PracticeQuestion {
+  id: string;
+  type: QuestionType;
+  text: string;
+  options?: string[];
+  parts?: string[];
+  marks: number;
+  topic: string;
+  difficulty: Difficulty;
+}
+
+/** One marked answer, with the model answer revealed. */
+export interface MarkedAnswer {
+  questionId: string;
+  /** What the student wrote; for MCQ, the option number counting from 0. */
+  response: string;
+  marksGot: number;
+  marksMax: number;
+  feedback: string;
+  answer: string;
+  explanation: string;
+  /** Drills: points this answer earned. */
+  points?: number;
+}
+
+export type PracticeKind = "drill" | "paper";
+
+export interface PracticeSession {
+  id: string;
+  kind: PracticeKind;
+  title: string;
+  subject: string;
+  level: string;
+  paperId: string;
+  questions: PracticeQuestion[];
+  /** Answers saved so far on a paper, not yet marked. */
+  responses: Record<string, string>;
+  marked: MarkedAnswer[];
+  /** Minutes allowed for a paper; 0 for no time limit. */
+  durationMin: number;
+  startedAt: number;
+  finishedAt: number | null;
+  score: number;
+  maxScore: number;
+  /** Points this session has paid out so far. */
+  pointsEarned: number;
+}
+
+export interface SessionSummary {
+  id: string;
+  kind: PracticeKind;
+  title: string;
+  subject: string;
+  startedAt: number;
+  finishedAt: number | null;
+  score: number;
+  maxScore: number;
+}
+
+/** How well a student knows a topic: a 0–100 score that leans on recent answers; null if never practised. */
+export interface TopicMastery {
+  topic: string;
+  score: number | null;
+  attempts: number;
+  lastSeen: number | null;
+}
+
+export interface PracticeOverview {
+  subject: string;
+  level: string;
+  /** Every topic with questions in the bank or practised before, weakest first. */
+  topics: TopicMastery[];
+  /** The topics a "Practise these" drill covers. */
+  weak: string[];
+  recent: SessionSummary[];
+  points: number;
+  streak: Streak;
+}
+
+/** A published test paper, as listed for students. */
+export interface StudentPaper {
+  id: string;
+  title: string;
+  subject: string;
+  level: string;
+  durationMin: number;
+  totalMarks: number;
+  questionCount: number;
+  /** Best finished score, or null if not sat yet. */
+  best: number | null;
+  /** A paper started and not yet handed in, to carry on with. */
+  openSessionId: string | null;
+  /** Points to unlock it; 0 means free. */
+  unlockCost: number;
+  /** True until the student unlocks a paper that costs points. */
+  locked: boolean;
+}
+
+/* ---------- Points, shop and games ---------- */
+
+export interface Streak {
+  /** Days in a row with a finished drill or paper. */
+  current: number;
+  best: number;
+  /** Whether today already counts. */
+  today: boolean;
+}
+
+export interface PointEntry {
+  delta: number;
+  reason: string;
+  label: string;
+  at: number;
+}
+
+/** Equipped cosmetics, as their values: a colour, a frame style and a title. */
+export interface Cosmetics {
+  accent?: string;
+  frame?: string;
+  title?: string;
+}
+
+export interface PointsSummary {
+  balance: number;
+  earnedToday: number;
+  dailyCap: number;
+  streak: Streak;
+  cosmetics: Cosmetics;
+  history: PointEntry[];
+}
+
+export interface ShopEntry extends ShopItem {
+  owned: boolean;
+  equipped: boolean;
+  /** When a boost or pass runs out; null for cosmetics and items not owned. */
+  activeUntil: number | null;
+}
+
+export interface ShopState {
+  balance: number;
+  items: ShopEntry[];
+  /** False on plans whose limits a boost can't raise (a trial's total). */
+  aiBoostable?: boolean;
+}
+
+export type GameId = "recall-rush" | "match-up" | "number-sprint";
+
+/** One prompt in a game round, without its answer. */
+export interface GamePrompt {
+  id: string;
+  prompt: string;
+  /** Recall Rush: four choices to pick from. */
+  choices?: string[];
+}
+
+export interface GameRound {
+  id: string;
+  game: GameId;
+  /** Seconds allowed. */
+  seconds: number;
+  prompts: GamePrompt[];
+  /** Match Up: the definitions, shuffled, to pair with the prompts. */
+  matches?: Array<{ id: string; text: string }>;
+  /** Where the questions came from, e.g. "your Biology flashcards". */
+  source: string;
+  startedAt: number;
+}
+
+export interface GameResult {
+  score: number;
+  correct: number;
+  total: number;
+  points: number;
+  best: number;
+  /** Why fewer points were given than earned, e.g. the daily cap. */
+  note: string;
+}
+
+export interface GameInfo {
+  id: GameId;
+  name: string;
+  description: string;
+  best: number | null;
+  plays: number;
+}
+
+export interface GamesState {
+  games: GameInfo[];
+  balance: number;
+  playCost: number;
+  passUntil: number | null;
+  earnedToday: number;
+  dailyCap: number;
+}
+
+/* ---------- Test papers (admin) ---------- */
+
+/** Share of easy, medium and hard questions in a section, as percentages. */
+export interface DifficultyMix {
+  easy: number;
+  medium: number;
+  hard: number;
+}
+
+export interface PaperSection {
+  title: string;
+  /** Topics to draw from; empty means any topic. */
+  topics: string[];
+  type: QuestionType | "any";
+  count: number;
+  mix: DifficultyMix;
+  questionIds: string[];
+}
+
+/** Questions a section asked for that the bank didn't have. */
+export interface Shortfall {
+  section: number;
+  difficulty: Difficulty;
+  missing: number;
+}
+
+export type PaperStatus = "draft" | "published";
+
+export interface Paper {
+  id: string;
+  title: string;
+  subject: string;
+  level: string;
+  durationMin: number;
+  /** Points a student spends to unlock it; 0 means free. */
+  unlockCost: number;
+  status: PaperStatus;
+  sections: PaperSection[];
+  shortfalls: Shortfall[];
+  questionCount: number;
+  totalMarks: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** A paper with its questions (and answers), for the admin's editor. */
+export interface PaperDetail extends Paper {
+  questions: Record<string, BankQuestion>;
 }
 
 export interface TutoringSession {

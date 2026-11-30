@@ -5,7 +5,7 @@
  */
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { ACCESS_EMAIL, APP_NAME, LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, REGIONS, UPLOAD_FILE_TYPES, levelOpen, paymentsOpen, signupOpen } from "@/lib/config";
+import { ACCESS_EMAIL, APP_NAME, LEVELS, MAX_SYLLABUS_DOCS, MAX_UPLOAD_MB, QUESTION_FILE_TYPES, REGIONS, UPLOAD_FILE_TYPES, levelOpen, paymentsOpen, signupOpen } from "@/lib/config";
 import { CHAT_KEEP_DAYS, openChatsOf } from "@/lib/limits";
 import { BUILT_IN_PLANS, CONTRIBUTOR_PLAN, planIncludes } from "@/lib/products";
 import { PROMPT_BLOCKS } from "@/lib/prompts";
@@ -82,6 +82,11 @@ import { decrypt, encrypt, hashPassword, newId, newToken, sha256, verifyPassword
 import { appOrigin, chatOrigin, resetEmail, sendMail } from "./mail";
 import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, type StoredGateway } from "./db";
 import { extractText } from "./extract";
+import * as bank from "./question-bank";
+import * as papers from "./papers";
+import * as practice from "./practice";
+import * as points from "./points";
+import * as games from "./games";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 import { checkTotp, newTotpSecret, totpUri } from "./totp";
@@ -472,6 +477,7 @@ const getTiers: Handler = ({ user }) => {
   return {
     ...settings,
     tiers: settings.tiers.map((t) => ({ ...t, modelId: "", maxReplyTokens: "", inputPricePerM: "", outputPricePerM: "" })),
+    visionModelId: "",
   };
 };
 
@@ -554,12 +560,12 @@ const chat: Handler = async ({ request, user }) => {
 
 /* ---------- student: study sets ---------- */
 
-async function upload(form: FormData, field = "file") {
+async function upload(form: FormData, field = "file", types = UPLOAD_FILE_TYPES, wrongType = "Use a PDF, Word (.docx) or text file.") {
   const file = form.get(field);
   if (!(file instanceof File) || file.size === 0) return null;
   if (file.size > MAX_UPLOAD_MB * 1024 * 1024) throw new HttpError(413, `Files must be ${MAX_UPLOAD_MB} MB or smaller.`);
   const ext = file.name.toLowerCase().split(".").pop() ?? "";
-  if (!UPLOAD_FILE_TYPES.split(",").includes(`.${ext}`)) throw new HttpError(400, "Use a PDF, Word (.docx) or text file.");
+  if (!types.split(",").includes(`.${ext}`)) throw new HttpError(400, wrongType);
   return { name: file.name.slice(0, 200), bytes: new Uint8Array(await file.arrayBuffer()), size: file.size };
 }
 
@@ -851,6 +857,182 @@ const openSyllabus: Handler = async ({ user, params }) => {
   });
 };
 
+/* ---------- admin: question bank ---------- */
+
+function bankFilter(url: URL): bank.QuestionFilter {
+  const get = (name: string) => text(url.searchParams.get(name), 100) || undefined;
+  const difficulty = get("difficulty");
+  const status = get("status");
+  return {
+    subject: get("subject"),
+    level: get("level"),
+    topic: get("topic"),
+    difficulty: difficulty ? bank.difficultyOf(difficulty) : undefined,
+    status: status === "live" || status === "review" ? status : undefined,
+    uploadId: get("upload"),
+  };
+}
+
+function ids(value: unknown) {
+  return (Array.isArray(value) ? value : []).filter((v): v is string => typeof v === "string").slice(0, 500);
+}
+
+const listBank: Handler = ({ url }) => bank.listQuestions(bankFilter(url));
+
+const addBankQuestion: Handler = async ({ request }) => {
+  const input = await body(request);
+  return bank.addQuestion(input.question, text(input.subject, 60), text(input.level, 60));
+};
+
+const editBankQuestion: Handler = async ({ request, params }) => bank.editQuestion(params.id, await body(request));
+
+const deleteBankQuestion: Handler = ({ params }) => {
+  if (!bank.deleteQuestions([params.id]).removed) throw new HttpError(404, "Question not found.");
+};
+
+/** Approves or rejects (deletes) questions waiting for review. */
+const reviewBank: Handler = async ({ request }) => {
+  const input = await body(request);
+  const action = oneOf(input.action, ["approve", "reject"] as const, "Pick approve or reject.");
+  const chosen = ids(input.ids);
+  return action === "approve" ? bank.setStatus(chosen, "live") : bank.deleteQuestions(chosen);
+};
+
+const bankCoverage: Handler = ({ url }) =>
+  bank.coverage(text(url.searchParams.get("subject"), 60), text(url.searchParams.get("level"), 60));
+
+const listBankUploads: Handler = () => bank.listUploads();
+
+/** One file, or several photos of a paper's pages (in the order chosen). */
+const uploadQuestions: Handler = async ({ request, user }) => {
+  const form = await request.formData();
+  const wrong = "Use a PDF, Word (.docx), text, CSV, JSON or photo (PNG, JPG, WebP) file.";
+  const files = [];
+  for (const entry of form.getAll("file")) {
+    const one = new FormData();
+    one.set("file", entry);
+    const file = await upload(one, "file", QUESTION_FILE_TYPES, wrong);
+    if (file) files.push(file);
+  }
+  return bank.importUpload(user, files, text(form.get("subject"), 60), text(form.get("level"), 60));
+};
+
+const undoBankUpload: Handler = ({ params }) => bank.undoUpload(params.id);
+
+/** A page image from a scanned paper or photo upload, to check questions against. */
+const bankPage: Handler = async ({ params }) => {
+  const page = bank.pageImage(params.id, Number(params.page));
+  const bytes = await readFile(page.path).catch(() => {
+    throw new HttpError(404, "Page not found.");
+  });
+  return new Response(new Uint8Array(bytes), {
+    headers: { "content-type": page.type, "x-content-type-options": "nosniff", "cache-control": "private, max-age=3600" },
+  });
+};
+
+const bankTemplate: Handler = () =>
+  new Response(bank.CSV_TEMPLATE, {
+    headers: {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": 'attachment; filename="question-bank-template.csv"',
+      "cache-control": "no-store",
+    },
+  });
+
+/* ---------- admin: test papers ---------- */
+
+const listAdminPapers: Handler = () => papers.listPapers();
+const getAdminPaper: Handler = ({ params }) => papers.getPaper(params.id);
+const createAdminPaper: Handler = async ({ request, user }) => papers.createPaper(user, await body(request));
+const editAdminPaper: Handler = async ({ request, params }) => papers.editPaper(params.id, await body(request));
+const swapPaperQuestion: Handler = async ({ request, params }) => papers.swapQuestion(params.id, text((await body(request)).questionId, 60));
+const fillPaperWithAI: Handler = ({ params, user }) => papers.fillWithAI(user, params.id);
+const duplicateAdminPaper: Handler = ({ params, user }) => papers.duplicatePaper(user, params.id);
+const deleteAdminPaper: Handler = ({ params }) => papers.deletePaper(params.id);
+const downloadAdminPaper: Handler = ({ params, url }) =>
+  papers.bundlePapers([papers.getPaper(params.id)], papers.formatsOf(url.searchParams.get("formats")), () => url.searchParams.get("answers") !== "0");
+
+/* ---------- student: practice ---------- */
+
+const practiceOverview: Handler = ({ user, url }) => practice.overview(user, text(url.searchParams.get("subject"), 60));
+
+const startDrill: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const topics = (Array.isArray(input.topics) ? input.topics : []).map((t) => text(t, 100)).filter(Boolean).slice(0, 5);
+  return practice.startDrill(user, text(input.subject, 60), topics);
+};
+
+const getPracticeSession: Handler = ({ user, params }) => {
+  const session = practice.getSession(user, params.id);
+  // A paper's marks and answers only come back once it's handed in.
+  return session.kind === "paper" && !session.finishedAt ? { ...session, marked: [] } : session;
+};
+
+const answerDrill: Handler = async ({ request, user, params }) => {
+  const input = await body(request);
+  return practice.answerDrill(user, params.id, text(input.questionId, 60), typeof input.response === "string" ? input.response : "");
+};
+
+const saveResponses: Handler = async ({ request, user, params }) => {
+  const input = await body(request);
+  return practice.saveResponses(user, params.id, (input.responses && typeof input.responses === "object" ? input.responses : {}) as Record<string, unknown>);
+};
+
+const finishPractice: Handler = async ({ request, user, params }) => {
+  const input = await body(request).catch(() => ({}) as Record<string, unknown>);
+  const responses = input.responses && typeof input.responses === "object" ? (input.responses as Record<string, unknown>) : undefined;
+  return practice.finishSession(user, params.id, responses);
+};
+
+const listStudentPapers: Handler = ({ user, url }) => practice.papersFor(user, text(url.searchParams.get("subject"), 60) || undefined);
+const startStudentPaper: Handler = ({ user, params }) => practice.startPaper(user, params.id);
+
+/** Published papers at the student's level; the answers only for papers they've handed in. */
+function studentPapers(user: UserRow, ids: string[]) {
+  return ids.map((id) => {
+    const paper = papers.getPublishedPaper(id);
+    if (!paper || paper.level !== user.level) throw new HttpError(404, "Paper not found.");
+    if (practice.isLocked(user, paper)) throw new HttpError(403, `Unlock "${paper.title}" with points first.`);
+    return paper;
+  });
+}
+
+const downloadStudentPaper: Handler = ({ user, params, url }) =>
+  papers.bundlePapers(studentPapers(user, [params.id]), papers.formatsOf(url.searchParams.get("formats")), (p) => practice.hasFinishedPaper(user, p.id));
+
+const downloadStudentPapers: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const chosen = ids(input.ids).slice(0, 20);
+  return papers.bundlePapers(studentPapers(user, chosen), papers.formatsOf(input.formats), (p) => practice.hasFinishedPaper(user, p.id));
+};
+
+const unlockStudentPaper: Handler = ({ user, params }) => practice.unlockStudentPaper(user, params.id);
+
+/* ---------- student: points, shop and games ---------- */
+
+const getPoints: Handler = ({ user }) => points.summary(user.id);
+/** AI boosts add to the 5-hour, daily and weekly limits; a plan with only a trial total has nothing to boost. */
+function canBoost(user: UserRow) {
+  const limits = planOf(user).limits;
+  return Boolean(limits && (limits.fiveHour > 0 || limits.daily > 0 || limits.weekly > 0));
+}
+const getShop: Handler = ({ user }) => ({ ...points.shopState(user.id), aiBoostable: canBoost(user) });
+const buyShopItem: Handler = ({ user, params }) => {
+  if (params.id.startsWith("ai-") && !canBoost(user)) throw new HttpError(400, "AI boosts work on paid plans. Your plan's limit can't be boosted.");
+  return { ...points.buyItem(user.id, params.id), aiBoostable: canBoost(user) };
+};
+const equipShopItem: Handler = async ({ request, user, params }) => {
+  const input = await body(request).catch(() => ({}) as Record<string, unknown>);
+  return { ...points.equip(user.id, params.id, input.on !== false), aiBoostable: canBoost(user) };
+};
+const getGames: Handler = ({ user }) => games.gamesState(user);
+const startGame: Handler = ({ user, params }) => games.startGame(user, params.id);
+const finishGame: Handler = async ({ request, user, params }) => {
+  const input = await body(request);
+  const answers = input.answers && typeof input.answers === "object" ? (input.answers as Record<string, unknown>) : {};
+  return games.finishGame(user, params.id, answers);
+};
+
 /* ---------- student: promo codes ---------- */
 
 interface PromoRow {
@@ -925,7 +1107,7 @@ async function deleteAccount(id: string) {
   }
   db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(id);
   const docs = db().prepare("SELECT id FROM syllabus_docs WHERE user_id = ?").all(id) as Array<{ id: string }>;
-  for (const table of ["sessions", "items", "syllabus_docs", "promo_redemptions"]) {
+  for (const table of ["sessions", "items", "syllabus_docs", "promo_redemptions", "practice_sessions", "attempts", "topic_mastery", "point_ledger", "inventory"]) {
     db().prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
   }
   db().prepare("DELETE FROM users WHERE id = ?").run(id);
@@ -1145,7 +1327,11 @@ const putTiers: Handler = async ({ request }) => {
       usageMultiplier: multiplier(next.usageMultiplier, old.usageMultiplier),
     };
   });
-  const settings: TierSettings = { tiers, defaultTier: oneOf(input.defaultTier, TIER_IDS, "Unknown default tier.") };
+  const settings: TierSettings = {
+    tiers,
+    defaultTier: oneOf(input.defaultTier, TIER_IDS, "Unknown default tier."),
+    visionModelId: text(input.visionModelId, 200),
+  };
   setSetting("tiers", settings);
   return settings;
 };
@@ -1651,6 +1837,24 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["DELETE", "/syllabus/:id", "student", removeSyllabus],
   ["GET", "/syllabus/:id/file", "student", openSyllabus],
   ["POST", "/promo", "student", applyPromo],
+  ["GET", "/practice/overview", "student", practiceOverview],
+  ["POST", "/practice/drills", "student", startDrill],
+  ["GET", "/practice/sessions/:id", "student", getPracticeSession],
+  ["POST", "/practice/sessions/:id/answer", "student", answerDrill],
+  ["PUT", "/practice/sessions/:id/responses", "student", saveResponses],
+  ["POST", "/practice/sessions/:id/finish", "student", finishPractice],
+  ["GET", "/practice/papers", "student", listStudentPapers],
+  ["POST", "/practice/papers/download", "student", downloadStudentPapers],
+  ["POST", "/practice/papers/:id/start", "student", startStudentPaper],
+  ["GET", "/practice/papers/:id/download", "student", downloadStudentPaper],
+  ["POST", "/practice/papers/:id/unlock", "student", unlockStudentPaper],
+  ["GET", "/points", "student", getPoints],
+  ["GET", "/shop", "student", getShop],
+  ["POST", "/shop/:id/buy", "student", buyShopItem],
+  ["POST", "/shop/:id/equip", "student", equipShopItem],
+  ["GET", "/games", "student", getGames],
+  ["POST", "/games/:id/start", "student", startGame],
+  ["POST", "/games/rounds/:id/finish", "student", finishGame],
 
   ["GET", "/family", "parent", getFamily],
   ["POST", "/family/children", "parent", addChild],
@@ -1690,6 +1894,26 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/admin/promo-codes", "admin", addPromo],
   ["PATCH", "/admin/promo-codes/:id", "admin", patchPromo],
   ["DELETE", "/admin/promo-codes/:id", "admin", deletePromo],
+  ["GET", "/admin/questions", "admin", listBank],
+  ["POST", "/admin/questions", "admin", addBankQuestion],
+  ["GET", "/admin/questions/coverage", "admin", bankCoverage],
+  ["POST", "/admin/questions/review", "admin", reviewBank],
+  ["PATCH", "/admin/questions/:id", "admin", editBankQuestion],
+  ["DELETE", "/admin/questions/:id", "admin", deleteBankQuestion],
+  ["GET", "/admin/question-uploads", "admin", listBankUploads],
+  ["POST", "/admin/question-uploads", "admin", uploadQuestions],
+  ["DELETE", "/admin/question-uploads/:id", "admin", undoBankUpload],
+  ["GET", "/admin/question-uploads/:id/pages/:page", "admin", bankPage],
+  ["GET", "/admin/question-template.csv", "admin", bankTemplate],
+  ["GET", "/admin/papers", "admin", listAdminPapers],
+  ["POST", "/admin/papers", "admin", createAdminPaper],
+  ["GET", "/admin/papers/:id", "admin", getAdminPaper],
+  ["PATCH", "/admin/papers/:id", "admin", editAdminPaper],
+  ["DELETE", "/admin/papers/:id", "admin", deleteAdminPaper],
+  ["POST", "/admin/papers/:id/swap", "admin", swapPaperQuestion],
+  ["POST", "/admin/papers/:id/fill-ai", "admin", fillPaperWithAI],
+  ["POST", "/admin/papers/:id/duplicate", "admin", duplicateAdminPaper],
+  ["GET", "/admin/papers/:id/download", "admin", downloadAdminPaper],
   ["GET", "/admin/usage", "admin", getUsage],
   ["GET", "/admin/spend", "admin", getSpend],
   ["PUT", "/admin/spend", "admin", putSpend],
@@ -1703,6 +1927,14 @@ const HEAVY: Record<string, RateBucket> = {
   "POST /tutoring": "ai",
   "POST /tutoring/:id/reply": "ai",
   "POST /admin/students/:id/syllabus": "files",
+  "POST /admin/question-uploads": "files",
+  "POST /practice/drills": "ai",
+  "POST /practice/sessions/:id/answer": "ai",
+  "POST /practice/sessions/:id/finish": "ai",
+  "POST /admin/papers/:id/fill-ai": "ai",
+  "GET /practice/papers/:id/download": "files",
+  "POST /practice/papers/download": "files",
+  "GET /admin/papers/:id/download": "files",
   "GET /worksheets/:id/export": "files",
 };
 

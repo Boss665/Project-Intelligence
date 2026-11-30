@@ -47,3 +47,10 @@ export function formatDateTime(ms: number) {
     timeZone: TIME_ZONE,
   });
 }
+
+const dayFormat = new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
+
+/** The calendar day in the app's time zone, like "2026-11-30". */
+export function localDay(ms: number) {
+  return dayFormat.format(new Date(ms));
+}

@@ -19,8 +19,9 @@ const contentSecurityPolicy = [
 const nextConfig: NextConfig = {
   // Builds a self-contained server in .next/standalone, used by the Dockerfile.
   output: "standalone",
-  // pdfkit reads its own font data files at run time, so it isn't bundled.
-  serverExternalPackages: ["pdfkit"],
+  // pdfkit reads its own font data files at run time, and @napi-rs/canvas
+  // (drawing scanned PDF pages as images) is native code, so neither is bundled.
+  serverExternalPackages: ["pdfkit", "@napi-rs/canvas"],
   // The worksheet PDF export reads these fonts from node_modules; copy them into the standalone build.
   outputFileTracingIncludes: {
     "/api/**": ["./node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf", "./node_modules/dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf"],

@@ -1,38 +1,14 @@
 "use client";
 
-import {
-  ArrowUpRight,
-  BookOpen,
-  Bookmark,
-  ChevronDown,
-  ChevronRight,
-  CreditCard,
-  FileText,
-  Globe,
-  GraduationCap,
-  KeyRound,
-  LifeBuoy,
-  LogOut,
-  Menu,
-  MessageCircle,
-  PanelLeft,
-  ShieldCheck,
-  SlidersHorizontal,
-  SquarePen,
-  Trash2,
-  User,
-  UserPen,
-  UserX,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowUpRight, BookOpen, Bookmark, ChevronDown, ChevronRight, CreditCard, FileText, Globe, GraduationCap, KeyRound, LifeBuoy, LogOut, Menu, MessageCircle, PanelLeft, ShieldCheck, SlidersHorizontal, SquarePen, Trash2, User, UserPen, UserX, X, Target, Flame, Gem, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Brand } from "@/components/brand";
 import { ProgressBar } from "@/components/ui/core";
-import { deleteChat, getChat, getMe, getMyUsage, go, keys, listChats, signOut, type Site } from "@/lib/api";
+import { deleteChat, getChat, getMe, getMyUsage, getPoints, go, keys, listChats, signOut, type Site } from "@/lib/api";
+import type { Cosmetics } from "@/lib/types";
 import { CHAT_NAME, CHAT_URL, STUDY_URL } from "@/lib/config";
 import { CHAT_KEEP_DAYS, formatReset } from "@/lib/limits";
 import { chatStore, generalChatStore, useChatMessages } from "@/lib/chat-store";
@@ -52,6 +28,7 @@ interface NavItem {
 const MAIN_NAV: NavItem[] = [
   { href: "/study", label: "Study", icon: BookOpen },
   { href: "/worksheets", label: "Worksheets", icon: FileText },
+  { href: "/practice", label: "Practice", icon: Target },
   { href: "/tutoring", label: "Tutoring", icon: GraduationCap },
   { href: "/syllabus", label: "Syllabus", icon: Bookmark },
 ];
@@ -203,6 +180,7 @@ export function StudentSidebar({ site = "study" }: { site?: Site }) {
 
       <AdminLink onNavigate={closeMobile} />
       <UsageMeter />
+      {!chatSite && <PointsRow onNavigate={closeMobile} />}
       <UserRow />
     </>
   );
@@ -414,13 +392,55 @@ function UsageMeter() {
           </div>
         );
       })}
+      {windows.some((w) => w.boost) && <span className="text-xs text-accent">Your AI boost is adding to these limits</span>}
     </div>
+  );
+}
+
+/** A student's points and equipped cosmetics; nothing for other roles. */
+function useMyPoints() {
+  const { data: me } = useSWR(keys.me, getMe);
+  return useSWR(me?.role === "student" ? keys.points : null, getPoints, { refreshInterval: 120_000 }).data;
+}
+
+/** The ring an equipped accent colour and frame draw around the avatar. */
+function frameStyle(c: Cosmetics | undefined): CSSProperties | undefined {
+  if (!c?.accent && !c?.frame) return undefined;
+  const color = c.accent ?? "var(--color-accent)";
+  const gap = "var(--color-canvas)";
+  if (c.frame === "dashed") return { outline: `2px dashed ${color}`, outlineOffset: 2 };
+  if (c.frame === "double") return { boxShadow: `0 0 0 1.5px ${color}, 0 0 0 3.5px ${gap}, 0 0 0 5px ${color}` };
+  if (c.frame === "glow") return { boxShadow: `0 0 0 2px ${color}, 0 0 14px 2px ${color}` };
+  return { boxShadow: `0 0 0 2px ${gap}, 0 0 0 3.5px ${color}` };
+}
+
+/** Points and the streak, linking to the shop. */
+function PointsRow({ onNavigate }: { onNavigate: () => void }) {
+  const points = useMyPoints();
+  if (!points) return null;
+  const { current, today } = points.streak;
+  return (
+    <Link
+      href="/practice/shop"
+      onClick={onNavigate}
+      className="mt-2 flex min-h-11 items-center gap-3 rounded-xl border border-line px-3 text-[13px] text-ink/90 transition-colors duration-150 hover:bg-hover"
+      aria-label={`${points.balance} points, ${current}-day streak. Open the shop`}
+    >
+      <Gem size={16} className="text-accent" aria-hidden="true" />
+      <span className="font-semibold tabular-nums">{points.balance.toLocaleString("en-SG")}</span>
+      <span className="text-muted">points</span>
+      <span className="flex-1" />
+      <span className={cn("inline-flex items-center gap-1 tabular-nums", today ? "text-ink" : "text-muted")} title={today ? "Streak kept today" : "Practise today to keep your streak"}>
+        <Flame size={15} className={today ? "text-[oklch(0.78_0.16_55)]" : "text-muted"} aria-hidden="true" /> {current}
+      </span>
+    </Link>
   );
 }
 
 /** The signed-in person's initials on a dusk disc. */
 function Avatar({ size = "md" }: { size?: "md" | "lg" }) {
   const { data: me } = useSWR(keys.me, getMe);
+  const points = useMyPoints();
   const initials =
     me?.name
       .split(/\s+/)
@@ -435,6 +455,7 @@ function Avatar({ size = "md" }: { size?: "md" | "lg" }) {
         "flex shrink-0 items-center justify-center rounded-full bg-[linear-gradient(150deg,var(--color-dusk),var(--color-dusk-deep))] font-display text-[13px] font-semibold text-ink ring-1 ring-white/15",
         size === "lg" ? "size-11" : "size-[34px]"
       )}
+      style={frameStyle(points?.cosmetics)}
     >
       {initials || <User size={16} />}
     </span>
@@ -443,6 +464,7 @@ function Avatar({ size = "md" }: { size?: "md" | "lg" }) {
 
 function UserRow() {
   const { data: me } = useSWR(keys.me, getMe);
+  const title = useMyPoints()?.cosmetics.title;
   const { plan } = useMyPlan();
   return (
     <div className="mt-1 flex min-h-[52px] items-center gap-3 px-2 font-medium">
@@ -455,6 +477,7 @@ function UserRow() {
             {me?.level ? ` · ${me.level}` : ""}
           </span>
         )}
+        {title && <span className="truncate text-xs font-medium text-accent">{title}</span>}
       </span>
       <button type="button" aria-label="Sign out" title="Sign out" onClick={signOut} className={iconButton}>
         <LogOut size={18} aria-hidden="true" />

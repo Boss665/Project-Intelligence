@@ -6,6 +6,7 @@ import { FIVE_HOURS_MS, LIMIT_WINDOWS, formatReset } from "@/lib/limits";
 import type { LimitWindow, Plan, UsageWindow } from "@/lib/types";
 import { HttpError } from "./auth";
 import { db } from "./db";
+import { aiBoostPercent } from "./points";
 import { startOf } from "./time";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -47,15 +48,25 @@ export function usageWindows(userId: string, plan: Plan, now = Date.now()): Usag
     .prepare("SELECT units, created_at FROM usage WHERE user_id = ? AND ok = 1 AND created_at >= ? ORDER BY created_at")
     .all(userId, from) as unknown as UsagePoint[];
 
+  // AI boosts bought with points add a share of the daily limit (and of the 5-hour one) while they last.
+  // The weekly limit gets the same extra units as the day, so it doesn't block a boost. Trial totals aren't boosted.
+  const percent = aiBoostPercent(userId, now);
+  const boostOf = (id: LimitWindow) => {
+    const base = (w: LimitWindow) => Math.max(0, plan.limits?.[w] ?? 0);
+    if (!percent || id === "total" || base(id) === 0) return 0;
+    return Math.round(((id === "weekly" ? base("daily") || base("weekly") / 7 : base(id)) * percent) / 100);
+  };
+
   return limited.map(({ id, label }) => {
     const inWindow = points.filter((p) => p.created_at >= starts[id]);
     const used = inWindow.reduce((sum, p) => sum + p.units, 0);
-    const limit = Math.max(0, plan.limits?.[id] ?? 0);
+    const boost = boostOf(id);
+    const limit = Math.max(0, plan.limits?.[id] ?? 0) + boost;
     let resetsAt: number | null;
     if (id === "fiveHour") resetsAt = rollingReset(inWindow, used, limit);
     else if (id === "total" || inWindow.length === 0) resetsAt = null;
     else resetsAt = starts[id] + (id === "daily" ? DAY_MS : 7 * DAY_MS);
-    return { window: id, label, used: Math.round(used), limit, resetsAt };
+    return { window: id, label, used: Math.round(used), limit, resetsAt, ...(boost ? { boost } : {}) };
   });
 }
 

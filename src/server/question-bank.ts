@@ -1,0 +1,653 @@
+/**
+ * The question bank: questions the admin uploads, types in or approves,
+ * which Practice drills and test papers are built from.
+ *
+ * An uploaded paper (PDF, Word or text) is read by the AI and split into
+ * questions; a CSV or JSON file is read as it is. Either way the questions
+ * wait in review until the admin approves them, so students never see a
+ * question nobody has checked.
+ */
+import { rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { MAX_QUESTIONS_PER_UPLOAD, MAX_SCAN_PAGES, QUESTION_FILE_TYPES, QUESTION_IMAGE_TYPES } from "@/lib/config";
+import { primaryTopics } from "@/lib/syllabus-primary";
+import type { BankCoverage, BankQuestion, BankSource, BankStatus, Difficulty, QuestionType, QuestionUpload } from "@/lib/types";
+import { cleanQuestion } from "@/lib/worksheet";
+import { generate, parseJsonReply } from "./ai";
+import { HttpError, type UserRow } from "./auth";
+import { newId } from "./crypto";
+import { db, FILES_DIR } from "./db";
+import { extractText, readPdf, renderPdfPages } from "./extract";
+
+/** How much of an uploaded paper's text the AI reads, in characters. */
+const MAX_PAPER_CHARS = 30_000;
+/**
+ * A PDF with less text than this per page is taken to be a scan (pictures
+ * of pages), and is read from page images instead.
+ */
+const SCAN_TEXT_PER_PAGE = 200;
+/** Page images sent to the AI at a time. Batches share one page, so a question across two pages is seen whole. */
+const PAGES_PER_BATCH = 4;
+/** Room for a whole paper's questions in one reply. */
+const READ_REPLY_TOKENS = 8000;
+
+const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
+
+type PageImage = { type: string; bytes: Uint8Array };
+
+interface QuestionRow {
+  id: string;
+  subject: string;
+  level: string;
+  topic: string;
+  difficulty: number;
+  type: string;
+  data: string;
+  source: string;
+  upload_id: string;
+  status: string;
+  created_at: number;
+  updated_at: number;
+}
+
+interface UploadRow {
+  id: string;
+  file_name: string;
+  subject: string;
+  level: string;
+  status: string;
+  found: number;
+  problems: string;
+  page_files: string;
+  created_at: number;
+  pending: number;
+}
+
+/** What a question needs before it goes in the bank: a cleaned question plus its topic, difficulty and answer. */
+export type QuestionDraft = Pick<
+  BankQuestion,
+  "type" | "text" | "options" | "parts" | "marks" | "topic" | "difficulty" | "answer" | "explanation" | "page" | "unclear"
+>;
+
+function str(value: unknown, max: number) {
+  return typeof value === "string" ? value.trim().slice(0, max) : typeof value === "number" ? String(value) : "";
+}
+
+/** 1, 2 or 3; also reads "easy", "medium" and "hard". Anything else is medium. */
+export function difficultyOf(value: unknown): Difficulty {
+  const words: Record<string, Difficulty> = { easy: 1, medium: 2, hard: 3 };
+  const word = words[str(value, 10).toLowerCase()];
+  if (word) return word;
+  const n = Math.round(Number(value));
+  return n === 1 || n === 2 || n === 3 ? n : 2;
+}
+
+/** Splits "a | b | c" (as CSV cells hold options) into a list; lists pass through. */
+function list(value: unknown) {
+  if (Array.isArray(value)) return value;
+  const text = str(value, 6000);
+  return text ? text.split("|").map((s) => s.trim()).filter(Boolean) : [];
+}
+
+/** One question from a file, the AI or the admin's form, cleaned; or the reason it can't be used. */
+export function cleanDraft(raw: unknown, fallbackTopic = ""): QuestionDraft | string {
+  if (!raw || typeof raw !== "object") return "isn't a question";
+  const r = raw as Record<string, unknown>;
+  const q = cleanQuestion({ ...r, options: list(r.options), parts: list(r.parts) });
+  if (!q) return "has no question text";
+  const topic = str(r.topic, 100) || fallbackTopic;
+  if (!topic) return "needs a topic";
+  return {
+    ...q,
+    marks: q.marks || 1,
+    topic,
+    difficulty: difficultyOf(r.difficulty),
+    answer: str(r.answer, 4000),
+    explanation: str(r.explanation, 4000),
+    ...(Number.isInteger(r.page) && (r.page as number) > 0 ? { page: r.page as number } : {}),
+    ...(r.unclear === true ? { unclear: true } : {}),
+  };
+}
+
+function toQuestion(row: QuestionRow): BankQuestion {
+  const data = JSON.parse(row.data) as Omit<QuestionDraft, "topic" | "difficulty" | "type">;
+  return {
+    id: row.id,
+    subject: row.subject,
+    level: row.level,
+    topic: row.topic,
+    difficulty: difficultyOf(row.difficulty),
+    type: row.type as QuestionType,
+    text: data.text,
+    ...(data.options ? { options: data.options } : {}),
+    ...(data.parts ? { parts: data.parts } : {}),
+    marks: data.marks,
+    answer: data.answer ?? "",
+    explanation: data.explanation ?? "",
+    source: row.source as BankSource,
+    uploadId: row.upload_id,
+    status: row.status as BankStatus,
+    createdAt: row.created_at,
+    ...(data.page ? { page: data.page } : {}),
+    ...(data.unclear ? { unclear: true } : {}),
+  };
+}
+
+function dataOf(draft: QuestionDraft) {
+  const { text, options, parts, marks, answer, explanation, page, unclear } = draft;
+  return JSON.stringify({
+    text,
+    ...(options ? { options } : {}),
+    ...(parts ? { parts } : {}),
+    marks,
+    answer,
+    explanation,
+    ...(page ? { page } : {}),
+    ...(unclear ? { unclear } : {}),
+  });
+}
+
+/** Adds questions to the bank in one go. */
+function insertQuestions(drafts: QuestionDraft[], meta: { subject: string; level: string; source: BankSource; status: BankStatus; uploadId?: string }) {
+  const conn = db();
+  const insert = conn.prepare(
+    "INSERT INTO questions (id, subject, level, topic, difficulty, type, data, source, upload_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  );
+  const now = Date.now();
+  const ids: string[] = [];
+  conn.exec("BEGIN");
+  try {
+    for (const draft of drafts) {
+      const id = newId("q");
+      insert.run(id, meta.subject, meta.level, draft.topic, draft.difficulty, draft.type, dataOf(draft), meta.source, meta.uploadId ?? "", meta.status, now, now);
+      ids.push(id);
+    }
+    conn.exec("COMMIT");
+  } catch (error) {
+    conn.exec("ROLLBACK");
+    throw error;
+  }
+  return ids;
+}
+
+/* ---------- reading files ---------- */
+
+/** Reads CSV text into rows of cells. Handles quoted cells with commas, quotes and line breaks. */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  const input = text.replace(/^﻿/, "");
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quoted) {
+      if (ch === '"' && input[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"' && cell === "") quoted = true;
+    else if (ch === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && input[i + 1] === "\n") i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else cell += ch;
+  }
+  if (cell !== "" || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((c) => c.trim() !== ""));
+}
+
+/** The columns a question bank CSV has, in the template's order. */
+export const CSV_COLUMNS = ["topic", "difficulty", "type", "text", "options", "parts", "marks", "answer", "explanation"] as const;
+
+/** A starter CSV for the admin to fill in. */
+export const CSV_TEMPLATE =
+  CSV_COLUMNS.join(",") +
+  "\n" +
+  'Fractions,easy,mcq,What is 1/2 + 1/4?,1/4 | 2/4 | 3/4 | 1,1,,1,"3/4","Change 1/2 to 2/4, then add."\n' +
+  'Area and perimeter,medium,structured,A rectangle is 8 cm long and 5 cm wide.,Find its area. | Find its perimeter.,,4,"(a) 40 cm² (b) 26 cm",Area = length × width; perimeter = 2 × (length + width).\n';
+
+/** Rows of a CSV file as raw questions, plus a note for each row that can't be read. */
+export function csvQuestions(text: string) {
+  const rows = parseCsv(text);
+  const header = (rows.shift() ?? []).map((h) => h.trim().toLowerCase());
+  if (!header.includes("text")) throw new HttpError(400, "The CSV needs a header row with at least a \"text\" column. Download the template to see the columns.");
+  return rows.map((cells) => Object.fromEntries(header.map((h, i) => [h, cells[i] ?? ""])));
+}
+
+/** A JSON file: a list of questions, or {"questions": [...]}. */
+export function jsonQuestions(text: string): unknown[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text.replace(/^﻿/, ""));
+  } catch {
+    throw new HttpError(400, "That JSON file couldn't be read. Check it's valid JSON.");
+  }
+  const items = Array.isArray(parsed) ? parsed : (parsed as { questions?: unknown })?.questions;
+  if (!Array.isArray(items)) throw new HttpError(400, 'The JSON file should be a list of questions, or {"questions": [...]}.');
+  return items;
+}
+
+/** What the AI is told about each question it copies out, for text and page images alike. */
+function readingInstructions(subject: string, level: string, extra = "") {
+  const topics = primaryTopics(level, subject);
+  return (
+    "OUTPUT FORMAT\nThe input is a school paper or question list. Copy out every question in it, as written; don't invent new ones. " +
+    "Keep a question with its parts together. Describe any diagram, table or picture in words inside the question.\n" +
+    extra +
+    "For each question give: topic (a short syllabus topic name" +
+    (topics ? `, using these topics where one fits: ${topics}` : "") +
+    "), difficulty (1 easy, 2 medium, 3 hard for this level), type (mcq = options to pick from; short = a one-line answer; " +
+    "structured = working or several parts; open = answered in sentences), marks (as printed, or your best estimate), " +
+    'answer (only if the paper gives the answer or mark scheme, otherwise "") and explanation ("" unless the paper has one).\n' +
+    'Reply with only JSON, no other text: {"questions": [{"topic": "...", "difficulty": 2, "type": "mcq", "text": "...", ' +
+    '"options": ["mcq only"], "parts": ["structured only"], "marks": 2, "answer": "", "explanation": ""' +
+    (extra ? ', "page": 1, "unclear": false' : "") +
+    "}]}. Don't number the questions, options or parts."
+  );
+}
+
+async function askForQuestions(user: UserRow, subject: string, level: string, instructions: string, text: string, images?: PageImage[]) {
+  const reply = await generate(user, {
+    mode: "worksheets",
+    subject,
+    level,
+    instructions,
+    maxReplyTokens: READ_REPLY_TOKENS,
+    messages: [{ role: "user", text }],
+    images,
+  });
+  const parsed = parseJsonReply<{ questions?: unknown }>(reply);
+  return Array.isArray(parsed.questions) ? parsed.questions : [];
+}
+
+/** Asks the AI to split a paper's text into separate, tagged questions. */
+function readPaperWithAI(user: UserRow, paper: string, subject: string, level: string) {
+  return askForQuestions(user, subject, level, readingInstructions(subject, level), paper.slice(0, MAX_PAPER_CHARS));
+}
+
+/** First pages of each batch: 4 pages at a time, each batch starting on the last page of the one before. */
+export function pageBatches(pages: number, size = PAGES_PER_BATCH) {
+  const starts: number[] = [];
+  for (let start = 0; start < pages; start += size - 1) {
+    starts.push(start);
+    if (start + size >= pages) break;
+  }
+  return starts;
+}
+
+/** A question's first words, to spot the same question read twice from the page two batches share. */
+function sameQuestionKey(text: string) {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 80);
+}
+
+/**
+ * Reads questions from page images (a scanned PDF or photos) with the
+ * vision model, a few pages at a time. Returns the questions, with their
+ * page numbers, and a note for each batch that failed.
+ */
+async function readPagesWithAI(user: UserRow, pages: PageImage[], subject: string, level: string) {
+  const raws: unknown[] = [];
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  const extra =
+    "The input is photos or scans of the paper's pages, in order. Read the questions from the images. " +
+    "Skip a question whose start is not on these pages, and one cut off at the end of the last page: the pages before and after are read separately. " +
+    "Give page: the number of the page it starts on, counting the first image as 1. " +
+    "Set unclear: true if any part was hard to read (blurred, cut off, handwriting) so a person checks it.\n";
+  for (const start of pageBatches(pages.length)) {
+    const batch = pages.slice(start, start + PAGES_PER_BATCH);
+    const label = batch.length === 1 ? `Page ${start + 1}` : `Pages ${start + 1}–${start + batch.length}`;
+    try {
+      const found = await askForQuestions(user, subject, level, readingInstructions(subject, level, extra), `${label} of ${pages.length}.`, batch);
+      for (const raw of found) {
+        const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+        const key = sameQuestionKey(str(r.text ?? r.question, 4000));
+        if (key && seen.has(key)) continue;
+        if (key) seen.add(key);
+        const page = Math.round(Number(r.page));
+        raws.push({ ...r, page: page >= 1 && page <= batch.length ? start + page : start + 1 });
+      }
+    } catch (error) {
+      problems.push(`${label} couldn't be read: ${error instanceof HttpError ? error.message : "the AI didn't answer."}`);
+    }
+  }
+  return { raws, problems };
+}
+
+/** Where an upload's page image is kept. */
+function pagePath(file: string) {
+  return path.join(FILES_DIR, path.basename(file));
+}
+
+async function removePages(files: string[]) {
+  await Promise.all(files.map((f) => rm(pagePath(f), { force: true })));
+}
+
+/** One uploaded page image, for checking a question against what was on the paper. */
+export function pageImage(uploadId: string, page: number) {
+  const row = db().prepare("SELECT page_files FROM question_uploads WHERE id = ?").get(uploadId) as { page_files: string } | undefined;
+  const file = row ? (JSON.parse(row.page_files) as string[])[page - 1] : undefined;
+  if (!file) throw new HttpError(404, "Page not found.");
+  const ext = file.split(".").pop() ?? "";
+  return { path: pagePath(file), type: IMAGE_TYPES[ext] ?? "application/octet-stream" };
+}
+
+const extOf = (name: string) => name.toLowerCase().split(".").pop() ?? "";
+
+/**
+ * Adds an uploaded file's questions to the bank, all waiting for review.
+ *
+ * - CSV or JSON: read as it is.
+ * - Typed PDF, Word or text: the text is read by the AI.
+ * - Scanned PDF, or photos (several photos are the pages of one paper):
+ *   the page images are read by the vision model, and kept so the admin
+ *   can check each question against its page.
+ *
+ * A file the AI can't read is still listed, as failed, so the admin can see what happened.
+ */
+export async function importUpload(
+  user: UserRow,
+  files: Array<{ name: string; bytes: Uint8Array }>,
+  subject: string,
+  level: string
+): Promise<QuestionUpload> {
+  if (files.length === 0) throw new HttpError(400, "Choose a file first.");
+  for (const f of files) {
+    if (!QUESTION_FILE_TYPES.split(",").includes(`.${extOf(f.name)}`)) {
+      throw new HttpError(400, "Use a PDF, Word (.docx), text, CSV, JSON or photo (PNG, JPG, WebP) file.");
+    }
+  }
+  const photos = files.every((f) => QUESTION_IMAGE_TYPES.split(",").includes(`.${extOf(f.name)}`));
+  if (files.length > 1 && !photos) throw new HttpError(400, "Upload one file at a time, or several photos of one paper's pages.");
+  if (files.length > MAX_SCAN_PAGES) throw new HttpError(400, `Upload up to ${MAX_SCAN_PAGES} photos at a time.`);
+  if (!subject || !level) throw new HttpError(400, "Pick the subject and level first.");
+
+  const first = files[0];
+  const ext = extOf(first.name);
+  const id = newId("qu");
+  const problems: string[] = [];
+  let raws: unknown[] = [];
+  let failed = "";
+  let pages: PageImage[] = [];
+
+  if (ext === "csv" || ext === "json") {
+    const content = new TextDecoder().decode(first.bytes);
+    raws = ext === "csv" ? csvQuestions(content) : jsonQuestions(content);
+  } else {
+    let paper = "";
+    if (photos) {
+      pages = files.map((f) => ({ type: IMAGE_TYPES[extOf(f.name)], bytes: f.bytes }));
+    } else if (ext === "pdf") {
+      const pdf = await readPdf(first.bytes);
+      if (pdf.pages > 0 && pdf.text.trim().length < SCAN_TEXT_PER_PAGE * pdf.pages) {
+        // A scan: read it from pictures of its pages.
+        if (pdf.pages > MAX_SCAN_PAGES) problems.push(`Only the first ${MAX_SCAN_PAGES} of ${pdf.pages} pages were read. Split long papers into parts.`);
+        try {
+          pages = (await renderPdfPages(first.bytes)).map((bytes) => ({ type: "image/png", bytes }));
+        } catch {
+          throw new HttpError(400, "That scanned PDF's pages couldn't be turned into images. Try exporting it again, or upload photos of the pages.");
+        }
+      } else paper = pdf.text;
+    } else {
+      paper = await extractText(first.name, first.bytes);
+    }
+
+    if (pages.length) {
+      const read = await readPagesWithAI(user, pages, subject, level);
+      raws = read.raws;
+      problems.push(...read.problems);
+      if (raws.length === 0 && read.problems.length) failed = read.problems[0].replace(/^Pages? [\d–]+ couldn't be read: /, "");
+    } else {
+      if (!paper.trim()) throw new HttpError(400, "That file's text couldn't be read. If it's a scan, try a PDF of the scan or photos of the pages.");
+      if (paper.length > MAX_PAPER_CHARS) problems.push(`Only the first ${MAX_PAPER_CHARS.toLocaleString()} characters were read. Split long papers into parts.`);
+      try {
+        raws = await readPaperWithAI(user, paper, subject, level);
+      } catch (error) {
+        failed = error instanceof HttpError ? error.message : "The AI couldn't read that file.";
+      }
+    }
+  }
+
+  const drafts: QuestionDraft[] = [];
+  raws.forEach((raw, i) => {
+    const draft = cleanDraft(raw);
+    // CSV rows are numbered as in a spreadsheet, after the header row.
+    const where = ext === "csv" ? `Row ${i + 2}` : `Question ${i + 1}`;
+    if (typeof draft === "string") problems.push(`${where} ${draft}.`);
+    else drafts.push(draft);
+  });
+  if (drafts.length > MAX_QUESTIONS_PER_UPLOAD) {
+    problems.push(`Only the first ${MAX_QUESTIONS_PER_UPLOAD} questions were added.`);
+    drafts.length = MAX_QUESTIONS_PER_UPLOAD;
+  }
+  if (failed) problems.unshift(failed);
+  else if (drafts.length === 0 && problems.length === 0) problems.push("No questions were found in that file.");
+
+  // Keep the page images while there are questions to check against them.
+  const pageFiles = drafts.length ? pages.map((p, i) => `${id}-p${i + 1}.${p.type === "image/jpeg" ? "jpg" : p.type.split("/")[1]}`) : [];
+  await Promise.all(pageFiles.map((file, i) => writeFile(pagePath(file), pages[i].bytes)));
+
+  const status = drafts.length ? "ready" : "failed";
+  const name = files.length > 1 ? `${first.name} + ${files.length - 1} more` : first.name;
+  db()
+    .prepare(
+      "INSERT INTO question_uploads (id, admin_id, file_name, subject, level, status, found, problems, page_files, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    .run(id, user.id, name.slice(0, 200), subject, level, status, drafts.length, JSON.stringify(problems.slice(0, 50)), JSON.stringify(pageFiles), Date.now());
+  insertQuestions(drafts, { subject, level, source: "upload", status: "review", uploadId: id });
+  return listUploads().find((u) => u.id === id)!;
+}
+
+/* ---------- writing new questions to fill gaps ---------- */
+
+const TYPE_LINE: Record<QuestionType | "any", string> = {
+  any: "Use the question types this subject and level use in school papers.",
+  mcq: "Every question is mcq, with four options and exactly one correct.",
+  short: "Every question is short: a one-line answer.",
+  structured: "Every question is structured: working or several parts.",
+  open: "Every question is open: answered in sentences.",
+};
+
+/**
+ * Asks the AI for new questions, with answers, and adds them to the bank as
+ * live AI-written questions (the admin can still edit or remove them).
+ * Used when a drill or paper needs more questions than the bank has.
+ */
+export async function writeQuestionsWithAI(
+  user: UserRow,
+  want: { subject: string; level: string; topics: string[]; count: number; difficulty?: Difficulty; type?: QuestionType | "any" }
+): Promise<BankQuestion[]> {
+  const count = Math.max(1, Math.min(20, want.count));
+  const topics = want.topics.filter(Boolean);
+  const levelWord = { 1: "easy", 2: "medium", 3: "hard" } as const;
+  const reply = await generate(user, {
+    mode: "worksheets",
+    subject: want.subject,
+    level: want.level,
+    maxReplyTokens: READ_REPLY_TOKENS,
+    instructions:
+      `OUTPUT FORMAT\nWrite exactly ${count} new practice questions. ${TYPE_LINE[want.type ?? "any"]} ` +
+      (want.difficulty ? `Make every question ${levelWord[want.difficulty]} for this level. ` : "Mix easy, medium and hard. ") +
+      "Question types: mcq = four options, exactly one correct; short = a one-line answer; structured = working or several parts; open = answered in sentences.\n" +
+      'Reply with only JSON, no other text: {"questions": [{"topic": "one of the topics given", "difficulty": 1, "type": "mcq", "text": "...", ' +
+      '"options": ["mcq only"], "parts": ["structured only"], "marks": 2, "answer": "the correct answer with its unit; for mcq the correct option text; for written answers the marking points", ' +
+      '"explanation": "one or two lines on how to get the answer"}]}. difficulty is 1 easy, 2 medium or 3 hard. ' +
+      "Don't number the questions, options or parts. Describe any diagram in words inside the question.",
+    messages: [{ role: "user", text: `Subject: ${want.subject}\nLevel: ${want.level}\nTopics: ${topics.join("; ") || "any topic in the syllabus"}` }],
+  });
+  const parsed = parseJsonReply<{ questions?: unknown }>(reply);
+  const drafts = (Array.isArray(parsed.questions) ? parsed.questions : [])
+    .map((raw) => cleanDraft(raw, topics[0] ?? ""))
+    .filter((d): d is QuestionDraft => typeof d !== "string")
+    .map((d) => ({
+      ...d,
+      // Keep the topic names the bank already uses, so mastery groups them together.
+      topic: topics.find((t) => t.toLowerCase() === d.topic.toLowerCase()) ?? (topics.length === 1 ? topics[0] : d.topic),
+      difficulty: want.difficulty ?? d.difficulty,
+    }))
+    .slice(0, count);
+  if (drafts.length === 0) throw new HttpError(502, "The AI didn't return any questions. Please try again.");
+  const ids = insertQuestions(drafts, { subject: want.subject, level: want.level, source: "ai", status: "live" });
+  return ids.map((id) => getQuestion(id)!);
+}
+
+/** Live questions matching a filter, least used first, then in random order. */
+export function liveCandidates(filter: { subject: string; level: string; topics?: string[]; difficulty?: Difficulty; type?: QuestionType | "any" }) {
+  const where = ["subject = ?", "level = ?", "status = 'live'"];
+  const args: Array<string | number> = [filter.subject, filter.level];
+  if (filter.topics?.length) {
+    where.push(`topic IN (${filter.topics.map(() => "?").join(", ")})`);
+    args.push(...filter.topics);
+  }
+  if (filter.difficulty) {
+    where.push("difficulty = ?");
+    args.push(filter.difficulty);
+  }
+  if (filter.type && filter.type !== "any") {
+    where.push("type = ?");
+    args.push(filter.type);
+  }
+  const rows = db()
+    .prepare(
+      `SELECT q.*, (SELECT COUNT(*) FROM attempts a WHERE a.question_id = q.id) AS used FROM questions q WHERE ${where.join(" AND ")} ORDER BY used, random() LIMIT 400`
+    )
+    .all(...args) as unknown as QuestionRow[];
+  return rows.map(toQuestion);
+}
+
+/* ---------- the admin's bank screens ---------- */
+
+export interface QuestionFilter {
+  subject?: string;
+  level?: string;
+  topic?: string;
+  difficulty?: Difficulty;
+  status?: BankStatus;
+  uploadId?: string;
+}
+
+/** Bank questions matching every filter given, newest first. */
+export function listQuestions(filter: QuestionFilter = {}, limit = 500): BankQuestion[] {
+  const where: string[] = [];
+  const args: Array<string | number> = [];
+  const add = (column: string, value: string | number | undefined) => {
+    if (value === undefined || value === "") return;
+    where.push(`${column} = ?`);
+    args.push(value);
+  };
+  add("subject", filter.subject);
+  add("level", filter.level);
+  add("topic", filter.topic);
+  add("difficulty", filter.difficulty);
+  add("status", filter.status);
+  add("upload_id", filter.uploadId);
+  const sql = `SELECT * FROM questions ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id LIMIT ?`;
+  return (db().prepare(sql).all(...args, limit) as unknown as QuestionRow[]).map(toQuestion);
+}
+
+export function getQuestion(id: string) {
+  const row = db().prepare("SELECT * FROM questions WHERE id = ?").get(id) as QuestionRow | undefined;
+  return row ? toQuestion(row) : null;
+}
+
+/** A question the admin types in: live straight away. */
+export function addQuestion(raw: unknown, subject: string, level: string) {
+  if (!subject || !level) throw new HttpError(400, "Pick the subject and level first.");
+  const draft = cleanDraft(raw);
+  if (typeof draft === "string") throw new HttpError(400, `That question ${draft}.`);
+  const [id] = insertQuestions([draft], { subject, level, source: "bank", status: "live" });
+  return getQuestion(id)!;
+}
+
+/** The admin's edits to a question; fields left out keep their value. */
+export function editQuestion(id: string, changes: Record<string, unknown>) {
+  const current = getQuestion(id);
+  if (!current) throw new HttpError(404, "Question not found.");
+  const draft = cleanDraft({ ...current, ...changes });
+  if (typeof draft === "string") throw new HttpError(400, `That question ${draft}.`);
+  const status = changes.status === undefined ? current.status : changes.status === "live" ? "live" : "review";
+  db()
+    .prepare("UPDATE questions SET topic = ?, difficulty = ?, type = ?, data = ?, status = ?, updated_at = ? WHERE id = ?")
+    .run(draft.topic, draft.difficulty, draft.type, dataOf(draft), status, Date.now(), id);
+  return getQuestion(id)!;
+}
+
+/** Approves (or sends back to review) several questions at once. */
+export function setStatus(ids: string[], status: BankStatus) {
+  const update = db().prepare("UPDATE questions SET status = ?, updated_at = ? WHERE id = ?");
+  const now = Date.now();
+  let changed = 0;
+  for (const id of ids.slice(0, 500)) changed += Number(update.run(status, now, id).changes);
+  return { changed };
+}
+
+export function deleteQuestions(ids: string[]) {
+  const remove = db().prepare("DELETE FROM questions WHERE id = ?");
+  let removed = 0;
+  for (const id of ids.slice(0, 500)) removed += Number(remove.run(id).changes);
+  return { removed };
+}
+
+export function listUploads(): QuestionUpload[] {
+  const rows = db()
+    .prepare(
+      "SELECT u.*, (SELECT COUNT(*) FROM questions q WHERE q.upload_id = u.id AND q.status = 'review') AS pending FROM question_uploads u ORDER BY u.created_at DESC LIMIT 100"
+    )
+    .all() as unknown as UploadRow[];
+  return rows.map((r) => ({
+    id: r.id,
+    fileName: r.file_name,
+    subject: r.subject,
+    level: r.level,
+    status: r.status === "ready" ? "ready" : "failed",
+    found: r.found,
+    problems: JSON.parse(r.problems) as string[],
+    pending: r.pending,
+    pages: (JSON.parse(r.page_files) as string[]).length,
+    createdAt: r.created_at,
+  }));
+}
+
+/**
+ * Undoes an upload: its questions still in review are removed. Questions
+ * already approved stay, since the admin has checked them. The upload is
+ * taken off the list once none of its questions are left.
+ */
+export async function undoUpload(id: string) {
+  const conn = db();
+  const row = conn.prepare("SELECT page_files FROM question_uploads WHERE id = ?").get(id) as { page_files: string } | undefined;
+  if (!row) throw new HttpError(404, "Upload not found.");
+  const removed = Number(conn.prepare("DELETE FROM questions WHERE upload_id = ? AND status = 'review'").run(id).changes);
+  const left = (conn.prepare("SELECT COUNT(*) AS n FROM questions WHERE upload_id = ?").get(id) as { n: number }).n;
+  if (left === 0) {
+    conn.prepare("DELETE FROM question_uploads WHERE id = ?").run(id);
+    await removePages(JSON.parse(row.page_files) as string[]);
+  }
+  return { removed, kept: left };
+}
+
+/** Live questions for a subject and level, counted by topic and difficulty. */
+export function coverage(subject: string, level: string): BankCoverage[] {
+  const rows = db()
+    .prepare("SELECT topic, difficulty, COUNT(*) AS n FROM questions WHERE subject = ? AND level = ? AND status = 'live' GROUP BY topic, difficulty ORDER BY topic")
+    .all(subject, level) as Array<{ topic: string; difficulty: number; n: number }>;
+  const byTopic = new Map<string, BankCoverage>();
+  for (const r of rows) {
+    const entry = byTopic.get(r.topic) ?? { topic: r.topic, easy: 0, medium: 0, hard: 0 };
+    if (r.difficulty === 1) entry.easy += r.n;
+    else if (r.difficulty === 3) entry.hard += r.n;
+    else entry.medium += r.n;
+    byTopic.set(r.topic, entry);
+  }
+  return [...byTopic.values()];
+}

@@ -51,7 +51,7 @@ function api(method: string, route: string, init: { cookie?: string; json?: unkn
   if (init.cookie) headers.cookie = init.cookie;
   if (init.json !== undefined) headers["content-type"] = "application/json";
   const body = init.form ?? (init.json === undefined ? undefined : JSON.stringify(init.json));
-  return handle(new Request(`http://app.test/api/${route}`, { method, headers, body }), route.split("/"));
+  return handle(new Request(`http://app.test/api/${route}`, { method, headers, body }), route.split("?")[0].split("/"));
 }
 
 function restart() {
@@ -855,4 +855,659 @@ test("the reset email shows the name on one line, without links", async () => {
   assert.ok(!/evil\.example|https?:/.test(greeting), greeting);
   assert.ok(greeting.startsWith("Hi there,"));
   assert.equal(resetEmail("", "x").text.split("\n")[0], "Hi there,");
+});
+
+/* ---------- question bank ---------- */
+
+function bankForm(name: string, content: string, subject = "Mathematics", level = "Primary 5") {
+  const data = new FormData();
+  data.set("file", new File([content], name));
+  data.set("subject", subject);
+  data.set("level", level);
+  return data;
+}
+
+test("a question bank CSV adds good rows for review and reports the bad ones", async () => {
+  const cookie = adminCookie();
+  const csv =
+    "topic,difficulty,type,text,options,marks,answer\n" +
+    'Fractions,easy,mcq,"What is 1/2 + 1/4, in quarters?",1/4 | 2/4 | 3/4,1,3/4\n' +
+    ",hard,short,No topic here,,2,\n" +
+    "Decimals,3,short,,,2,\n" +
+    'Decimals,hard,short,"Round 3.456 to 1 decimal place.",,2,3.5\n';
+  const res = await api("POST", "admin/question-uploads", { cookie, form: bankForm("bank.csv", csv) });
+  assert.equal(res.status, 200);
+  const upload = (await res.json()) as { id: string; found: number; pending: number; problems: string[] };
+  assert.equal(upload.found, 2);
+  assert.equal(upload.pending, 2);
+  assert.deepEqual(upload.problems, ["Row 3 needs a topic.", "Row 4 has no question text."]);
+
+  const queued = (await (await api("GET", `admin/questions?upload=${upload.id}`, { cookie })).json()) as Array<{
+    id: string; topic: string; difficulty: number; type: string; options?: string[]; status: string; answer: string;
+  }>;
+  const mcq = queued.find((q) => q.type === "mcq")!;
+  assert.equal(mcq.topic, "Fractions");
+  assert.equal(mcq.difficulty, 1);
+  assert.deepEqual(mcq.options, ["1/4", "2/4", "3/4"]);
+  assert.equal(mcq.answer, "3/4");
+  assert.ok(queued.every((q) => q.status === "review"));
+
+  // Nothing is live (or counted) until the admin approves it.
+  const cover = async () => (await (await api("GET", "admin/questions/coverage?subject=Mathematics&level=Primary%205", { cookie })).json()) as unknown[];
+  assert.deepEqual(await cover(), []);
+  const approved = await api("POST", "admin/questions/review", { cookie, json: { action: "approve", ids: [mcq.id] } });
+  assert.deepEqual(await approved.json(), { changed: 1 });
+  assert.deepEqual(await cover(), [{ topic: "Fractions", easy: 1, medium: 0, hard: 0 }]);
+
+  // Undo removes what's still in review and keeps what was approved.
+  const undone = await api("DELETE", `admin/question-uploads/${upload.id}`, { cookie });
+  assert.deepEqual(await undone.json(), { removed: 1, kept: 1 });
+});
+
+test("a question bank JSON file works too, and students can't touch the bank", async () => {
+  const cookie = adminCookie();
+  const json = JSON.stringify({ questions: [{ topic: "Plants", difficulty: "medium", type: "open", text: "Explain why leaves are green.", marks: 2 }] });
+  const upload = (await (await api("POST", "admin/question-uploads", { cookie, form: bankForm("bank.json", json, "Science") })).json()) as { found: number };
+  assert.equal(upload.found, 1);
+
+  const student = cookieFor(addStudent());
+  assert.equal((await api("GET", "admin/questions", { cookie: student })).status, 403);
+  assert.equal((await api("POST", "admin/question-uploads", { cookie: student, form: bankForm("bank.json", json) })).status, 403);
+
+  const wrong = await api("POST", "admin/question-uploads", { cookie, form: bankForm("bank.exe", "x") });
+  assert.equal(wrong.status, 400);
+});
+
+test("a question the admin types in is live straight away, and can be edited", async () => {
+  const cookie = adminCookie();
+  const res = await api("POST", "admin/questions", {
+    cookie,
+    json: { subject: "Mathematics", level: "Primary 4", question: { topic: "Angles", difficulty: 2, type: "short", text: "How many degrees in a right angle?", marks: 1, answer: "90°" } },
+  });
+  const added = (await res.json()) as { id: string; status: string; source: string };
+  assert.equal(added.status, "live");
+  assert.equal(added.source, "bank");
+  const edited = (await (await api("PATCH", `admin/questions/${added.id}`, { cookie, json: { difficulty: "hard", status: "review" } })).json()) as {
+    difficulty: number; status: string; text: string;
+  };
+  assert.equal(edited.difficulty, 3);
+  assert.equal(edited.status, "review");
+  assert.equal(edited.text, "How many degrees in a right angle?");
+  assert.equal((await api("DELETE", `admin/questions/${added.id}`, { cookie })).status, 200);
+  assert.equal((await api("DELETE", `admin/questions/${added.id}`, { cookie })).status, 404);
+});
+
+test("an uploaded paper the AI can't read is listed as failed, with the reason", async () => {
+  const cookie = adminCookie();
+  const res = await api("POST", "admin/question-uploads", { cookie, form: bankForm("paper.txt", "1. What is 7 x 8?\n2. Name a prime number.") });
+  assert.equal(res.status, 200);
+  const upload = (await res.json()) as { status: string; found: number; problems: string[] };
+  assert.equal(upload.status, "failed");
+  assert.equal(upload.found, 0);
+  assert.ok(upload.problems.length > 0);
+});
+
+test("the CSV reader handles quotes, commas and line breaks inside cells", async () => {
+  const { parseCsv } = await import("./question-bank");
+  assert.deepEqual(parseCsv('a,b\r\n"x, y","say ""hi""\nthere"\n\n'), [["a", "b"], ["x, y", 'say "hi"\nthere']]);
+});
+
+/* ---------- reading scanned papers and photos ---------- */
+
+/** A separate admin account, so these uploads don't run into the earlier tests' upload rate limit. */
+function newAdminCookie() {
+  const id = newId("u");
+  db()
+    .prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Admin', ?, 'x', 'admin', 'active', ?)")
+    .run(id, `${id}@test.sg`, Date.now());
+  return cookieFor(id);
+}
+
+/** A PDF whose pages are only pictures of text, like a scanned paper. */
+async function scannedPdf(pages: number) {
+  const { createCanvas } = await import("@napi-rs/canvas");
+  const { default: PDFDocument } = await import("pdfkit");
+  const canvas = createCanvas(600, 200);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, 600, 200);
+  ctx.fillStyle = "black";
+  ctx.font = "28px sans-serif";
+  ctx.fillText("What is 7 x 8?", 30, 80);
+  const png = canvas.toBuffer("image/png");
+  const doc = new PDFDocument({ autoFirstPage: false });
+  const chunks: Buffer[] = [];
+  doc.on("data", (c: Buffer) => chunks.push(c));
+  const ended = new Promise((resolve) => doc.on("end", resolve));
+  for (let i = 0; i < pages; i++) {
+    doc.addPage();
+    doc.image(png, 50, 50, { width: 400 });
+  }
+  doc.end();
+  await ended;
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+type SentPart = { type: string; text?: string; image_url?: { url: string } };
+
+/** A stand-in AI that records each request and answers with `reply(call)` (or an error status). */
+async function fakeVisionGateway(reply: (call: number, request: { model: string; messages: Array<{ role: string; content: string | SentPart[] }> }) => unknown, status = 200) {
+  const requests: Array<{ model: string; messages: Array<{ role: string; content: string | SentPart[] }> }> = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      requests.push(JSON.parse(raw));
+      res.statusCode = status;
+      res.setHeader("content-type", "application/json");
+      res.end(status === 200 ? JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply(requests.length, requests[requests.length - 1])) } }] }) : '{"error":"images not supported"}');
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  setSetting("gateway", { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, keyEnc: encrypt("test-key"), keyLast4: "-key", autoFailover: false });
+  const tiers = getSetting<{ tiers: Array<{ modelId: string }>; visionModelId?: string }>("tiers");
+  tiers.tiers.forEach((t) => (t.modelId = "text-model"));
+  tiers.visionModelId = "vision-model";
+  setSetting("tiers", tiers);
+  /** The image parts of each request. */
+  const images = () => requests.map((r) => r.messages.flatMap((m) => (Array.isArray(m.content) ? m.content.filter((p) => p.type === "image_url") : [])));
+  return {
+    requests,
+    images,
+    close: () => {
+      server.close();
+      setSetting("gateway", { url: "", keyEnc: null, keyLast4: null, autoFailover: true });
+    },
+  };
+}
+
+test("page batches share a page, so a question over two pages is seen whole", async () => {
+  const { pageBatches } = await import("./question-bank");
+  assert.deepEqual(pageBatches(1), [0]);
+  assert.deepEqual(pageBatches(4), [0]);
+  assert.deepEqual(pageBatches(5), [0, 3]);
+  assert.deepEqual(pageBatches(8), [0, 3, 6]);
+});
+
+test("a scanned PDF is read from page images by the vision model, a few pages at a time", async () => {
+  const q = (text: string, page: number, extra: object = {}) => ({ topic: "Multiplication", difficulty: 1, type: "short", text, marks: 1, page, ...extra });
+  // Five pages: two batches (pages 1–4 and 4–5). Page 4 is in both, and its question must only be added once.
+  const gateway = await fakeVisionGateway((call) =>
+    call === 1
+      ? { questions: [q("What is 7 x 8?", 1), q("What is 6 x 9?", 4, { unclear: true })] }
+      : { questions: [q("What is 6 x 9?", 1), q("What is 12 x 12?", 2)] }
+  );
+  const cookie = newAdminCookie();
+  try {
+    const form = new FormData();
+    form.set("file", new File([await scannedPdf(5)], "scan.pdf"));
+    form.set("subject", "Mathematics");
+    form.set("level", "Primary 4");
+    const res = await api("POST", "admin/question-uploads", { cookie, form });
+    assert.equal(res.status, 200);
+    const upload = (await res.json()) as { id: string; found: number; pages: number };
+    assert.equal(upload.found, 3);
+    assert.equal(upload.pages, 5);
+
+    assert.equal(gateway.requests.length, 2);
+    assert.ok(gateway.requests.every((r) => r.model === "vision-model"), "the vision model reads the pages");
+    assert.deepEqual(gateway.images().map((parts) => parts.length), [4, 2]);
+    assert.ok(gateway.images()[0][0].image_url!.url.startsWith("data:image/png;base64,"));
+
+    const questions = (await (await api("GET", `admin/questions?upload=${upload.id}`, { cookie })).json()) as Array<{ text: string; page?: number; unclear?: boolean }>;
+    const byText = Object.fromEntries(questions.map((x) => [x.text, x]));
+    assert.equal(byText["What is 7 x 8?"].page, 1);
+    assert.equal(byText["What is 6 x 9?"].page, 4);
+    assert.equal(byText["What is 6 x 9?"].unclear, true);
+    assert.equal(byText["What is 12 x 12?"].page, 5, "page numbers count from the start of the paper, not the batch");
+
+    // The page images are kept to check against, and go when the upload is undone.
+    const page = await api("GET", `admin/question-uploads/${upload.id}/pages/4`, { cookie });
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get("content-type"), "image/png");
+    assert.equal((await api("GET", `admin/question-uploads/${upload.id}/pages/9`, { cookie })).status, 404);
+    await api("DELETE", `admin/question-uploads/${upload.id}`, { cookie });
+    assert.equal((await api("GET", `admin/question-uploads/${upload.id}/pages/4`, { cookie })).status, 404);
+  } finally {
+    gateway.close();
+  }
+});
+
+test("several photos are read as the pages of one paper", async () => {
+  const gateway = await fakeVisionGateway(() => ({ questions: [{ topic: "Plants", type: "open", text: "Why do leaves need light?", marks: 2, page: 2 }] }));
+  try {
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array([0xff, 0xd8, 0xff])], "page1.jpg"));
+    form.append("file", new File([new Uint8Array([0xff, 0xd8, 0xff])], "page2.jpg"));
+    form.set("subject", "Science");
+    form.set("level", "Primary 5");
+    const upload = (await (await api("POST", "admin/question-uploads", { cookie: newAdminCookie(), form })).json()) as { fileName: string; found: number; pages: number };
+    assert.equal(upload.fileName, "page1.jpg + 1 more");
+    assert.equal(upload.found, 1);
+    assert.equal(upload.pages, 2);
+    assert.ok(gateway.images()[0].every((p) => p.image_url!.url.startsWith("data:image/jpeg;base64,")));
+
+    // A photo can't be mixed with another kind of file.
+    const mixed = new FormData();
+    mixed.append("file", new File(["x"], "page1.jpg"));
+    mixed.append("file", new File(["x"], "notes.txt"));
+    mixed.set("subject", "Science");
+    mixed.set("level", "Primary 5");
+    assert.equal((await api("POST", "admin/question-uploads", { cookie: newAdminCookie(), form: mixed })).status, 400);
+  } finally {
+    gateway.close();
+  }
+});
+
+test("a model that can't read images leaves a failed upload that says so", async () => {
+  const gateway = await fakeVisionGateway(() => ({}), 400);
+  try {
+    const form = new FormData();
+    form.set("file", new File([new Uint8Array([0x89, 0x50])], "photo.png"));
+    form.set("subject", "Mathematics");
+    form.set("level", "Primary 5");
+    const upload = (await (await api("POST", "admin/question-uploads", { cookie: newAdminCookie(), form })).json()) as { status: string; problems: string[]; pages: number };
+    assert.equal(upload.status, "failed");
+    assert.match(upload.problems[0], /can read images/);
+    assert.equal(upload.pages, 0, "no page images are kept for a failed upload");
+  } finally {
+    gateway.close();
+  }
+});
+
+test("a typed PDF is still read as text, without images", async () => {
+  const { default: PDFDocument } = await import("pdfkit");
+  const doc = new PDFDocument();
+  const chunks: Buffer[] = [];
+  doc.on("data", (c: Buffer) => chunks.push(c));
+  const ended = new Promise((resolve) => doc.on("end", resolve));
+  doc.text("1. A shop sells 24 pens in a box. How many pens are in 15 boxes? Show your working clearly in the space below. ".repeat(4));
+  doc.end();
+  await ended;
+  const gateway = await fakeVisionGateway(() => ({ questions: [{ topic: "Multiplication", type: "structured", text: "A shop sells 24 pens in a box. How many pens are in 15 boxes?", marks: 2 }] }));
+  try {
+    const form = new FormData();
+    form.set("file", new File([Buffer.concat(chunks)], "typed.pdf"));
+    form.set("subject", "Mathematics");
+    form.set("level", "Primary 4");
+    const upload = (await (await api("POST", "admin/question-uploads", { cookie: newAdminCookie(), form })).json()) as { found: number; pages: number };
+    assert.equal(upload.found, 1);
+    assert.equal(upload.pages, 0);
+    assert.equal(gateway.requests[0].model, "text-model");
+    assert.deepEqual(gateway.images(), [[]]);
+  } finally {
+    gateway.close();
+  }
+});
+
+/* ---------- practice: drills, mastery and test papers ---------- */
+
+test("MCQ answer keys are read as option text, a letter or a number; exact short answers need no AI", async () => {
+  const { mcqAnswerIndex, markInCode } = await import("./practice");
+  const options = ["1/4", "2/4", "3/4", "1"];
+  assert.equal(mcqAnswerIndex({ options, answer: "3/4" }), 2, "3/4 is the option's text, not option 3");
+  assert.equal(mcqAnswerIndex({ options, answer: "C" }), 2);
+  assert.equal(mcqAnswerIndex({ options, answer: "(2) because…" }), 1);
+  assert.equal(mcqAnswerIndex({ options, answer: "" }), null);
+  const q = { id: "q", type: "short", text: "Round 3.456", marks: 1, answer: "3.5 (to 1 d.p.)" } as Parameters<typeof markInCode>[0];
+  assert.deepEqual(markInCode(q, " 3.5 "), { marksGot: 1, feedback: "Correct." });
+  assert.equal(markInCode(q, "about 3.46"), null, "anything else goes to the AI");
+  assert.equal(markInCode(q, "")!.marksGot, 0);
+});
+
+test("a section's count splits by the difficulty mix and always adds up", async () => {
+  const { splitByMix } = await import("./papers");
+  assert.deepEqual(splitByMix(10, { easy: 40, medium: 40, hard: 20 }), { 1: 4, 2: 4, 3: 2 });
+  assert.deepEqual(splitByMix(5, { easy: 40, medium: 40, hard: 20 }), { 1: 2, 2: 2, 3: 1 });
+  assert.deepEqual(splitByMix(3, { easy: 0, medium: 0, hard: 100 }), { 1: 0, 2: 0, 3: 3 });
+  const odd = splitByMix(7, { easy: 33, medium: 33, hard: 33 });
+  assert.equal(odd[1] + odd[2] + odd[3], 7);
+});
+
+/** A student at a level of its own, so other tests' questions and papers don't mix in. */
+function addLevelStudent(level: string) {
+  const id = addStudent();
+  db().prepare("UPDATE users SET level = ? WHERE id = ?").run(level, id);
+  startTrial(id);
+  return id;
+}
+
+async function addLive(cookie: string, level: string, question: Record<string, unknown>) {
+  const res = await api("POST", "admin/questions", { cookie, json: { subject: "Mathematics", level, question } });
+  return ((await res.json()) as { id: string }).id;
+}
+
+test("a drill uses the bank first, hides answers, marks as you go and moves topic mastery", async () => {
+  const level = "Primary 3";
+  const admin = newAdminCookie();
+  const mcq = await addLive(admin, level, { topic: "Fractions", difficulty: 1, type: "mcq", text: "What is 1/2 + 1/4?", options: ["1/4", "2/4", "3/4"], marks: 1, answer: "3/4" });
+  await addLive(admin, level, { topic: "Fractions", difficulty: 1, type: "short", text: "What is 1/2 of 10?", marks: 1, answer: "5" });
+  await addLive(admin, level, { topic: "Decimals", difficulty: 2, type: "short", text: "Round 2.75 to 1 d.p.", marks: 1, answer: "2.8" });
+  const student = cookieFor(addLevelStudent(level));
+
+  // Never-practised topics are all weak to begin with.
+  const before = (await (await api("GET", "practice/overview?subject=Mathematics", { cookie: student })).json()) as { topics: Array<{ topic: string; score: number | null }>; weak: string[] };
+  assert.deepEqual(before.topics.map((t) => t.score), [null, null]);
+  assert.deepEqual(before.weak.sort(), ["Decimals", "Fractions"]);
+
+  // Only 2 Fractions questions in the bank: the AI writes the rest of the drill.
+  const gateway = await fakeVisionGateway(() => ({
+    questions: [1, 2, 3].map((n) => ({ topic: "fractions", difficulty: 1, type: "short", text: `AI question ${n}`, marks: 1, answer: `${n}` })),
+  }));
+  try {
+    const res = await api("POST", "practice/drills", { cookie: student, json: { subject: "Mathematics", topics: ["Fractions"] } });
+    assert.equal(res.status, 200);
+    const drill = (await res.json()) as { id: string; questions: Array<Record<string, unknown>> };
+    assert.equal(drill.questions.length, 5);
+    assert.equal(drill.questions[0].id === mcq || drill.questions[1].id === mcq, true, "bank questions come before AI ones");
+    assert.ok(drill.questions.every((q) => !("answer" in q) && !("explanation" in q)), "answers aren't sent before marking");
+    assert.ok(drill.questions.every((q) => q.topic === "Fractions"), "AI questions keep the bank's topic name");
+    assert.equal(gateway.requests.length, 1);
+
+    // MCQ is marked in code: no AI call.
+    const answer = (await (await api("POST", `practice/sessions/${drill.id}/answer`, { cookie: student, json: { questionId: mcq, response: "2" } })).json()) as {
+      marksGot: number; answer: string;
+    };
+    assert.equal(answer.marksGot, 1);
+    assert.equal(answer.answer, "C. 3/4");
+    assert.equal(gateway.requests.length, 1);
+    // Answering twice doesn't count twice.
+    await api("POST", `practice/sessions/${drill.id}/answer`, { cookie: student, json: { questionId: mcq, response: "0" } });
+    const after = (await (await api("GET", "practice/overview?subject=Mathematics", { cookie: student })).json()) as { topics: Array<{ topic: string; score: number | null; attempts: number }>; recent: unknown[] };
+    const fractions = after.topics.find((t) => t.topic === "Fractions")!;
+    assert.deepEqual([fractions.score, fractions.attempts], [100, 1]);
+    assert.equal(after.topics[0].topic, "Decimals", "the untried topic is now weaker than a strong one");
+    assert.equal(after.recent.length, 1);
+
+    // Another student can't see or answer this drill.
+    const other = cookieFor(addLevelStudent(level));
+    assert.equal((await api("GET", `practice/sessions/${drill.id}`, { cookie: other })).status, 404);
+  } finally {
+    gateway.close();
+  }
+});
+
+test("mastery leans on recent answers", async () => {
+  const { nextMastery } = await import("./practice");
+  assert.equal(nextMastery(null, 40), 40);
+  assert.equal(nextMastery(40, 100), 58);
+});
+
+test("the admin builds a paper by topic and difficulty, fills gaps with AI, publishes, and students sit it", async () => {
+  const level = "Primary 2";
+  const admin = newAdminCookie();
+  const easy = await addLive(admin, level, { topic: "Addition", difficulty: 1, type: "mcq", text: "2 + 2 = ?", options: ["3", "4", "5"], marks: 1, answer: "4" });
+  await addLive(admin, level, { topic: "Addition", difficulty: 3, type: "structured", text: "Ali has 35 marbles and gets 48 more. How many now?", marks: 3, answer: "83" });
+  await addLive(admin, level, { topic: "Shapes", difficulty: 1, type: "short", text: "How many sides has a triangle?", marks: 1, answer: "3" });
+
+  const created = await api("POST", "admin/papers", {
+    cookie: admin,
+    json: { title: "Term 1 test", subject: "Mathematics", level, durationMin: 30, sections: [{ title: "Section A", topics: ["Addition"], count: 4, mix: { easy: 50, medium: 0, hard: 50 } }] },
+  });
+  const paper = (await created.json()) as { id: string; questionCount: number; shortfalls: Array<{ difficulty: number; missing: number }>; status: string };
+  assert.equal(paper.status, "draft");
+  assert.equal(paper.questionCount, 2, "Shapes isn't in the section's topics");
+  assert.deepEqual(paper.shortfalls.map((s) => [s.difficulty, s.missing]), [[1, 1], [3, 1]]);
+
+  const student = cookieFor(addLevelStudent(level));
+  assert.deepEqual(await (await api("GET", "practice/papers", { cookie: student })).json(), [], "drafts aren't shown to students");
+  assert.equal((await api("POST", `practice/papers/${paper.id}/start`, { cookie: student })).status, 404);
+
+  const gateway = await fakeVisionGateway((_, request) => {
+    const system = String(request.messages[0].content);
+    if (system.includes("You are marking")) return { results: [{ marks: 2, feedback: "Right method, small slip." }] };
+    const hard = system.includes("hard for this level");
+    return { questions: [{ topic: "Addition", type: "short", text: hard ? "What is 99 + 99?" : "What is 1 + 1?", marks: hard ? 2 : 1, answer: hard ? "198" : "2" }] };
+  });
+  try {
+    const filled = (await (await api("POST", `admin/papers/${paper.id}/fill-ai`, { cookie: admin })).json()) as { questionCount: number; shortfalls: unknown[] };
+    assert.equal(filled.questionCount, 4);
+    assert.deepEqual(filled.shortfalls, []);
+
+    // Swapping needs another question with the same topic and difficulty.
+    assert.equal((await api("POST", `admin/papers/${paper.id}/swap`, { cookie: admin, json: { questionId: easy } })).status, 404);
+
+    const published = await api("PATCH", `admin/papers/${paper.id}`, { cookie: admin, json: { status: "published" } });
+    assert.equal(((await published.json()) as { status: string }).status, "published");
+    const listed = (await (await api("GET", "practice/papers", { cookie: student })).json()) as Array<{ id: string; best: number | null; totalMarks: number }>;
+    assert.deepEqual(listed.map((p) => [p.id, p.best, p.totalMarks]), [[paper.id, null, 7]]);
+    // A student at another level doesn't get it.
+    assert.deepEqual(await (await api("GET", "practice/papers", { cookie: cookieFor(addLevelStudent("Primary 6")) })).json(), []);
+
+    const sitting = (await (await api("POST", `practice/papers/${paper.id}/start`, { cookie: student })).json()) as {
+      id: string; questions: Array<{ id: string; type: string; text: string }>; durationMin: number;
+    };
+    assert.equal(sitting.durationMin, 30);
+    assert.ok(sitting.questions.every((q) => !("answer" in q)));
+    // Starting again carries on with the same sitting.
+    assert.equal(((await (await api("POST", `practice/papers/${paper.id}/start`, { cookie: student })).json()) as { id: string }).id, sitting.id);
+
+    // Before handing in, the zip has the paper but no answers.
+    const { unzipSync } = await import("fflate");
+    const zipNames = async (res: Response) => Object.keys(unzipSync(new Uint8Array(await res.arrayBuffer()))).sort();
+    const early = await api("GET", `practice/papers/${paper.id}/download?formats=pdf,docx`, { cookie: student });
+    assert.equal(early.headers.get("content-type"), "application/zip");
+    assert.deepEqual(await zipNames(early), ["Paper.docx", "Paper.pdf", "README.txt"]);
+
+    const byText = (t: string) => sitting.questions.find((q) => q.text === t)!.id;
+    await api("PUT", `practice/sessions/${sitting.id}/responses`, { cookie: student, json: { responses: { [byText("2 + 2 = ?")]: "1" } } });
+    const finished = await api("POST", `practice/sessions/${sitting.id}/finish`, {
+      cookie: student,
+      json: { responses: { [byText("2 + 2 = ?")]: "1", [byText("What is 1 + 1?")]: "2", [byText("Ali has 35 marbles and gets 48 more. How many now?")]: "35 + 48 = 82" } },
+    });
+    const review = (await finished.json()) as { score: number; maxScore: number; finishedAt: number | null; marked: Array<{ marksGot: number; feedback: string; answer: string }> };
+    assert.ok(review.finishedAt);
+    // 1 (MCQ) + 1 (exact short) + 2 (AI, structured) + 0 (blank) = 4 of 7.
+    assert.deepEqual([review.score, review.maxScore], [4, 7]);
+    assert.ok(review.marked.some((m) => m.feedback === "Right method, small slip."));
+    assert.ok(review.marked.every((m) => m.answer), "answers are shown once it's handed in");
+    assert.equal(gateway.requests.filter((r) => String(r.messages[0].content).includes("You are marking")).length, 1, "the AI marks only what code can't, in one request");
+
+    const after = await api("GET", `practice/papers/${paper.id}/download`, { cookie: student });
+    assert.deepEqual(await zipNames(after), ["Paper with answers.pdf", "Paper.pdf", "README.txt"]);
+    const best = (await (await api("GET", "practice/papers", { cookie: student })).json()) as Array<{ best: number | null }>;
+    assert.equal(best[0].best, 4);
+
+    // Several papers in one zip each get a folder.
+    const copy = (await (await api("POST", `admin/papers/${paper.id}/duplicate`, { cookie: admin })).json()) as { id: string; title: string };
+    assert.equal(copy.title, "Term 1 test (copy)");
+    await api("PATCH", `admin/papers/${copy.id}`, { cookie: admin, json: { status: "published" } });
+    const both = await api("POST", "practice/papers/download", { cookie: student, json: { ids: [paper.id, copy.id] } });
+    const names = await zipNames(both);
+    assert.ok(names.includes("Term 1 test/Paper with answers.pdf"));
+    assert.ok(names.includes("Term 1 test (copy)/Paper.pdf"));
+    assert.ok(!names.includes("Term 1 test (copy)/Paper with answers.pdf"), "answers only for papers this student handed in");
+  } finally {
+    gateway.close();
+  }
+});
+
+/* ---------- points, shop and games ---------- */
+
+function givePoints(userId: string, n: number) {
+  db().prepare("INSERT INTO point_ledger (user_id, delta, reason, ref, created_at) VALUES (?, ?, 'test', ?, ?)").run(userId, n, newId("t"), Date.now() - DAY);
+}
+
+test("points are paid once per reason and ref, within a daily cap, and spending can't overdraw", async () => {
+  const { award, balance, spend } = await import("./points");
+  const { EARN } = await import("../lib/shop");
+  const id = addStudent();
+  assert.equal(award(id, "drill", "s1", 10, "Finished"), 10);
+  assert.equal(award(id, "drill", "s1", 10, "Finished"), 0, "the same drill can't pay twice");
+  assert.equal(award(id, "drill", "s2", 1000, "Big"), EARN.dailyCap - 10, "the daily cap holds");
+  assert.equal(award(id, "drill", "s3", 5, "More"), 0);
+  assert.equal(balance(id), EARN.dailyCap);
+  // Games have a smaller cap of their own; a new day starts it again.
+  const other = addStudent();
+  assert.equal(award(other, "game", "g1", 100, "Game"), EARN.gamesDailyCap);
+  assert.equal(award(other, "game", "g2", 100, "Game", "", Date.now() + DAY), EARN.gamesDailyCap);
+
+  assert.throws(() => spend(id, EARN.dailyCap + 1, "shop", "x", "Too dear", () => {}), /enough points/);
+  let ran = 0;
+  spend(id, 200, "shop", "a", "First", () => ran++);
+  assert.throws(() => spend(id, 200, "shop", "b", "Second", () => ran++), /enough points/);
+  assert.equal(ran, 1);
+  // A failed purchase takes nothing.
+  assert.throws(() => spend(id, 10, "shop", "c", "Breaks", () => { throw new Error("boom"); }), /boom/);
+  assert.equal(balance(id), EARN.dailyCap - 200);
+});
+
+test("a streak counts days in a row with finished practice", async () => {
+  const { streak } = await import("./points");
+  const id = addStudent();
+  const now = Date.now();
+  const add = (daysAgo: number) =>
+    db()
+      .prepare("INSERT INTO practice_sessions (id, user_id, kind, title, subject, level, questions, started_at, finished_at) VALUES (?, ?, 'drill', 'x', 'Mathematics', '', '[]', ?, ?)")
+      .run(newId("ps"), id, now - daysAgo * DAY, now - daysAgo * DAY);
+  assert.deepEqual(streak(id, now), { current: 0, best: 0, today: false });
+  for (const d of [1, 2, 3, 6, 7]) add(d);
+  assert.deepEqual(streak(id, now), { current: 3, best: 3, today: false }, "yesterday's streak still counts until today ends");
+  add(0);
+  assert.deepEqual(streak(id, now), { current: 4, best: 4, today: true });
+});
+
+test("a drill pays points for right answers and for finishing, once, plus the streak bonus", async () => {
+  const { EARN } = await import("../lib/shop");
+  const level = "Secondary 1";
+  const admin = newAdminCookie();
+  const ids: string[] = [];
+  for (let n = 1; n <= 5; n++) {
+    ids.push(await addLive(admin, level, { topic: "Indices", difficulty: 1, type: "mcq", text: `Indices question ${n}`, options: ["a", "b"], marks: 1, answer: "a" }));
+  }
+  const userId = addLevelStudent(level);
+  const student = cookieFor(userId);
+  const drill = (await (await api("POST", "practice/drills", { cookie: student, json: { subject: "Mathematics", topics: ["Indices"] } })).json()) as { id: string; questions: Array<{ id: string }> };
+  assert.equal(drill.questions.length, 5, "no AI needed: the bank has enough");
+  const right = (await (await api("POST", `practice/sessions/${drill.id}/answer`, { cookie: student, json: { questionId: drill.questions[0].id, response: "0" } })).json()) as { points: number };
+  assert.equal(right.points, EARN.correctAnswer);
+  const wrong = (await (await api("POST", `practice/sessions/${drill.id}/answer`, { cookie: student, json: { questionId: drill.questions[1].id, response: "1" } })).json()) as { points: number };
+  assert.equal(wrong.points, 0);
+  const done = (await (await api("POST", `practice/sessions/${drill.id}/finish`, { cookie: student })).json()) as { pointsEarned: number };
+  const expected = EARN.correctAnswer + EARN.finishDrill + EARN.streakDay;
+  assert.equal(done.pointsEarned, expected);
+  await api("POST", `practice/sessions/${drill.id}/finish`, { cookie: student });
+  const summary = (await (await api("GET", "points", { cookie: student })).json()) as { balance: number; streak: { current: number; today: boolean }; history: unknown[] };
+  assert.equal(summary.balance, expected, "finishing twice pays once");
+  assert.deepEqual([summary.streak.current, summary.streak.today], [1, true]);
+  assert.equal(summary.history.length, 3);
+  const overview = (await (await api("GET", "practice/overview?subject=Mathematics", { cookie: student })).json()) as { points: number };
+  assert.equal(overview.points, expected);
+});
+
+test("the shop sells cosmetics once, equips one per slot, and AI boosts raise the limits until they run out", async () => {
+  const { usageWindows } = await import("./limits");
+  const userId = addStudent();
+  const student = cookieFor(userId);
+  assert.equal((await api("POST", "shop/accent-teal/buy", { cookie: student })).status, 400, "no points yet");
+  givePoints(userId, 1000);
+  const first = (await (await api("POST", "shop/accent-teal/buy", { cookie: student })).json()) as { balance: number; items: Array<{ id: string; owned: boolean; equipped: boolean }> };
+  assert.equal(first.balance, 960);
+  assert.deepEqual(first.items.filter((i) => i.owned).map((i) => [i.id, i.equipped]), [["accent-teal", true]], "a first cosmetic goes on straight away");
+  assert.equal((await api("POST", "shop/accent-teal/buy", { cookie: student })).status, 400, "cosmetics are bought once");
+  await api("POST", "shop/accent-rose/buy", { cookie: student });
+  const swapped = (await (await api("POST", "shop/accent-rose/equip", { cookie: student, json: { on: true } })).json()) as { items: Array<{ id: string; equipped: boolean }> };
+  assert.deepEqual(swapped.items.filter((i) => i.equipped).map((i) => i.id), ["accent-rose"]);
+  assert.equal((await api("POST", "shop/title-ace/equip", { cookie: student })).status, 400, "can't wear what isn't bought");
+  const points = (await (await api("GET", "points", { cookie: student })).json()) as { cosmetics: { accent?: string } };
+  assert.match(points.cosmetics.accent ?? "", /oklch/);
+
+  const plan = { limits: { fiveHour: 1000, daily: 2000, weekly: 5000, total: 0 } } as never;
+  const limits = () => Object.fromEntries(usageWindows(userId, plan).map((w) => [w.window, w.limit]));
+  assert.deepEqual(limits(), { fiveHour: 1000, daily: 2000, weekly: 5000 });
+  await api("POST", "shop/ai-small/buy", { cookie: student });
+  assert.deepEqual(limits(), { fiveHour: 1200, daily: 2400, weekly: 5400 });
+  const unlimited = { limits: { fiveHour: 0, daily: 0, weekly: 0, total: 0 } } as never;
+  assert.ok(usageWindows(userId, unlimited).every((w) => w.limit === 0), "no limit stays no limit");
+  db().prepare("UPDATE inventory SET expires_at = ? WHERE user_id = ? AND item_id = 'ai-small'").run(Date.now() - 1, userId);
+  assert.deepEqual(limits(), { fiveHour: 1000, daily: 2000, weekly: 5000 }, "a boost runs out");
+});
+
+test("a paper that costs points stays locked until the student unlocks it", async () => {
+  const level = "Secondary 2";
+  const admin = newAdminCookie();
+  await addLive(admin, level, { topic: "Algebra", difficulty: 1, type: "short", text: "Simplify 2x + 3x", marks: 1, answer: "5x" });
+  const paper = (await (await api("POST", "admin/papers", { cookie: admin, json: { title: "Challenge", subject: "Mathematics", level, sections: [{ topics: ["Algebra"], count: 1 }] } })).json()) as { id: string };
+  const edited = (await (await api("PATCH", `admin/papers/${paper.id}`, { cookie: admin, json: { status: "published", unlockCost: 120 } })).json()) as { unlockCost: number };
+  assert.equal(edited.unlockCost, 120);
+
+  const userId = addLevelStudent(level);
+  const student = cookieFor(userId);
+  const listed = (await (await api("GET", "practice/papers", { cookie: student })).json()) as Array<{ locked: boolean; unlockCost: number }>;
+  assert.deepEqual(listed.map((p) => [p.locked, p.unlockCost]), [[true, 120]]);
+  assert.equal((await api("POST", `practice/papers/${paper.id}/start`, { cookie: student })).status, 403);
+  assert.equal((await api("GET", `practice/papers/${paper.id}/download`, { cookie: student })).status, 403);
+  assert.equal((await api("POST", `practice/papers/${paper.id}/unlock`, { cookie: student })).status, 400, "not enough points");
+  givePoints(userId, 150);
+  const unlocked = (await (await api("POST", `practice/papers/${paper.id}/unlock`, { cookie: student })).json()) as { locked: boolean };
+  assert.equal(unlocked.locked, false);
+  // Unlocking again costs nothing more.
+  await api("POST", `practice/papers/${paper.id}/unlock`, { cookie: student });
+  assert.equal(((await (await api("GET", "points", { cookie: student })).json()) as { balance: number }).balance, 30);
+  assert.equal((await api("POST", `practice/papers/${paper.id}/start`, { cookie: student })).status, 200);
+});
+
+test("games are scored on the server: answers stay hidden, too-fast finishes fail, and rewards are capped", async () => {
+  const { GAME_PLAY_COST, EARN } = await import("../lib/shop");
+  const userId = addLevelStudent("Primary 4");
+  const student = cookieFor(userId);
+  assert.equal((await api("POST", "games/number-sprint/start", { cookie: student })).status, 400, "a round costs points without a pass");
+  givePoints(userId, 100);
+  const res = await api("POST", "games/number-sprint/start", { cookie: student });
+  const round = (await res.json()) as { id: string; prompts: Array<{ id: string; prompt: string }>; seconds: number };
+  assert.equal(round.seconds, 60);
+  assert.ok(round.prompts.length >= 30);
+  assert.ok(!JSON.stringify(round).includes("answer"), "the answers stay on the server");
+  assert.equal(((await (await api("GET", "points", { cookie: student })).json()) as { balance: number }).balance, 100 - GAME_PLAY_COST);
+
+  // Work out the sums the way a student would.
+  const solve = (p: string) => Function(`return ${p.replace("×", "*").replace("÷", "/").replace("−", "-").replace(/(\d+)% of (\d+)/, "$1*$2/100").replace(/(\d+)²/, "$1*$1")}`)() as number;
+  const all = Object.fromEntries(round.prompts.map((p) => [p.id, String(solve(p.prompt))]));
+  assert.equal((await api("POST", `games/rounds/${round.id}/finish`, { cookie: student, json: { answers: all } })).status, 400, "60 answers in no time is too fast");
+
+  // Pretend the round started 40 seconds ago and the student got 10 right.
+  db().prepare("UPDATE practice_sessions SET started_at = ? WHERE id = ?").run(Date.now() - 40_000, round.id);
+  const ten = Object.fromEntries(round.prompts.slice(0, 10).map((p) => [p.id, all[p.id]]));
+  const result = (await (await api("POST", `games/rounds/${round.id}/finish`, { cookie: student, json: { answers: { ...ten, [round.prompts[10].id]: "-99999" } } })).json()) as {
+    score: number; correct: number; total: number; points: number;
+  };
+  assert.deepEqual([result.score, result.correct, result.total, result.points], [50, 10, 11, 10]);
+  assert.equal((await api("POST", `games/rounds/${round.id}/finish`, { cookie: student, json: { answers: ten } })).status, 400, "a round finishes once");
+
+  // A pass makes rounds free; the daily cap on game points still holds.
+  await api("POST", "shop/game-pass/buy", { cookie: student });
+  let earned = result.points;
+  for (let i = 0; i < 3; i++) {
+    const r = (await (await api("POST", "games/number-sprint/start", { cookie: student })).json()) as { id: string; prompts: Array<{ id: string; prompt: string }> };
+    db().prepare("UPDATE practice_sessions SET started_at = ? WHERE id = ?").run(Date.now() - 50_000, r.id);
+    const answers = Object.fromEntries(r.prompts.slice(0, 20).map((p) => [p.id, String(solve(p.prompt))]));
+    earned += ((await (await api("POST", `games/rounds/${r.id}/finish`, { cookie: student, json: { answers } })).json()) as { points: number }).points;
+  }
+  assert.equal(earned, EARN.gamesDailyCap);
+  const state = (await (await api("GET", "games", { cookie: student })).json()) as { games: Array<{ id: string; best: number | null; plays: number }>; passUntil: number | null };
+  assert.ok(state.passUntil);
+  assert.deepEqual(state.games.find((g) => g.id === "number-sprint")!.plays, 4);
+  // Game rounds never show up as practice sessions.
+  assert.equal((await api("GET", `practice/sessions/${round.id}`, { cookie: student })).status, 404);
+});
+
+test("Recall Rush and Match Up use the student's flashcards", async () => {
+  const userId = addLevelStudent("Primary 4");
+  const student = cookieFor(userId);
+  givePoints(userId, 50);
+  assert.equal((await api("POST", "games/match-up/start", { cookie: student })).status, 400, "no flashcards yet");
+  const cards = ["cell", "atom", "organ", "tissue", "gene", "virus", "enzyme"].map((w) => ({ front: `What is a ${w}?`, back: `Meaning of ${w}` }));
+  saveItem(userId, "study", { id: newId("set"), title: "Biology", subject: "Science", kind: "flashcards", cards } as never);
+  const rush = (await (await api("POST", "games/recall-rush/start", { cookie: student })).json()) as { prompts: Array<{ choices: string[] }>; source: string };
+  assert.equal(rush.prompts.length, 7);
+  assert.ok(rush.prompts.every((p) => p.choices.length === 4));
+  assert.equal(rush.source, "your flashcards");
+  const match = (await (await api("POST", "games/match-up/start", { cookie: student })).json()) as { id: string; prompts: Array<{ id: string; prompt: string }>; matches: Array<{ id: string; text: string }> };
+  assert.equal(match.prompts.length, 6);
+  assert.equal(match.matches.length, 6);
+  db().prepare("UPDATE practice_sessions SET started_at = ? WHERE id = ?").run(Date.now() - 30_000, match.id);
+  const answers = Object.fromEntries(match.prompts.map((p) => [p.id, match.matches.find((m) => m.text === `Meaning of ${/a (\w+)\?/.exec(p.prompt)![1]}`)!.id]));
+  const result = (await (await api("POST", `games/rounds/${match.id}/finish`, { cookie: student, json: { answers } })).json()) as { correct: number; score: number };
+  assert.equal(result.correct, 6);
+  assert.equal(result.score, 60 + 20, "all six, with 60 seconds left: a 20-point time bonus");
 });

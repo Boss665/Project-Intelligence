@@ -56,9 +56,20 @@ export function endpoints(): Endpoint[] {
   return gateway.autoFailover ? list : list.slice(0, 1);
 }
 
+type WirePart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
 interface WireMessage {
   role: "system" | "user" | "assistant";
-  content: string;
+  content: string | WirePart[];
+}
+
+/** Rough tokens an image costs, for estimating usage when a provider doesn't report it. */
+const IMAGE_TOKEN_ESTIMATE = 1500;
+
+/** A message's size in estimated tokens (about 4 characters a token). */
+function tokenEstimate(m: WireMessage) {
+  if (typeof m.content === "string") return m.content.length / 4;
+  return m.content.reduce((n, part) => n + (part.type === "text" ? part.text.length / 4 : IMAGE_TOKEN_ESTIMATE), 0);
 }
 
 interface Completion {
@@ -185,6 +196,35 @@ export interface GenerateInput {
   /** Extra instructions for this request, such as the output format. */
   instructions?: string;
   messages: Array<Pick<ChatMessage, "role" | "text">>;
+  /**
+   * Pictures sent with the last message, such as pages of a scanned paper.
+   * They go to the vision model set on the AI tiers page.
+   */
+  images?: Array<{ type: string; bytes: Uint8Array }>;
+  /** Longest reply, in tokens, instead of the tier's; for replies that must hold a whole list, like a paper's questions. */
+  maxReplyTokens?: number;
+}
+
+/** The model that reads images: the admin's choice, else the Pro tier's model, else this tier's. */
+function visionModel(tier: Tier) {
+  const settings = getSetting<TierSettings>("tiers");
+  const pro = settings.tiers.find((t) => t.id === "pro");
+  return (settings.visionModelId || pro?.modelId || tier.modelId).trim();
+}
+
+/** Puts the images on the last user message, in the parts format OpenAI-compatible APIs take. */
+function withImages(messages: WireMessage[], images: NonNullable<GenerateInput["images"]>) {
+  const last = messages.findLastIndex((m) => m.role === "user");
+  if (last < 0) return messages;
+  const text = typeof messages[last].content === "string" ? messages[last].content : "";
+  const parts: WirePart[] = [
+    ...(text ? [{ type: "text" as const, text }] : []),
+    ...images.map((image) => ({
+      type: "image_url" as const,
+      image_url: { url: `data:${image.type};base64,${Buffer.from(image.bytes).toString("base64")}` },
+    })),
+  ];
+  return messages.map((m, i) => (i === last ? { ...m, content: parts } : m));
 }
 
 function pickTier(user: UserRow, wanted?: TierId): Tier {
@@ -239,11 +279,14 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
   const chain = endpoints();
   if (chain.length === 0) throw new HttpError(503, "The AI isn't connected yet. Ask your admin to add a gateway or provider key.");
 
-  const messages: WireMessage[] = [
+  const images = input.images?.length ? input.images : null;
+  const model = images ? visionModel(tier) : tier.modelId.trim();
+  const plain: WireMessage[] = [
     { role: "system", content: systemPrompt(user, tier.id, input) },
     ...recentMessages(input.messages),
   ];
-  const maxTokens = Number.parseInt(tier.maxReplyTokens, 10);
+  const messages = images ? withImages(plain, images) : plain;
+  const maxTokens = input.maxReplyTokens ?? Number.parseInt(tier.maxReplyTokens, 10);
   const record = db().prepare(
     "INSERT INTO usage (user_id, mode, tier, model, provider, tokens_in, tokens_out, cost, units, ok, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
@@ -251,20 +294,23 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
 
   for (const endpoint of chain) {
     try {
-      const reply = await complete(endpoint, tier.modelId.trim(), messages, maxTokens > 0 ? maxTokens : undefined);
+      const reply = await complete(endpoint, model, messages, maxTokens > 0 ? maxTokens : undefined);
       const cost =
         (reply.tokensIn * (Number(tier.inputPricePerM) || 0) + reply.tokensOut * (Number(tier.outputPricePerM) || 0)) / 1_000_000;
       // Some providers don't report tokens; estimate about 4 characters a token so usage still counts.
       const tokens =
         reply.tokensIn + reply.tokensOut ||
-        Math.ceil((messages.reduce((n, m) => n + m.content.length, 0) + reply.text.length) / 4);
+        Math.ceil(messages.reduce((n, m) => n + tokenEstimate(m), 0) + reply.text.length / 4);
       const units = tokens * multiplier;
-      record.run(user.id, input.mode, tier.id, tier.modelId.trim(), endpoint.name, reply.tokensIn, reply.tokensOut, cost, units, 1, Date.now());
+      record.run(user.id, input.mode, tier.id, model, endpoint.name, reply.tokensIn, reply.tokensOut, cost, units, 1, Date.now());
       return reply.text;
     } catch (error) {
       console.error(`[ai] ${endpoint.name} failed:`, error instanceof Error ? error.message : error);
-      record.run(user.id, input.mode, tier.id, tier.modelId.trim(), endpoint.name, 0, 0, 0, 0, 0, Date.now());
+      record.run(user.id, input.mode, tier.id, model, endpoint.name, 0, 0, 0, 0, 0, Date.now());
     }
+  }
+  if (images) {
+    throw new HttpError(502, "The AI couldn't read the page images. Check that the model for reading scanned papers (on the AI tiers page) can read images.");
   }
   throw new HttpError(502, "The AI couldn't answer just now. Please try again in a moment.");
 }
