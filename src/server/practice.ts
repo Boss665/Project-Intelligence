@@ -23,7 +23,9 @@ import { HttpError, type UserRow } from "./auth";
 import { newId } from "./crypto";
 import { db } from "./db";
 import { getPublishedPaper, paperQuestions } from "./papers";
+import { award, awardStreak, balance, owns, sessionPoints, streak, unlockPaper } from "./points";
 import { liveCandidates, writeQuestionsWithAI } from "./question-bank";
+import { EARN, band } from "@/lib/shop";
 
 const DAY_MS = 86_400_000;
 /** Questions answered this recently aren't picked for a drill again. */
@@ -67,7 +69,7 @@ function forStudent(q: BankQuestion): PracticeQuestion {
 }
 
 function loadRow(userId: string, id: string) {
-  const row = db().prepare("SELECT * FROM practice_sessions WHERE id = ? AND user_id = ?").get(id, userId) as SessionRow | undefined;
+  const row = db().prepare("SELECT * FROM practice_sessions WHERE id = ? AND user_id = ? AND kind != 'game'").get(id, userId) as SessionRow | undefined;
   if (!row) throw new HttpError(404, "Practice session not found.");
   return row;
 }
@@ -89,6 +91,7 @@ function toSession(row: SessionRow): PracticeSession {
     finishedAt: row.finished_at,
     score: row.score,
     maxScore: row.max_score,
+    pointsEarned: sessionPoints(row.user_id, row.id),
   };
 }
 
@@ -114,7 +117,9 @@ export function nextMastery(old: number | null, result: number) {
   return old === null ? result : 0.7 * old + 0.3 * result;
 }
 
+/** Records marked answers and updates mastery. Returns the topics that moved up a band. */
 function recordAttempts(user: UserRow, session: SessionRow, questions: BankQuestion[], marked: MarkedAnswer[]) {
+  const bandUps: string[] = [];
   const conn = db();
   const now = Date.now();
   const insert = conn.prepare(
@@ -133,13 +138,30 @@ function recordAttempts(user: UserRow, session: SessionRow, questions: BankQuest
       insert.run(user.id, session.id, q.id, session.subject, q.topic, m.marksGot, m.marksMax, now);
       const old = current.get(user.id, session.subject, q.topic) as { score: number; attempts: number } | undefined;
       const result = m.marksMax > 0 ? (100 * m.marksGot) / m.marksMax : 0;
-      upsert.run(user.id, session.subject, q.topic, nextMastery(old?.score ?? null, result), (old?.attempts ?? 0) + 1, now);
+      const next = nextMastery(old?.score ?? null, result);
+      upsert.run(user.id, session.subject, q.topic, next, (old?.attempts ?? 0) + 1, now);
+      if (old && band(Math.round(next)) > band(Math.round(old.score)) && !bandUps.includes(q.topic)) bandUps.push(q.topic);
     }
     conn.exec("COMMIT");
   } catch (error) {
     conn.exec("ROLLBACK");
     throw error;
   }
+  return bandUps;
+}
+
+/** Points for marked answers (full marks only) and for topics that moved up a band. */
+function payAnswers(user: UserRow, session: SessionRow, marked: MarkedAnswer[], bandUps: string[]) {
+  let total = 0;
+  for (const m of marked) {
+    if (m.marksMax > 0 && m.marksGot >= m.marksMax) {
+      total += award(user.id, "answer", `${session.id}:${m.questionId}`, EARN.correctAnswer, `Correct answer in ${session.title}`, session.id);
+    }
+  }
+  for (const topic of bandUps) {
+    total += award(user.id, "band", `${session.id}:${topic}`, EARN.bandUp, `${topic} moved up a level`, session.id);
+  }
+  return total;
 }
 
 /** Topics for a subject at the student's level, weakest first: low scores, then never practised, then the rest. */
@@ -166,7 +188,15 @@ export function overview(user: UserRow, subject: string): PracticeOverview {
       .prepare("SELECT * FROM practice_sessions WHERE user_id = ? AND subject = ? ORDER BY started_at DESC LIMIT 8")
       .all(user.id, subject) as unknown as SessionRow[]
   ).map(summary);
-  return { subject, level: user.level, topics, weak: topics.slice(0, WEAK_TOPICS).map((t) => t.topic), recent };
+  return {
+    subject,
+    level: user.level,
+    topics,
+    weak: topics.slice(0, WEAK_TOPICS).map((t) => t.topic),
+    recent,
+    points: balance(user.id),
+    streak: streak(user.id),
+  };
 }
 
 function summary(row: SessionRow): SessionSummary {
@@ -370,11 +400,12 @@ export async function answerDrill(user: UserRow, id: string, questionId: string,
   const nowMarked = JSON.parse(fresh.marked) as MarkedAnswer[];
   const twice = nowMarked.find((m) => m.questionId === questionId);
   if (twice) return twice;
+  const bandUps = recordAttempts(user, fresh, questions, [result]);
+  result.points = payAnswers(user, fresh, [result], bandUps);
   nowMarked.push(result);
   db()
     .prepare("UPDATE practice_sessions SET marked = ?, score = score + ? WHERE id = ?")
     .run(JSON.stringify(nowMarked), result.marksGot, id);
-  recordAttempts(user, fresh, questions, [result]);
   return result;
 }
 
@@ -408,11 +439,23 @@ export async function finishSession(user: UserRow, id: string, responses?: Recor
     // Another hand-in may have finished it while the AI was marking.
     if (loadRow(user.id, id).finished_at) return getSession(user, id);
     const score = marked.reduce((n, m) => n + m.marksGot, 0);
-    db().prepare("UPDATE practice_sessions SET marked = ?, score = ?, finished_at = ? WHERE id = ? AND finished_at IS NULL").run(JSON.stringify(marked), score, Date.now(), id);
-    recordAttempts(user, row, questions, marked);
+    const done = db()
+      .prepare("UPDATE practice_sessions SET marked = ?, score = ?, finished_at = ? WHERE id = ? AND finished_at IS NULL")
+      .run(JSON.stringify(marked), score, Date.now(), id);
+    if (done.changes === 0) return getSession(user, id);
+    const bandUps = recordAttempts(user, row, questions, marked);
+    payAnswers(user, row, marked, bandUps);
+    // A paper handed in blank earns nothing for finishing.
+    if (Object.values(given).some((v) => String(v).trim())) {
+      const percent = row.max_score > 0 ? (100 * score) / row.max_score : 0;
+      award(user.id, "paper", id, EARN.finishPaper + Math.round(percent / EARN.paperPercentPer), `Finished ${row.title}`, id);
+    }
   } else {
-    db().prepare("UPDATE practice_sessions SET finished_at = ? WHERE id = ? AND finished_at IS NULL").run(Date.now(), id);
+    const done = db().prepare("UPDATE practice_sessions SET finished_at = ? WHERE id = ? AND finished_at IS NULL").run(Date.now(), id);
+    if (done.changes === 0) return getSession(user, id);
+    if ((JSON.parse(row.marked) as MarkedAnswer[]).length > 0) award(user.id, "drill", id, EARN.finishDrill, `Finished ${row.title}`, id);
   }
+  awardStreak(user.id, id);
   return getSession(user, id);
 }
 
@@ -438,8 +481,23 @@ export function papersFor(user: UserRow, subject?: string): StudentPaper[] {
       questionCount: paper.questionCount,
       best: finished.length ? Math.max(...finished.map((s) => s.score)) : null,
       openSessionId: mine.find((s) => !s.finished_at)?.id ?? null,
+      unlockCost: paper.unlockCost,
+      locked: isLocked(user, paper),
     };
   });
+}
+
+/** A paper that costs points stays locked until the student unlocks it. */
+export function isLocked(user: UserRow, paper: { id: string; unlockCost: number }) {
+  return paper.unlockCost > 0 && !owns(user.id, `paper:${paper.id}`);
+}
+
+/** Spends points to unlock a paper at the student's level. */
+export function unlockStudentPaper(user: UserRow, paperId: string) {
+  const paper = getPublishedPaper(paperId);
+  if (!paper || paper.level !== user.level) throw new HttpError(404, "Paper not found.");
+  if (isLocked(user, paper)) unlockPaper(user.id, paper.id, paper.unlockCost, paper.title);
+  return papersFor(user, paper.subject).find((p) => p.id === paperId)!;
 }
 
 /** Whether a student has handed in this paper, which lets them download its answers. */
@@ -451,6 +509,7 @@ export function hasFinishedPaper(user: UserRow, paperId: string) {
 export function startPaper(user: UserRow, paperId: string) {
   const paper = getPublishedPaper(paperId);
   if (!paper || paper.level !== user.level) throw new HttpError(404, "Paper not found.");
+  if (isLocked(user, paper)) throw new HttpError(403, "Unlock this paper with points first.");
   const open = db().prepare("SELECT id FROM practice_sessions WHERE user_id = ? AND paper_id = ? AND finished_at IS NULL").get(user.id, paperId) as
     | { id: string }
     | undefined;

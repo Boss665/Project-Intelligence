@@ -85,6 +85,8 @@ import { extractText } from "./extract";
 import * as bank from "./question-bank";
 import * as papers from "./papers";
 import * as practice from "./practice";
+import * as points from "./points";
+import * as games from "./games";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 import { checkTotp, newTotpSecret, totpUri } from "./totp";
@@ -990,6 +992,7 @@ function studentPapers(user: UserRow, ids: string[]) {
   return ids.map((id) => {
     const paper = papers.getPublishedPaper(id);
     if (!paper || paper.level !== user.level) throw new HttpError(404, "Paper not found.");
+    if (practice.isLocked(user, paper)) throw new HttpError(403, `Unlock "${paper.title}" with points first.`);
     return paper;
   });
 }
@@ -1001,6 +1004,33 @@ const downloadStudentPapers: Handler = async ({ request, user }) => {
   const input = await body(request);
   const chosen = ids(input.ids).slice(0, 20);
   return papers.bundlePapers(studentPapers(user, chosen), papers.formatsOf(input.formats), (p) => practice.hasFinishedPaper(user, p.id));
+};
+
+const unlockStudentPaper: Handler = ({ user, params }) => practice.unlockStudentPaper(user, params.id);
+
+/* ---------- student: points, shop and games ---------- */
+
+const getPoints: Handler = ({ user }) => points.summary(user.id);
+/** AI boosts add to the 5-hour, daily and weekly limits; a plan with only a trial total has nothing to boost. */
+function canBoost(user: UserRow) {
+  const limits = planOf(user).limits;
+  return Boolean(limits && (limits.fiveHour > 0 || limits.daily > 0 || limits.weekly > 0));
+}
+const getShop: Handler = ({ user }) => ({ ...points.shopState(user.id), aiBoostable: canBoost(user) });
+const buyShopItem: Handler = ({ user, params }) => {
+  if (params.id.startsWith("ai-") && !canBoost(user)) throw new HttpError(400, "AI boosts work on paid plans. Your plan's limit can't be boosted.");
+  return { ...points.buyItem(user.id, params.id), aiBoostable: canBoost(user) };
+};
+const equipShopItem: Handler = async ({ request, user, params }) => {
+  const input = await body(request).catch(() => ({}) as Record<string, unknown>);
+  return { ...points.equip(user.id, params.id, input.on !== false), aiBoostable: canBoost(user) };
+};
+const getGames: Handler = ({ user }) => games.gamesState(user);
+const startGame: Handler = ({ user, params }) => games.startGame(user, params.id);
+const finishGame: Handler = async ({ request, user, params }) => {
+  const input = await body(request);
+  const answers = input.answers && typeof input.answers === "object" ? (input.answers as Record<string, unknown>) : {};
+  return games.finishGame(user, params.id, answers);
 };
 
 /* ---------- student: promo codes ---------- */
@@ -1077,7 +1107,7 @@ async function deleteAccount(id: string) {
   }
   db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(id);
   const docs = db().prepare("SELECT id FROM syllabus_docs WHERE user_id = ?").all(id) as Array<{ id: string }>;
-  for (const table of ["sessions", "items", "syllabus_docs", "promo_redemptions", "practice_sessions", "attempts", "topic_mastery"]) {
+  for (const table of ["sessions", "items", "syllabus_docs", "promo_redemptions", "practice_sessions", "attempts", "topic_mastery", "point_ledger", "inventory"]) {
     db().prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
   }
   db().prepare("DELETE FROM users WHERE id = ?").run(id);
@@ -1817,6 +1847,14 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/practice/papers/download", "student", downloadStudentPapers],
   ["POST", "/practice/papers/:id/start", "student", startStudentPaper],
   ["GET", "/practice/papers/:id/download", "student", downloadStudentPaper],
+  ["POST", "/practice/papers/:id/unlock", "student", unlockStudentPaper],
+  ["GET", "/points", "student", getPoints],
+  ["GET", "/shop", "student", getShop],
+  ["POST", "/shop/:id/buy", "student", buyShopItem],
+  ["POST", "/shop/:id/equip", "student", equipShopItem],
+  ["GET", "/games", "student", getGames],
+  ["POST", "/games/:id/start", "student", startGame],
+  ["POST", "/games/rounds/:id/finish", "student", finishGame],
 
   ["GET", "/family", "parent", getFamily],
   ["POST", "/family/children", "parent", addChild],

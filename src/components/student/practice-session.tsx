@@ -11,6 +11,7 @@ import { Markdown } from "@/components/ui/markdown";
 import { answerDrill, finishPractice, getPracticeSession, keys, paperZipUrl, saveResponses } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { MarkedAnswer, PracticeQuestion, PracticeSession } from "@/lib/types";
+import { PointsPop } from "./points-pop";
 
 const LETTERS = "ABCDEFGH";
 
@@ -118,6 +119,7 @@ function Result({ marked }: { marked: MarkedAnswer }) {
       <div className="flex items-center gap-2 font-semibold">
         {full ? <Check size={16} aria-hidden="true" /> : none ? <X size={16} aria-hidden="true" /> : null}
         {marked.marksGot} / {marked.marksMax} mark{marked.marksMax === 1 ? "" : "s"}
+        {marked.points ? <PointsPop points={marked.points} className="ml-auto" /> : null}
       </div>
       {marked.feedback && <p>{marked.feedback}</p>}
       {marked.answer && (
@@ -151,6 +153,7 @@ function Drill({ session }: { session: PracticeSession }) {
     try {
       const answer = await answerDrill(session.id, question.id, response);
       setMarked((list) => [...list.filter((m) => m.questionId !== answer.questionId), answer]);
+      if (answer.points) void mutate(keys.points);
     } catch {
       /* the message is shown by ErrorToast */
     } finally {
@@ -164,6 +167,7 @@ function Drill({ session }: { session: PracticeSession }) {
       const finished = await finishPractice(session.id);
       mutate(keys.practiceSession(session.id), finished, { revalidate: false });
       mutate((key) => Array.isArray(key) && String(key[0]).startsWith("practice/"));
+      mutate(keys.points);
     } catch {
       setBusy(false);
     }
@@ -260,6 +264,7 @@ function PaperSitting({ session }: { session: PracticeSession }) {
       const finished = await finishPractice(session.id, responses);
       mutate(keys.practiceSession(session.id), finished, { revalidate: false });
       mutate((key) => Array.isArray(key) && String(key[0]).startsWith("practice/"));
+      mutate(keys.points);
       window.scrollTo({ top: 0 });
     } catch {
       handedIn.current = false;
@@ -349,6 +354,7 @@ function Review({ session }: { session: PracticeSession }) {
             <span className="text-[14px] text-muted">
               {pct}%{session.kind === "drill" && session.marked.length < session.questions.length ? ` · ${session.questions.length - session.marked.length} skipped` : ""}
             </span>
+            {session.pointsEarned > 0 && <PointsPop points={session.pointsEarned} className="self-start" />}
           </div>
           <div className="flex flex-wrap gap-2">
             {session.kind === "paper" && session.paperId && (

@@ -1,3 +1,5 @@
+import type { ShopItem } from "./shop";
+
 /**
  * Shapes of the data the screens read and write. The server
  * (src/server) returns these same shapes.
@@ -207,6 +209,8 @@ export interface UsageWindow {
   used: number;
   /** 0 means no limit. */
   limit: number;
+  /** Units added to the limit by AI boosts bought with points. */
+  boost?: number;
   /** When usage in this window next drops (epoch ms), or null if nothing is used. */
   resetsAt: number | null;
 }
@@ -337,6 +341,8 @@ export interface MarkedAnswer {
   feedback: string;
   answer: string;
   explanation: string;
+  /** Drills: points this answer earned. */
+  points?: number;
 }
 
 export type PracticeKind = "drill" | "paper";
@@ -358,6 +364,8 @@ export interface PracticeSession {
   finishedAt: number | null;
   score: number;
   maxScore: number;
+  /** Points this session has paid out so far. */
+  pointsEarned: number;
 }
 
 export interface SessionSummary {
@@ -387,6 +395,8 @@ export interface PracticeOverview {
   /** The topics a "Practise these" drill covers. */
   weak: string[];
   recent: SessionSummary[];
+  points: number;
+  streak: Streak;
 }
 
 /** A published test paper, as listed for students. */
@@ -402,6 +412,107 @@ export interface StudentPaper {
   best: number | null;
   /** A paper started and not yet handed in, to carry on with. */
   openSessionId: string | null;
+  /** Points to unlock it; 0 means free. */
+  unlockCost: number;
+  /** True until the student unlocks a paper that costs points. */
+  locked: boolean;
+}
+
+/* ---------- Points, shop and games ---------- */
+
+export interface Streak {
+  /** Days in a row with a finished drill or paper. */
+  current: number;
+  best: number;
+  /** Whether today already counts. */
+  today: boolean;
+}
+
+export interface PointEntry {
+  delta: number;
+  reason: string;
+  label: string;
+  at: number;
+}
+
+/** Equipped cosmetics, as their values: a colour, a frame style and a title. */
+export interface Cosmetics {
+  accent?: string;
+  frame?: string;
+  title?: string;
+}
+
+export interface PointsSummary {
+  balance: number;
+  earnedToday: number;
+  dailyCap: number;
+  streak: Streak;
+  cosmetics: Cosmetics;
+  history: PointEntry[];
+}
+
+export interface ShopEntry extends ShopItem {
+  owned: boolean;
+  equipped: boolean;
+  /** When a boost or pass runs out; null for cosmetics and items not owned. */
+  activeUntil: number | null;
+}
+
+export interface ShopState {
+  balance: number;
+  items: ShopEntry[];
+  /** False on plans whose limits a boost can't raise (a trial's total). */
+  aiBoostable?: boolean;
+}
+
+export type GameId = "recall-rush" | "match-up" | "number-sprint";
+
+/** One prompt in a game round, without its answer. */
+export interface GamePrompt {
+  id: string;
+  prompt: string;
+  /** Recall Rush: four choices to pick from. */
+  choices?: string[];
+}
+
+export interface GameRound {
+  id: string;
+  game: GameId;
+  /** Seconds allowed. */
+  seconds: number;
+  prompts: GamePrompt[];
+  /** Match Up: the definitions, shuffled, to pair with the prompts. */
+  matches?: Array<{ id: string; text: string }>;
+  /** Where the questions came from, e.g. "your Biology flashcards". */
+  source: string;
+  startedAt: number;
+}
+
+export interface GameResult {
+  score: number;
+  correct: number;
+  total: number;
+  points: number;
+  best: number;
+  /** Why fewer points were given than earned, e.g. the daily cap. */
+  note: string;
+}
+
+export interface GameInfo {
+  id: GameId;
+  name: string;
+  description: string;
+  best: number | null;
+  plays: number;
+}
+
+export interface GamesState {
+  games: GameInfo[];
+  balance: number;
+  playCost: number;
+  passUntil: number | null;
+  earnedToday: number;
+  dailyCap: number;
 }
 
 /* ---------- Test papers (admin) ---------- */
@@ -438,6 +549,8 @@ export interface Paper {
   subject: string;
   level: string;
   durationMin: number;
+  /** Points a student spends to unlock it; 0 means free. */
+  unlockCost: number;
   status: PaperStatus;
   sections: PaperSection[];
   shortfalls: Shortfall[];

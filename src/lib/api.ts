@@ -29,6 +29,11 @@ import type {
   PracticeOverview,
   PracticeSession,
   StudentPaper,
+  GameResult,
+  GameRound,
+  GamesState,
+  PointsSummary,
+  ShopState,
   MyUsage,
   ParentAccount,
   Payment,
@@ -83,6 +88,9 @@ export const keys = {
   practice: (subject: string) => ["practice/overview", subject] as const,
   studentPapers: (subject: string) => ["practice/papers", subject] as const,
   practiceSession: (id: string) => ["practice/session", id] as const,
+  points: "points",
+  shop: "shop",
+  games: "games",
   papers: "admin/papers",
   paper: (id: string) => ["admin/paper", id] as const,
   bank: (filter: BankFilter) => ["admin/questions", filter] as const,
@@ -278,6 +286,18 @@ export const finishPractice = (id: string, responses?: Record<string, string>) =
 export const listStudentPapers = (subject: string) => get<StudentPaper[]>(`/practice/papers${query({ subject })}`);
 export const startPaper = (id: string) => call<PracticeSession>("POST", `/practice/papers/${id}/start`);
 /** Where the browser downloads a paper's zip from. */
+export const unlockPaper = (id: string) => call<StudentPaper>("POST", `/practice/papers/${id}/unlock`);
+
+/* ---------- student: points, shop and games ---------- */
+
+export const getPoints = () => get<PointsSummary>("/points");
+export const getShop = () => get<ShopState>("/shop");
+export const buyItem = (id: string) => call<ShopState>("POST", `/shop/${id}/buy`);
+export const equipItem = (id: string, on: boolean) => call<ShopState>("POST", `/shop/${id}/equip`, { on });
+export const getGames = () => get<GamesState>("/games");
+export const startGame = (id: string) => call<GameRound>("POST", `/games/${id}/start`);
+export const finishGame = (roundId: string, answers: Record<string, string>) => call<GameResult>("POST", `/games/rounds/${roundId}/finish`, { answers });
+
 export const paperZipUrl = (id: string, formats: string[]) => `/api/practice/papers/${id}/download${query({ formats: formats.join(",") })}`;
 
 /** Downloads several papers as one zip, and saves it with the name the server gives. */
@@ -374,7 +394,7 @@ export const listPapers = () => get<Paper[]>("/admin/papers");
 export const getPaper = (id: string) => get<PaperDetail>(`/admin/papers/${id}`);
 export const createPaper = (input: { title: string; subject: string; level: string; durationMin: number; sections: Array<Partial<PaperSection>> }) =>
   call<PaperDetail>("POST", "/admin/papers", input);
-export const editPaper = (id: string, changes: Partial<Pick<Paper, "title" | "durationMin" | "status" | "sections">>) =>
+export const editPaper = (id: string, changes: Partial<Pick<Paper, "title" | "durationMin" | "unlockCost" | "status" | "sections">>) =>
   call<PaperDetail>("PATCH", `/admin/papers/${id}`, changes);
 export const swapPaperQuestion = (id: string, questionId: string) => call<PaperDetail>("POST", `/admin/papers/${id}/swap`, { questionId });
 export const fillPaperWithAI = (id: string) => call<PaperDetail>("POST", `/admin/papers/${id}/fill-ai`);

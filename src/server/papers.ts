@@ -24,6 +24,7 @@ interface PaperRow {
   subject: string;
   level: string;
   duration_min: number;
+  unlock_cost: number;
   status: string;
   sections: string;
   shortfalls: string;
@@ -46,6 +47,7 @@ function toPaper(row: PaperRow): Paper {
     subject: row.subject,
     level: row.level,
     durationMin: row.duration_min,
+    unlockCost: row.unlock_cost ?? 0,
     status: row.status === "published" ? "published" : "draft",
     sections,
     shortfalls: JSON.parse(row.shortfalls) as Shortfall[],
@@ -165,13 +167,14 @@ function duration(value: unknown) {
   return Math.max(0, Math.min(300, Math.round(Number(value) || 0)));
 }
 
-function save(id: string, changes: { title?: string; durationMin?: number; status?: PaperStatus; sections?: PaperSection[]; shortfalls?: Shortfall[] }) {
+function save(id: string, changes: { title?: string; durationMin?: number; unlockCost?: number; status?: PaperStatus; sections?: PaperSection[]; shortfalls?: Shortfall[] }) {
   const current = getPaper(id);
   db()
-    .prepare("UPDATE papers SET title = ?, duration_min = ?, status = ?, sections = ?, shortfalls = ?, updated_at = ? WHERE id = ?")
+    .prepare("UPDATE papers SET title = ?, duration_min = ?, unlock_cost = ?, status = ?, sections = ?, shortfalls = ?, updated_at = ? WHERE id = ?")
     .run(
       changes.title ?? current.title,
       changes.durationMin ?? current.durationMin,
+      changes.unlockCost ?? current.unlockCost,
       changes.status ?? current.status,
       JSON.stringify(changes.sections ?? current.sections),
       JSON.stringify(changes.shortfalls ?? current.shortfalls),
@@ -205,6 +208,8 @@ export function editPaper(id: string, input: Record<string, unknown>) {
   return save(id, {
     title: input.title === undefined ? undefined : str(input.title, 120) || current.title,
     durationMin: input.durationMin === undefined ? undefined : duration(input.durationMin),
+    // Points a student spends to unlock the paper; 0 means free.
+    unlockCost: input.unlockCost === undefined ? undefined : Math.max(0, Math.min(5000, Math.round(Number(input.unlockCost) || 0))),
     status,
     sections,
     // Shortfalls for sections that were removed no longer apply.
@@ -261,9 +266,9 @@ export function duplicatePaper(user: UserRow, id: string) {
   const now = Date.now();
   db()
     .prepare(
-      "INSERT INTO papers (id, title, subject, level, duration_min, status, sections, shortfalls, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)"
+      "INSERT INTO papers (id, title, subject, level, duration_min, unlock_cost, status, sections, shortfalls, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)"
     )
-    .run(copy, `${paper.title} (copy)`.slice(0, 120), paper.subject, paper.level, paper.durationMin, JSON.stringify(paper.sections), JSON.stringify(paper.shortfalls), user.id, now, now);
+    .run(copy, `${paper.title} (copy)`.slice(0, 120), paper.subject, paper.level, paper.durationMin, paper.unlockCost, JSON.stringify(paper.sections), JSON.stringify(paper.shortfalls), user.id, now, now);
   return getPaper(copy);
 }
 

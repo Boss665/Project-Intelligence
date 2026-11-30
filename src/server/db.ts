@@ -164,6 +164,7 @@ CREATE TABLE IF NOT EXISTS papers (
   subject TEXT NOT NULL,
   level TEXT NOT NULL,
   duration_min INTEGER NOT NULL DEFAULT 0,
+  unlock_cost INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL,
   sections TEXT NOT NULL,
   shortfalls TEXT NOT NULL DEFAULT '[]',
@@ -204,6 +205,27 @@ CREATE TABLE IF NOT EXISTS attempts (
 );
 CREATE INDEX IF NOT EXISTS attempts_by_user ON attempts (user_id, created_at);
 CREATE INDEX IF NOT EXISTS attempts_by_question ON attempts (question_id);
+CREATE TABLE IF NOT EXISTS point_ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  delta INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS points_once ON point_ledger (user_id, reason, ref);
+CREATE INDEX IF NOT EXISTS points_by_user ON point_ledger (user_id, created_at);
+CREATE TABLE IF NOT EXISTS inventory (
+  user_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  equipped INTEGER NOT NULL DEFAULT 0,
+  acquired_at INTEGER NOT NULL,
+  expires_at INTEGER,
+  PRIMARY KEY (user_id, item_id, acquired_at)
+);
+CREATE INDEX IF NOT EXISTS inventory_by_user ON inventory (user_id, item_id);
 CREATE TABLE IF NOT EXISTS topic_mastery (
   user_id TEXT NOT NULL,
   subject TEXT NOT NULL,
@@ -398,6 +420,12 @@ function upgrade(conn: DatabaseSync) {
   const uploadColumns = conn.prepare("PRAGMA table_info(question_uploads)").all() as Array<{ name: string }>;
   if (!uploadColumns.some((c) => c.name === "page_files")) {
     conn.exec("ALTER TABLE question_uploads ADD COLUMN page_files TEXT NOT NULL DEFAULT '[]'");
+  }
+
+  // Test papers can cost points to unlock.
+  const paperColumns = conn.prepare("PRAGMA table_info(papers)").all() as Array<{ name: string }>;
+  if (!paperColumns.some((c) => c.name === "unlock_cost")) {
+    conn.exec("ALTER TABLE papers ADD COLUMN unlock_cost INTEGER NOT NULL DEFAULT 0");
   }
 
   // Usage is counted in tokens x tier multiplier: add the column and fill it in for earlier messages.

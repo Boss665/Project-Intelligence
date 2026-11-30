@@ -70,7 +70,7 @@ export function PapersScreen() {
       {data && data.length > 0 && (
         <List>
           {data.map((p) => (
-            <ListRow key={p.id} title={p.title} meta={`${p.subject} · ${p.level} · ${p.questionCount} questions · ${p.totalMarks} marks${p.durationMin ? ` · ${p.durationMin} min` : ""}`}>
+            <ListRow key={p.id} title={p.title} meta={`${p.subject} · ${p.level} · ${p.questionCount} questions · ${p.totalMarks} marks${p.durationMin ? ` · ${p.durationMin} min` : ""}${p.unlockCost ? ` · ${p.unlockCost} points to unlock` : ""}`}>
               {p.shortfalls.length > 0 && <Tag tone="warn">Gaps</Tag>}
               <Tag tone={p.status === "published" ? "good" : "neutral"}>{p.status === "published" ? "Published" : "Draft"}</Tag>
               <Button size="sm" onClick={() => setOpenId(p.id)}>
@@ -282,7 +282,7 @@ function PaperEditor({ id, onClose, onOpen }: { id: string; onClose: () => void;
           />
 
           <Card>
-            <PaperDetails key={`${paper.title}|${paper.durationMin}`} paper={paper} busy={busy !== null} onSave={(changes) => run("details", () => editPaper(id, changes))} />
+            <PaperDetails key={`${paper.title}|${paper.durationMin}|${paper.unlockCost}`} paper={paper} busy={busy !== null} onSave={(changes) => run("details", () => editPaper(id, changes))} />
             <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
               <Button
                 variant="primary"
@@ -424,16 +424,17 @@ function PaperEditor({ id, onClose, onOpen }: { id: string; onClose: () => void;
   );
 }
 
-function PaperDetails({ paper, busy, onSave }: { paper: PaperDetail; busy: boolean; onSave: (changes: { title: string; durationMin: number }) => void }) {
+function PaperDetails({ paper, busy, onSave }: { paper: PaperDetail; busy: boolean; onSave: (changes: { title: string; durationMin: number; unlockCost: number }) => void }) {
   const [title, setTitle] = useState(paper.title);
   const [duration, setDuration] = useState(String(paper.durationMin));
-  const dirty = title !== paper.title || Number(duration) !== paper.durationMin;
+  const [cost, setCost] = useState(String(paper.unlockCost));
+  const dirty = title !== paper.title || Number(duration) !== paper.durationMin || Number(cost) !== paper.unlockCost;
   return (
     <form
       className="flex flex-wrap items-end gap-3"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave({ title, durationMin: Number(duration) || 0 });
+        onSave({ title, durationMin: Number(duration) || 0, unlockCost: Number(cost) || 0 });
       }}
     >
       <Field label="Title" className="min-w-0 flex-[1_1_260px]">
@@ -441,6 +442,9 @@ function PaperDetails({ paper, busy, onSave }: { paper: PaperDetail; busy: boole
       </Field>
       <Field label="Minutes" hint="0 for no limit" className="w-28">
         <Input type="number" min={0} max={300} value={duration} onChange={(e) => setDuration(e.target.value)} />
+      </Field>
+      <Field label="Unlock cost" hint="Points; 0 is free" className="w-32">
+        <Input type="number" min={0} max={5000} value={cost} onChange={(e) => setCost(e.target.value)} />
       </Field>
       <Button type="submit" disabled={busy || !dirty} className="mb-5">
         Save

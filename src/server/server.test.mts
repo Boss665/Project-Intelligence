@@ -1321,3 +1321,193 @@ test("the admin builds a paper by topic and difficulty, fills gaps with AI, publ
     gateway.close();
   }
 });
+
+/* ---------- points, shop and games ---------- */
+
+function givePoints(userId: string, n: number) {
+  db().prepare("INSERT INTO point_ledger (user_id, delta, reason, ref, created_at) VALUES (?, ?, 'test', ?, ?)").run(userId, n, newId("t"), Date.now() - DAY);
+}
+
+test("points are paid once per reason and ref, within a daily cap, and spending can't overdraw", async () => {
+  const { award, balance, spend } = await import("./points");
+  const { EARN } = await import("../lib/shop");
+  const id = addStudent();
+  assert.equal(award(id, "drill", "s1", 10, "Finished"), 10);
+  assert.equal(award(id, "drill", "s1", 10, "Finished"), 0, "the same drill can't pay twice");
+  assert.equal(award(id, "drill", "s2", 1000, "Big"), EARN.dailyCap - 10, "the daily cap holds");
+  assert.equal(award(id, "drill", "s3", 5, "More"), 0);
+  assert.equal(balance(id), EARN.dailyCap);
+  // Games have a smaller cap of their own; a new day starts it again.
+  const other = addStudent();
+  assert.equal(award(other, "game", "g1", 100, "Game"), EARN.gamesDailyCap);
+  assert.equal(award(other, "game", "g2", 100, "Game", "", Date.now() + DAY), EARN.gamesDailyCap);
+
+  assert.throws(() => spend(id, EARN.dailyCap + 1, "shop", "x", "Too dear", () => {}), /enough points/);
+  let ran = 0;
+  spend(id, 200, "shop", "a", "First", () => ran++);
+  assert.throws(() => spend(id, 200, "shop", "b", "Second", () => ran++), /enough points/);
+  assert.equal(ran, 1);
+  // A failed purchase takes nothing.
+  assert.throws(() => spend(id, 10, "shop", "c", "Breaks", () => { throw new Error("boom"); }), /boom/);
+  assert.equal(balance(id), EARN.dailyCap - 200);
+});
+
+test("a streak counts days in a row with finished practice", async () => {
+  const { streak } = await import("./points");
+  const id = addStudent();
+  const now = Date.now();
+  const add = (daysAgo: number) =>
+    db()
+      .prepare("INSERT INTO practice_sessions (id, user_id, kind, title, subject, level, questions, started_at, finished_at) VALUES (?, ?, 'drill', 'x', 'Mathematics', '', '[]', ?, ?)")
+      .run(newId("ps"), id, now - daysAgo * DAY, now - daysAgo * DAY);
+  assert.deepEqual(streak(id, now), { current: 0, best: 0, today: false });
+  for (const d of [1, 2, 3, 6, 7]) add(d);
+  assert.deepEqual(streak(id, now), { current: 3, best: 3, today: false }, "yesterday's streak still counts until today ends");
+  add(0);
+  assert.deepEqual(streak(id, now), { current: 4, best: 4, today: true });
+});
+
+test("a drill pays points for right answers and for finishing, once, plus the streak bonus", async () => {
+  const { EARN } = await import("../lib/shop");
+  const level = "Secondary 1";
+  const admin = newAdminCookie();
+  const ids: string[] = [];
+  for (let n = 1; n <= 5; n++) {
+    ids.push(await addLive(admin, level, { topic: "Indices", difficulty: 1, type: "mcq", text: `Indices question ${n}`, options: ["a", "b"], marks: 1, answer: "a" }));
+  }
+  const userId = addLevelStudent(level);
+  const student = cookieFor(userId);
+  const drill = (await (await api("POST", "practice/drills", { cookie: student, json: { subject: "Mathematics", topics: ["Indices"] } })).json()) as { id: string; questions: Array<{ id: string }> };
+  assert.equal(drill.questions.length, 5, "no AI needed: the bank has enough");
+  const right = (await (await api("POST", `practice/sessions/${drill.id}/answer`, { cookie: student, json: { questionId: drill.questions[0].id, response: "0" } })).json()) as { points: number };
+  assert.equal(right.points, EARN.correctAnswer);
+  const wrong = (await (await api("POST", `practice/sessions/${drill.id}/answer`, { cookie: student, json: { questionId: drill.questions[1].id, response: "1" } })).json()) as { points: number };
+  assert.equal(wrong.points, 0);
+  const done = (await (await api("POST", `practice/sessions/${drill.id}/finish`, { cookie: student })).json()) as { pointsEarned: number };
+  const expected = EARN.correctAnswer + EARN.finishDrill + EARN.streakDay;
+  assert.equal(done.pointsEarned, expected);
+  await api("POST", `practice/sessions/${drill.id}/finish`, { cookie: student });
+  const summary = (await (await api("GET", "points", { cookie: student })).json()) as { balance: number; streak: { current: number; today: boolean }; history: unknown[] };
+  assert.equal(summary.balance, expected, "finishing twice pays once");
+  assert.deepEqual([summary.streak.current, summary.streak.today], [1, true]);
+  assert.equal(summary.history.length, 3);
+  const overview = (await (await api("GET", "practice/overview?subject=Mathematics", { cookie: student })).json()) as { points: number };
+  assert.equal(overview.points, expected);
+});
+
+test("the shop sells cosmetics once, equips one per slot, and AI boosts raise the limits until they run out", async () => {
+  const { usageWindows } = await import("./limits");
+  const userId = addStudent();
+  const student = cookieFor(userId);
+  assert.equal((await api("POST", "shop/accent-teal/buy", { cookie: student })).status, 400, "no points yet");
+  givePoints(userId, 1000);
+  const first = (await (await api("POST", "shop/accent-teal/buy", { cookie: student })).json()) as { balance: number; items: Array<{ id: string; owned: boolean; equipped: boolean }> };
+  assert.equal(first.balance, 960);
+  assert.deepEqual(first.items.filter((i) => i.owned).map((i) => [i.id, i.equipped]), [["accent-teal", true]], "a first cosmetic goes on straight away");
+  assert.equal((await api("POST", "shop/accent-teal/buy", { cookie: student })).status, 400, "cosmetics are bought once");
+  await api("POST", "shop/accent-rose/buy", { cookie: student });
+  const swapped = (await (await api("POST", "shop/accent-rose/equip", { cookie: student, json: { on: true } })).json()) as { items: Array<{ id: string; equipped: boolean }> };
+  assert.deepEqual(swapped.items.filter((i) => i.equipped).map((i) => i.id), ["accent-rose"]);
+  assert.equal((await api("POST", "shop/title-ace/equip", { cookie: student })).status, 400, "can't wear what isn't bought");
+  const points = (await (await api("GET", "points", { cookie: student })).json()) as { cosmetics: { accent?: string } };
+  assert.match(points.cosmetics.accent ?? "", /oklch/);
+
+  const plan = { limits: { fiveHour: 1000, daily: 2000, weekly: 5000, total: 0 } } as never;
+  const limits = () => Object.fromEntries(usageWindows(userId, plan).map((w) => [w.window, w.limit]));
+  assert.deepEqual(limits(), { fiveHour: 1000, daily: 2000, weekly: 5000 });
+  await api("POST", "shop/ai-small/buy", { cookie: student });
+  assert.deepEqual(limits(), { fiveHour: 1200, daily: 2400, weekly: 5400 });
+  const unlimited = { limits: { fiveHour: 0, daily: 0, weekly: 0, total: 0 } } as never;
+  assert.ok(usageWindows(userId, unlimited).every((w) => w.limit === 0), "no limit stays no limit");
+  db().prepare("UPDATE inventory SET expires_at = ? WHERE user_id = ? AND item_id = 'ai-small'").run(Date.now() - 1, userId);
+  assert.deepEqual(limits(), { fiveHour: 1000, daily: 2000, weekly: 5000 }, "a boost runs out");
+});
+
+test("a paper that costs points stays locked until the student unlocks it", async () => {
+  const level = "Secondary 2";
+  const admin = newAdminCookie();
+  await addLive(admin, level, { topic: "Algebra", difficulty: 1, type: "short", text: "Simplify 2x + 3x", marks: 1, answer: "5x" });
+  const paper = (await (await api("POST", "admin/papers", { cookie: admin, json: { title: "Challenge", subject: "Mathematics", level, sections: [{ topics: ["Algebra"], count: 1 }] } })).json()) as { id: string };
+  const edited = (await (await api("PATCH", `admin/papers/${paper.id}`, { cookie: admin, json: { status: "published", unlockCost: 120 } })).json()) as { unlockCost: number };
+  assert.equal(edited.unlockCost, 120);
+
+  const userId = addLevelStudent(level);
+  const student = cookieFor(userId);
+  const listed = (await (await api("GET", "practice/papers", { cookie: student })).json()) as Array<{ locked: boolean; unlockCost: number }>;
+  assert.deepEqual(listed.map((p) => [p.locked, p.unlockCost]), [[true, 120]]);
+  assert.equal((await api("POST", `practice/papers/${paper.id}/start`, { cookie: student })).status, 403);
+  assert.equal((await api("GET", `practice/papers/${paper.id}/download`, { cookie: student })).status, 403);
+  assert.equal((await api("POST", `practice/papers/${paper.id}/unlock`, { cookie: student })).status, 400, "not enough points");
+  givePoints(userId, 150);
+  const unlocked = (await (await api("POST", `practice/papers/${paper.id}/unlock`, { cookie: student })).json()) as { locked: boolean };
+  assert.equal(unlocked.locked, false);
+  // Unlocking again costs nothing more.
+  await api("POST", `practice/papers/${paper.id}/unlock`, { cookie: student });
+  assert.equal(((await (await api("GET", "points", { cookie: student })).json()) as { balance: number }).balance, 30);
+  assert.equal((await api("POST", `practice/papers/${paper.id}/start`, { cookie: student })).status, 200);
+});
+
+test("games are scored on the server: answers stay hidden, too-fast finishes fail, and rewards are capped", async () => {
+  const { GAME_PLAY_COST, EARN } = await import("../lib/shop");
+  const userId = addLevelStudent("Primary 4");
+  const student = cookieFor(userId);
+  assert.equal((await api("POST", "games/number-sprint/start", { cookie: student })).status, 400, "a round costs points without a pass");
+  givePoints(userId, 100);
+  const res = await api("POST", "games/number-sprint/start", { cookie: student });
+  const round = (await res.json()) as { id: string; prompts: Array<{ id: string; prompt: string }>; seconds: number };
+  assert.equal(round.seconds, 60);
+  assert.ok(round.prompts.length >= 30);
+  assert.ok(!JSON.stringify(round).includes("answer"), "the answers stay on the server");
+  assert.equal(((await (await api("GET", "points", { cookie: student })).json()) as { balance: number }).balance, 100 - GAME_PLAY_COST);
+
+  // Work out the sums the way a student would.
+  const solve = (p: string) => Function(`return ${p.replace("×", "*").replace("÷", "/").replace("−", "-").replace(/(\d+)% of (\d+)/, "$1*$2/100").replace(/(\d+)²/, "$1*$1")}`)() as number;
+  const all = Object.fromEntries(round.prompts.map((p) => [p.id, String(solve(p.prompt))]));
+  assert.equal((await api("POST", `games/rounds/${round.id}/finish`, { cookie: student, json: { answers: all } })).status, 400, "60 answers in no time is too fast");
+
+  // Pretend the round started 40 seconds ago and the student got 10 right.
+  db().prepare("UPDATE practice_sessions SET started_at = ? WHERE id = ?").run(Date.now() - 40_000, round.id);
+  const ten = Object.fromEntries(round.prompts.slice(0, 10).map((p) => [p.id, all[p.id]]));
+  const result = (await (await api("POST", `games/rounds/${round.id}/finish`, { cookie: student, json: { answers: { ...ten, [round.prompts[10].id]: "-99999" } } })).json()) as {
+    score: number; correct: number; total: number; points: number;
+  };
+  assert.deepEqual([result.score, result.correct, result.total, result.points], [50, 10, 11, 10]);
+  assert.equal((await api("POST", `games/rounds/${round.id}/finish`, { cookie: student, json: { answers: ten } })).status, 400, "a round finishes once");
+
+  // A pass makes rounds free; the daily cap on game points still holds.
+  await api("POST", "shop/game-pass/buy", { cookie: student });
+  let earned = result.points;
+  for (let i = 0; i < 3; i++) {
+    const r = (await (await api("POST", "games/number-sprint/start", { cookie: student })).json()) as { id: string; prompts: Array<{ id: string; prompt: string }> };
+    db().prepare("UPDATE practice_sessions SET started_at = ? WHERE id = ?").run(Date.now() - 50_000, r.id);
+    const answers = Object.fromEntries(r.prompts.slice(0, 20).map((p) => [p.id, String(solve(p.prompt))]));
+    earned += ((await (await api("POST", `games/rounds/${r.id}/finish`, { cookie: student, json: { answers } })).json()) as { points: number }).points;
+  }
+  assert.equal(earned, EARN.gamesDailyCap);
+  const state = (await (await api("GET", "games", { cookie: student })).json()) as { games: Array<{ id: string; best: number | null; plays: number }>; passUntil: number | null };
+  assert.ok(state.passUntil);
+  assert.deepEqual(state.games.find((g) => g.id === "number-sprint")!.plays, 4);
+  // Game rounds never show up as practice sessions.
+  assert.equal((await api("GET", `practice/sessions/${round.id}`, { cookie: student })).status, 404);
+});
+
+test("Recall Rush and Match Up use the student's flashcards", async () => {
+  const userId = addLevelStudent("Primary 4");
+  const student = cookieFor(userId);
+  givePoints(userId, 50);
+  assert.equal((await api("POST", "games/match-up/start", { cookie: student })).status, 400, "no flashcards yet");
+  const cards = ["cell", "atom", "organ", "tissue", "gene", "virus", "enzyme"].map((w) => ({ front: `What is a ${w}?`, back: `Meaning of ${w}` }));
+  saveItem(userId, "study", { id: newId("set"), title: "Biology", subject: "Science", kind: "flashcards", cards } as never);
+  const rush = (await (await api("POST", "games/recall-rush/start", { cookie: student })).json()) as { prompts: Array<{ choices: string[] }>; source: string };
+  assert.equal(rush.prompts.length, 7);
+  assert.ok(rush.prompts.every((p) => p.choices.length === 4));
+  assert.equal(rush.source, "your flashcards");
+  const match = (await (await api("POST", "games/match-up/start", { cookie: student })).json()) as { id: string; prompts: Array<{ id: string; prompt: string }>; matches: Array<{ id: string; text: string }> };
+  assert.equal(match.prompts.length, 6);
+  assert.equal(match.matches.length, 6);
+  db().prepare("UPDATE practice_sessions SET started_at = ? WHERE id = ?").run(Date.now() - 30_000, match.id);
+  const answers = Object.fromEntries(match.prompts.map((p) => [p.id, match.matches.find((m) => m.text === `Meaning of ${/a (\w+)\?/.exec(p.prompt)![1]}`)!.id]));
+  const result = (await (await api("POST", `games/rounds/${match.id}/finish`, { cookie: student, json: { answers } })).json()) as { correct: number; score: number };
+  assert.equal(result.correct, 6);
+  assert.equal(result.score, 60 + 20, "all six, with 60 seconds left: a 20-point time bonus");
+});
