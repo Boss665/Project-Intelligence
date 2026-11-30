@@ -308,9 +308,13 @@ export const undoQuestionUpload = (id: string) => call<{ removed: number; kept: 
 /** Where the browser downloads the question bank CSV template from. */
 export const QUESTION_TEMPLATE_URL = "/api/admin/question-template.csv";
 
-export function uploadQuestions(input: { file: File; subject: string; level: string }) {
+/** Where an uploaded paper's page image is shown from. */
+export const questionPageUrl = (uploadId: string, page: number) => `/api/admin/question-uploads/${uploadId}/pages/${page}`;
+
+/** One file, or several photos of a paper's pages in order. */
+export function uploadQuestions(input: { files: File[]; subject: string; level: string }) {
   const form = new FormData();
-  form.set("file", input.file);
+  for (const file of input.files) form.append("file", file);
   form.set("subject", input.subject);
   form.set("level", input.level);
   return call<QuestionUpload>("POST", "/admin/question-uploads", form);

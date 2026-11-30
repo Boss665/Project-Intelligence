@@ -473,6 +473,7 @@ const getTiers: Handler = ({ user }) => {
   return {
     ...settings,
     tiers: settings.tiers.map((t) => ({ ...t, modelId: "", maxReplyTokens: "", inputPricePerM: "", outputPricePerM: "" })),
+    visionModelId: "",
   };
 };
 
@@ -898,14 +899,32 @@ const bankCoverage: Handler = ({ url }) =>
 
 const listBankUploads: Handler = () => bank.listUploads();
 
+/** One file, or several photos of a paper's pages (in the order chosen). */
 const uploadQuestions: Handler = async ({ request, user }) => {
   const form = await request.formData();
-  const file = await upload(form, "file", QUESTION_FILE_TYPES, "Use a PDF, Word (.docx), text, CSV or JSON file.");
-  if (!file) throw new HttpError(400, "Choose a file first.");
-  return bank.importUpload(user, file, text(form.get("subject"), 60), text(form.get("level"), 60));
+  const wrong = "Use a PDF, Word (.docx), text, CSV, JSON or photo (PNG, JPG, WebP) file.";
+  const files = [];
+  for (const entry of form.getAll("file")) {
+    const one = new FormData();
+    one.set("file", entry);
+    const file = await upload(one, "file", QUESTION_FILE_TYPES, wrong);
+    if (file) files.push(file);
+  }
+  return bank.importUpload(user, files, text(form.get("subject"), 60), text(form.get("level"), 60));
 };
 
 const undoBankUpload: Handler = ({ params }) => bank.undoUpload(params.id);
+
+/** A page image from a scanned paper or photo upload, to check questions against. */
+const bankPage: Handler = async ({ params }) => {
+  const page = bank.pageImage(params.id, Number(params.page));
+  const bytes = await readFile(page.path).catch(() => {
+    throw new HttpError(404, "Page not found.");
+  });
+  return new Response(new Uint8Array(bytes), {
+    headers: { "content-type": page.type, "x-content-type-options": "nosniff", "cache-control": "private, max-age=3600" },
+  });
+};
 
 const bankTemplate: Handler = () =>
   new Response(bank.CSV_TEMPLATE, {
@@ -1210,7 +1229,11 @@ const putTiers: Handler = async ({ request }) => {
       usageMultiplier: multiplier(next.usageMultiplier, old.usageMultiplier),
     };
   });
-  const settings: TierSettings = { tiers, defaultTier: oneOf(input.defaultTier, TIER_IDS, "Unknown default tier.") };
+  const settings: TierSettings = {
+    tiers,
+    defaultTier: oneOf(input.defaultTier, TIER_IDS, "Unknown default tier."),
+    visionModelId: text(input.visionModelId, 200),
+  };
   setSetting("tiers", settings);
   return settings;
 };
@@ -1764,6 +1787,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/admin/question-uploads", "admin", listBankUploads],
   ["POST", "/admin/question-uploads", "admin", uploadQuestions],
   ["DELETE", "/admin/question-uploads/:id", "admin", undoBankUpload],
+  ["GET", "/admin/question-uploads/:id/pages/:page", "admin", bankPage],
   ["GET", "/admin/question-template.csv", "admin", bankTemplate],
   ["GET", "/admin/usage", "admin", getUsage],
   ["GET", "/admin/spend", "admin", getSpend],

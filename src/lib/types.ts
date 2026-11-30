@@ -41,6 +41,11 @@ export interface Tier {
 export interface TierSettings {
   tiers: Tier[];
   defaultTier: TierId;
+  /**
+   * The model that reads scanned papers and photos for the question bank.
+   * It must accept images. Empty: the Pro tier's model.
+   */
+  visionModelId?: string;
 }
 
 export interface Plan {
@@ -277,6 +282,10 @@ export interface BankQuestion extends WorksheetQuestion {
   uploadId: string;
   status: BankStatus;
   createdAt: number;
+  /** For a question read from page images: the page it starts on (1 = first). */
+  page?: number;
+  /** The AI couldn't read all of it clearly, so check it against the page. */
+  unclear?: boolean;
 }
 
 export interface QuestionUpload {
@@ -291,6 +300,8 @@ export interface QuestionUpload {
   problems: string[];
   /** Questions from this file still waiting for review. */
   pending: number;
+  /** Page images kept for checking questions read from a scan or photos; 0 for text files. */
+  pages: number;
   createdAt: number;
 }
 

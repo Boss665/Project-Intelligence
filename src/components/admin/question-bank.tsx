@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, FileUp, Plus, Trash2, Undo2, X } from "lucide-react";
+import { Check, Eye, FileUp, Plus, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { useRef, useState, type DragEvent, type FormEvent } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, CardTitle, EmptyState, ErrorNote, List, ListRow, LoadingRows, Page, PageHeader, Section, StatusNote, Tag } from "@/components/ui/core";
@@ -17,13 +17,14 @@ import {
   keys,
   listBankQuestions,
   listQuestionUploads,
+  questionPageUrl,
   reviewBankQuestions,
   undoQuestionUpload,
   uploadQuestions,
   type BankFilter,
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { MAX_QUESTIONS_PER_UPLOAD, MAX_UPLOAD_MB, QUESTION_FILE_TYPES, SUBJECTS } from "@/lib/config";
+import { MAX_QUESTIONS_PER_UPLOAD, MAX_SCAN_PAGES, MAX_UPLOAD_MB, QUESTION_FILE_TYPES, SUBJECTS } from "@/lib/config";
 import type { BankQuestion, Difficulty, QuestionType, QuestionUpload } from "@/lib/types";
 import { TYPE_LABEL } from "@/lib/worksheet";
 
@@ -34,6 +35,29 @@ const DIFFICULTY: ReadonlyArray<{ value: "1" | "2" | "3"; label: string }> = [
 ];
 const DIFFICULTY_LABEL: Record<Difficulty, string> = { 1: "Easy", 2: "Medium", 3: "Hard" };
 const TYPES = Object.keys(TYPE_LABEL) as QuestionType[];
+
+const isPhoto = (file: File) => /\.(png|jpe?g|webp)$/i.test(file.name);
+
+/**
+ * Phone photos are often 3–8 MB. Shrinks one to at most 2000 px on its long
+ * side as a JPEG, which is still sharp enough to read, so several pages fit
+ * in one upload. Returns the original if it's already small or can't be read.
+ */
+async function shrinkPhoto(file: File): Promise<File> {
+  if (file.size < 1_000_000) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    return blob ? new File([blob], file.name.replace(/\.\w+$/, ".jpg"), { type: "image/jpeg" }) : file;
+  } catch {
+    return file;
+  }
+}
 
 function formatDate(ms: number) {
   return new Date(ms).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -77,12 +101,29 @@ function UploadCard({ subject, level, onDone }: { subject: string; level: string
   const [status, setStatus] = useState<{ text: string; bad?: boolean }>({ text: "" });
   const { data: uploads, error } = useSWR(keys.questionUploads, listQuestionUploads);
 
-  async function send(file: File | undefined) {
-    if (!file || busy) return;
+  async function send(list: FileList | null | undefined) {
+    const chosen = [...(list ?? [])];
+    if (chosen.length === 0 || busy) return;
+    if (chosen.length > 1 && !chosen.every(isPhoto)) {
+      setStatus({ text: "Upload one file at a time, or several photos of one paper's pages.", bad: true });
+      return;
+    }
+    if (chosen.length > MAX_SCAN_PAGES) {
+      setStatus({ text: `Upload up to ${MAX_SCAN_PAGES} photos at a time.`, bad: true });
+      return;
+    }
     setBusy(true);
-    setStatus({ text: /\.(csv|json)$/i.test(file.name) ? `Reading ${file.name}…` : `The AI is reading ${file.name}. A long paper can take a minute…` });
+    const first = chosen[0];
+    setStatus({
+      text: /\.(csv|json)$/i.test(first.name)
+        ? `Reading ${first.name}…`
+        : chosen.length > 1
+          ? `The AI is reading ${chosen.length} pages. This can take a minute or two…`
+          : `The AI is reading ${first.name}. A long or scanned paper can take a minute or two…`,
+    });
     try {
-      const done = await uploadQuestions({ file, subject, level });
+      const files = await Promise.all(chosen.map((f) => (isPhoto(f) ? shrinkPhoto(f) : f)));
+      const done = await uploadQuestions({ files, subject, level });
       setStatus(
         done.found
           ? { text: `Found ${done.found} question${done.found === 1 ? "" : "s"} in ${done.fileName}. Check them in the review queue below.` }
@@ -100,7 +141,7 @@ function UploadCard({ subject, level, onDone }: { subject: string; level: string
   function drop(event: DragEvent) {
     event.preventDefault();
     setDragging(false);
-    void send(event.dataTransfer.files[0]);
+    void send(event.dataTransfer.files);
   }
 
   async function undo(upload: QuestionUpload) {
@@ -114,7 +155,8 @@ function UploadCard({ subject, level, onDone }: { subject: string; level: string
       <CardTitle
         description={
           <>
-            A past paper or worksheet (PDF, Word or text) is read by the AI and split into questions. A CSV or JSON list is added as it is:{" "}
+            A past paper or worksheet (PDF, Word or text, typed or scanned) is read by the AI and split into questions. For a paper on paper, choose
+            photos of all its pages at once, in order. A CSV or JSON list is added as it is:{" "}
             <a className="text-accent-ink underline underline-offset-2" href={QUESTION_TEMPLATE_URL}>
               download the CSV template
             </a>
@@ -149,10 +191,11 @@ function UploadCard({ subject, level, onDone }: { subject: string; level: string
           accept={QUESTION_FILE_TYPES}
           className="sr-only"
           aria-label="Question file"
-          onChange={(e) => void send(e.target.files?.[0])}
+          multiple
+          onChange={(e) => void send(e.target.files)}
         />
         <span className="text-xs text-muted">
-          PDF, DOCX, TXT, CSV or JSON, up to {MAX_UPLOAD_MB} MB and {MAX_QUESTIONS_PER_UPLOAD} questions
+          PDF, DOCX, TXT, CSV, JSON or photos (up to {MAX_SCAN_PAGES} pages), {MAX_UPLOAD_MB} MB in all, {MAX_QUESTIONS_PER_UPLOAD} questions
         </span>
       </div>
       <StatusNote tone={status.bad ? "bad" : "good"}>{status.text}</StatusNote>
@@ -241,6 +284,7 @@ function ReviewCard({ question, onChange }: { question: BankQuestion; onChange: 
   const [marks, setMarks] = useState(String(question.marks));
   const [answer, setAnswer] = useState(question.answer);
   const [busy, setBusy] = useState(false);
+  const [showPage, setShowPage] = useState(false);
 
   async function decide(approve: boolean) {
     setBusy(true);
@@ -260,8 +304,27 @@ function ReviewCard({ question, onChange }: { question: BankQuestion; onChange: 
     <Card className="gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <Tag>{TYPE_LABEL[question.type]}</Tag>
-        <Tag tone="info">{question.source === "upload" ? "From a file" : question.source === "ai" ? "AI-written" : "Typed in"}</Tag>
+        <Tag tone="info">
+          {question.page ? `Scan · page ${question.page}` : question.source === "upload" ? "From a file" : question.source === "ai" ? "AI-written" : "Typed in"}
+        </Tag>
+        {question.unclear && (
+          <Tag tone="warn">
+            <TriangleAlert size={13} className="mr-1" aria-hidden="true" /> Hard to read
+          </Tag>
+        )}
+        {question.page && question.uploadId && (
+          <Button size="sm" variant="quiet" className="ml-auto" aria-expanded={showPage} onClick={() => setShowPage((v) => !v)}>
+            <Eye size={15} aria-hidden="true" /> {showPage ? "Hide page" : "Compare with page"}
+          </Button>
+        )}
       </div>
+      {question.unclear && <p className="text-[13px] text-warn-ink">The AI couldn&apos;t read part of this clearly. Check it against the page before approving.</p>}
+      {showPage && question.page && (
+        <a href={questionPageUrl(question.uploadId, question.page)} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-xl border border-line bg-canvas">
+          {/* eslint-disable-next-line @next/next/no-img-element -- an admin-only image from the API, not a static asset */}
+          <img src={questionPageUrl(question.uploadId, question.page)} alt={`Page ${question.page} of the uploaded paper`} loading="lazy" className="max-h-[520px] w-full object-contain" />
+        </a>
+      )}
       <QuestionBody question={question} />
       <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_auto_minmax(0,90px)]">
         <Field label="Topic">

@@ -951,3 +951,191 @@ test("the CSV reader handles quotes, commas and line breaks inside cells", async
   const { parseCsv } = await import("./question-bank");
   assert.deepEqual(parseCsv('a,b\r\n"x, y","say ""hi""\nthere"\n\n'), [["a", "b"], ["x, y", 'say "hi"\nthere']]);
 });
+
+/* ---------- reading scanned papers and photos ---------- */
+
+/** A separate admin account, so these uploads don't run into the earlier tests' upload rate limit. */
+function newAdminCookie() {
+  const id = newId("u");
+  db()
+    .prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Admin', ?, 'x', 'admin', 'active', ?)")
+    .run(id, `${id}@test.sg`, Date.now());
+  return cookieFor(id);
+}
+
+/** A PDF whose pages are only pictures of text, like a scanned paper. */
+async function scannedPdf(pages: number) {
+  const { createCanvas } = await import("@napi-rs/canvas");
+  const { default: PDFDocument } = await import("pdfkit");
+  const canvas = createCanvas(600, 200);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, 600, 200);
+  ctx.fillStyle = "black";
+  ctx.font = "28px sans-serif";
+  ctx.fillText("What is 7 x 8?", 30, 80);
+  const png = canvas.toBuffer("image/png");
+  const doc = new PDFDocument({ autoFirstPage: false });
+  const chunks: Buffer[] = [];
+  doc.on("data", (c: Buffer) => chunks.push(c));
+  const ended = new Promise((resolve) => doc.on("end", resolve));
+  for (let i = 0; i < pages; i++) {
+    doc.addPage();
+    doc.image(png, 50, 50, { width: 400 });
+  }
+  doc.end();
+  await ended;
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+type SentPart = { type: string; text?: string; image_url?: { url: string } };
+
+/** A stand-in AI that records each request and answers with `reply(call)` (or an error status). */
+async function fakeVisionGateway(reply: (call: number) => unknown, status = 200) {
+  const requests: Array<{ model: string; messages: Array<{ role: string; content: string | SentPart[] }> }> = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      requests.push(JSON.parse(raw));
+      res.statusCode = status;
+      res.setHeader("content-type", "application/json");
+      res.end(status === 200 ? JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply(requests.length)) } }] }) : '{"error":"images not supported"}');
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  setSetting("gateway", { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, keyEnc: encrypt("test-key"), keyLast4: "-key", autoFailover: false });
+  const tiers = getSetting<{ tiers: Array<{ modelId: string }>; visionModelId?: string }>("tiers");
+  tiers.tiers.forEach((t) => (t.modelId = "text-model"));
+  tiers.visionModelId = "vision-model";
+  setSetting("tiers", tiers);
+  /** The image parts of each request. */
+  const images = () => requests.map((r) => r.messages.flatMap((m) => (Array.isArray(m.content) ? m.content.filter((p) => p.type === "image_url") : [])));
+  return {
+    requests,
+    images,
+    close: () => {
+      server.close();
+      setSetting("gateway", { url: "", keyEnc: null, keyLast4: null, autoFailover: true });
+    },
+  };
+}
+
+test("page batches share a page, so a question over two pages is seen whole", async () => {
+  const { pageBatches } = await import("./question-bank");
+  assert.deepEqual(pageBatches(1), [0]);
+  assert.deepEqual(pageBatches(4), [0]);
+  assert.deepEqual(pageBatches(5), [0, 3]);
+  assert.deepEqual(pageBatches(8), [0, 3, 6]);
+});
+
+test("a scanned PDF is read from page images by the vision model, a few pages at a time", async () => {
+  const q = (text: string, page: number, extra: object = {}) => ({ topic: "Multiplication", difficulty: 1, type: "short", text, marks: 1, page, ...extra });
+  // Five pages: two batches (pages 1–4 and 4–5). Page 4 is in both, and its question must only be added once.
+  const gateway = await fakeVisionGateway((call) =>
+    call === 1
+      ? { questions: [q("What is 7 x 8?", 1), q("What is 6 x 9?", 4, { unclear: true })] }
+      : { questions: [q("What is 6 x 9?", 1), q("What is 12 x 12?", 2)] }
+  );
+  const cookie = newAdminCookie();
+  try {
+    const form = new FormData();
+    form.set("file", new File([await scannedPdf(5)], "scan.pdf"));
+    form.set("subject", "Mathematics");
+    form.set("level", "Primary 4");
+    const res = await api("POST", "admin/question-uploads", { cookie, form });
+    assert.equal(res.status, 200);
+    const upload = (await res.json()) as { id: string; found: number; pages: number };
+    assert.equal(upload.found, 3);
+    assert.equal(upload.pages, 5);
+
+    assert.equal(gateway.requests.length, 2);
+    assert.ok(gateway.requests.every((r) => r.model === "vision-model"), "the vision model reads the pages");
+    assert.deepEqual(gateway.images().map((parts) => parts.length), [4, 2]);
+    assert.ok(gateway.images()[0][0].image_url!.url.startsWith("data:image/png;base64,"));
+
+    const questions = (await (await api("GET", `admin/questions?upload=${upload.id}`, { cookie })).json()) as Array<{ text: string; page?: number; unclear?: boolean }>;
+    const byText = Object.fromEntries(questions.map((x) => [x.text, x]));
+    assert.equal(byText["What is 7 x 8?"].page, 1);
+    assert.equal(byText["What is 6 x 9?"].page, 4);
+    assert.equal(byText["What is 6 x 9?"].unclear, true);
+    assert.equal(byText["What is 12 x 12?"].page, 5, "page numbers count from the start of the paper, not the batch");
+
+    // The page images are kept to check against, and go when the upload is undone.
+    const page = await api("GET", `admin/question-uploads/${upload.id}/pages/4`, { cookie });
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get("content-type"), "image/png");
+    assert.equal((await api("GET", `admin/question-uploads/${upload.id}/pages/9`, { cookie })).status, 404);
+    await api("DELETE", `admin/question-uploads/${upload.id}`, { cookie });
+    assert.equal((await api("GET", `admin/question-uploads/${upload.id}/pages/4`, { cookie })).status, 404);
+  } finally {
+    gateway.close();
+  }
+});
+
+test("several photos are read as the pages of one paper", async () => {
+  const gateway = await fakeVisionGateway(() => ({ questions: [{ topic: "Plants", type: "open", text: "Why do leaves need light?", marks: 2, page: 2 }] }));
+  try {
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array([0xff, 0xd8, 0xff])], "page1.jpg"));
+    form.append("file", new File([new Uint8Array([0xff, 0xd8, 0xff])], "page2.jpg"));
+    form.set("subject", "Science");
+    form.set("level", "Primary 5");
+    const upload = (await (await api("POST", "admin/question-uploads", { cookie: newAdminCookie(), form })).json()) as { fileName: string; found: number; pages: number };
+    assert.equal(upload.fileName, "page1.jpg + 1 more");
+    assert.equal(upload.found, 1);
+    assert.equal(upload.pages, 2);
+    assert.ok(gateway.images()[0].every((p) => p.image_url!.url.startsWith("data:image/jpeg;base64,")));
+
+    // A photo can't be mixed with another kind of file.
+    const mixed = new FormData();
+    mixed.append("file", new File(["x"], "page1.jpg"));
+    mixed.append("file", new File(["x"], "notes.txt"));
+    mixed.set("subject", "Science");
+    mixed.set("level", "Primary 5");
+    assert.equal((await api("POST", "admin/question-uploads", { cookie: newAdminCookie(), form: mixed })).status, 400);
+  } finally {
+    gateway.close();
+  }
+});
+
+test("a model that can't read images leaves a failed upload that says so", async () => {
+  const gateway = await fakeVisionGateway(() => ({}), 400);
+  try {
+    const form = new FormData();
+    form.set("file", new File([new Uint8Array([0x89, 0x50])], "photo.png"));
+    form.set("subject", "Mathematics");
+    form.set("level", "Primary 5");
+    const upload = (await (await api("POST", "admin/question-uploads", { cookie: newAdminCookie(), form })).json()) as { status: string; problems: string[]; pages: number };
+    assert.equal(upload.status, "failed");
+    assert.match(upload.problems[0], /can read images/);
+    assert.equal(upload.pages, 0, "no page images are kept for a failed upload");
+  } finally {
+    gateway.close();
+  }
+});
+
+test("a typed PDF is still read as text, without images", async () => {
+  const { default: PDFDocument } = await import("pdfkit");
+  const doc = new PDFDocument();
+  const chunks: Buffer[] = [];
+  doc.on("data", (c: Buffer) => chunks.push(c));
+  const ended = new Promise((resolve) => doc.on("end", resolve));
+  doc.text("1. A shop sells 24 pens in a box. How many pens are in 15 boxes? Show your working clearly in the space below. ".repeat(4));
+  doc.end();
+  await ended;
+  const gateway = await fakeVisionGateway(() => ({ questions: [{ topic: "Multiplication", type: "structured", text: "A shop sells 24 pens in a box. How many pens are in 15 boxes?", marks: 2 }] }));
+  try {
+    const form = new FormData();
+    form.set("file", new File([Buffer.concat(chunks)], "typed.pdf"));
+    form.set("subject", "Mathematics");
+    form.set("level", "Primary 4");
+    const upload = (await (await api("POST", "admin/question-uploads", { cookie: newAdminCookie(), form })).json()) as { found: number; pages: number };
+    assert.equal(upload.found, 1);
+    assert.equal(upload.pages, 0);
+    assert.equal(gateway.requests[0].model, "text-model");
+    assert.deepEqual(gateway.images(), [[]]);
+  } finally {
+    gateway.close();
+  }
+});

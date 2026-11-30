@@ -137,6 +137,18 @@ function TiersForm({ initial, initialPlans }: { initial: TierSettings; initialPl
         </Card>
       ))}
 
+      <Card>
+        <div className="flex flex-col gap-0.5">
+          <h2 className="font-display text-lg font-semibold">Reading scanned papers</h2>
+          <span className="text-[13px] text-muted">
+            Scanned PDFs and photos uploaded to the question bank are read by a model that can see images. Usage counts against the admin&apos;s own plan.
+          </span>
+        </div>
+        <Field label="Vision model ID" hint={`Must accept images. Leave empty to use the Pro tier's model${settings.tiers.find((t) => t.id === "pro")?.modelId ? ` (${settings.tiers.find((t) => t.id === "pro")?.modelId})` : ""}.`}>
+          <Input value={settings.visionModelId ?? ""} onChange={(e) => setSettings((s) => ({ ...s, visionModelId: e.target.value }))} placeholder="model-id" />
+        </Field>
+      </Card>
+
       <div className="flex flex-wrap items-center justify-end gap-3">
         <StatusNote>{dirty ? "Unsaved changes" : ""}</StatusNote>
         <Button

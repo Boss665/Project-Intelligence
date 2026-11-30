@@ -7,18 +7,33 @@
  * wait in review until the admin approves them, so students never see a
  * question nobody has checked.
  */
-import { MAX_QUESTIONS_PER_UPLOAD, QUESTION_FILE_TYPES } from "@/lib/config";
+import { rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { MAX_QUESTIONS_PER_UPLOAD, MAX_SCAN_PAGES, QUESTION_FILE_TYPES, QUESTION_IMAGE_TYPES } from "@/lib/config";
 import { primaryTopics } from "@/lib/syllabus-primary";
 import type { BankCoverage, BankQuestion, BankSource, BankStatus, Difficulty, QuestionType, QuestionUpload } from "@/lib/types";
 import { cleanQuestion } from "@/lib/worksheet";
 import { generate, parseJsonReply } from "./ai";
 import { HttpError, type UserRow } from "./auth";
 import { newId } from "./crypto";
-import { db } from "./db";
-import { extractText } from "./extract";
+import { db, FILES_DIR } from "./db";
+import { extractText, readPdf, renderPdfPages } from "./extract";
 
 /** How much of an uploaded paper's text the AI reads, in characters. */
 const MAX_PAPER_CHARS = 30_000;
+/**
+ * A PDF with less text than this per page is taken to be a scan (pictures
+ * of pages), and is read from page images instead.
+ */
+const SCAN_TEXT_PER_PAGE = 200;
+/** Page images sent to the AI at a time. Batches share one page, so a question across two pages is seen whole. */
+const PAGES_PER_BATCH = 4;
+/** Room for a whole paper's questions in one reply. */
+const READ_REPLY_TOKENS = 8000;
+
+const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
+
+type PageImage = { type: string; bytes: Uint8Array };
 
 interface QuestionRow {
   id: string;
@@ -43,12 +58,16 @@ interface UploadRow {
   status: string;
   found: number;
   problems: string;
+  page_files: string;
   created_at: number;
   pending: number;
 }
 
 /** What a question needs before it goes in the bank: a cleaned question plus its topic, difficulty and answer. */
-export type QuestionDraft = Pick<BankQuestion, "type" | "text" | "options" | "parts" | "marks" | "topic" | "difficulty" | "answer" | "explanation">;
+export type QuestionDraft = Pick<
+  BankQuestion,
+  "type" | "text" | "options" | "parts" | "marks" | "topic" | "difficulty" | "answer" | "explanation" | "page" | "unclear"
+>;
 
 function str(value: unknown, max: number) {
   return typeof value === "string" ? value.trim().slice(0, max) : typeof value === "number" ? String(value) : "";
@@ -85,6 +104,8 @@ export function cleanDraft(raw: unknown, fallbackTopic = ""): QuestionDraft | st
     difficulty: difficultyOf(r.difficulty),
     answer: str(r.answer, 4000),
     explanation: str(r.explanation, 4000),
+    ...(Number.isInteger(r.page) && (r.page as number) > 0 ? { page: r.page as number } : {}),
+    ...(r.unclear === true ? { unclear: true } : {}),
   };
 }
 
@@ -107,12 +128,23 @@ function toQuestion(row: QuestionRow): BankQuestion {
     uploadId: row.upload_id,
     status: row.status as BankStatus,
     createdAt: row.created_at,
+    ...(data.page ? { page: data.page } : {}),
+    ...(data.unclear ? { unclear: true } : {}),
   };
 }
 
 function dataOf(draft: QuestionDraft) {
-  const { text, options, parts, marks, answer, explanation } = draft;
-  return JSON.stringify({ text, ...(options ? { options } : {}), ...(parts ? { parts } : {}), marks, answer, explanation });
+  const { text, options, parts, marks, answer, explanation, page, unclear } = draft;
+  return JSON.stringify({
+    text,
+    ...(options ? { options } : {}),
+    ...(parts ? { parts } : {}),
+    marks,
+    answer,
+    explanation,
+    ...(page ? { page } : {}),
+    ...(unclear ? { unclear } : {}),
+  });
 }
 
 /** Adds questions to the bank in one go. */
@@ -205,54 +237,184 @@ export function jsonQuestions(text: string): unknown[] {
   return items;
 }
 
-/** Asks the AI to split a paper's text into separate, tagged questions. */
-async function readPaperWithAI(user: UserRow, paper: string, subject: string, level: string) {
+/** What the AI is told about each question it copies out, for text and page images alike. */
+function readingInstructions(subject: string, level: string, extra = "") {
   const topics = primaryTopics(level, subject);
+  return (
+    "OUTPUT FORMAT\nThe input is a school paper or question list. Copy out every question in it, as written; don't invent new ones. " +
+    "Keep a question with its parts together. Describe any diagram, table or picture in words inside the question.\n" +
+    extra +
+    "For each question give: topic (a short syllabus topic name" +
+    (topics ? `, using these topics where one fits: ${topics}` : "") +
+    "), difficulty (1 easy, 2 medium, 3 hard for this level), type (mcq = options to pick from; short = a one-line answer; " +
+    "structured = working or several parts; open = answered in sentences), marks (as printed, or your best estimate), " +
+    'answer (only if the paper gives the answer or mark scheme, otherwise "") and explanation ("" unless the paper has one).\n' +
+    'Reply with only JSON, no other text: {"questions": [{"topic": "...", "difficulty": 2, "type": "mcq", "text": "...", ' +
+    '"options": ["mcq only"], "parts": ["structured only"], "marks": 2, "answer": "", "explanation": ""' +
+    (extra ? ', "page": 1, "unclear": false' : "") +
+    "}]}. Don't number the questions, options or parts."
+  );
+}
+
+async function askForQuestions(user: UserRow, subject: string, level: string, instructions: string, text: string, images?: PageImage[]) {
   const reply = await generate(user, {
     mode: "worksheets",
     subject,
     level,
-    instructions:
-      "OUTPUT FORMAT\nThe text below is a school paper or question list. Copy out every question in it, as written; don't invent new ones. " +
-      "Keep a question with its parts together. Describe any diagram, table or picture in words inside the question.\n" +
-      "For each question give: topic (a short syllabus topic name" +
-      (topics ? `, using these topics where one fits: ${topics}` : "") +
-      "), difficulty (1 easy, 2 medium, 3 hard for this level), type (mcq = options to pick from; short = a one-line answer; " +
-      "structured = working or several parts; open = answered in sentences), marks (as printed, or your best estimate), " +
-      "answer (only if the text gives the answer or mark scheme, otherwise \"\") and explanation (\"\" unless the text has one).\n" +
-      'Reply with only JSON, no other text: {"questions": [{"topic": "...", "difficulty": 2, "type": "mcq", "text": "...", ' +
-      '"options": ["mcq only"], "parts": ["structured only"], "marks": 2, "answer": "", "explanation": ""}]}. ' +
-      "Don't number the questions, options or parts.",
-    messages: [{ role: "user", text: paper.slice(0, MAX_PAPER_CHARS) }],
+    instructions,
+    maxReplyTokens: READ_REPLY_TOKENS,
+    messages: [{ role: "user", text }],
+    images,
   });
   const parsed = parseJsonReply<{ questions?: unknown }>(reply);
   return Array.isArray(parsed.questions) ? parsed.questions : [];
 }
 
+/** Asks the AI to split a paper's text into separate, tagged questions. */
+function readPaperWithAI(user: UserRow, paper: string, subject: string, level: string) {
+  return askForQuestions(user, subject, level, readingInstructions(subject, level), paper.slice(0, MAX_PAPER_CHARS));
+}
+
+/** First pages of each batch: 4 pages at a time, each batch starting on the last page of the one before. */
+export function pageBatches(pages: number, size = PAGES_PER_BATCH) {
+  const starts: number[] = [];
+  for (let start = 0; start < pages; start += size - 1) {
+    starts.push(start);
+    if (start + size >= pages) break;
+  }
+  return starts;
+}
+
+/** A question's first words, to spot the same question read twice from the page two batches share. */
+function sameQuestionKey(text: string) {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 80);
+}
+
+/**
+ * Reads questions from page images (a scanned PDF or photos) with the
+ * vision model, a few pages at a time. Returns the questions, with their
+ * page numbers, and a note for each batch that failed.
+ */
+async function readPagesWithAI(user: UserRow, pages: PageImage[], subject: string, level: string) {
+  const raws: unknown[] = [];
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  const extra =
+    "The input is photos or scans of the paper's pages, in order. Read the questions from the images. " +
+    "Skip a question whose start is not on these pages, and one cut off at the end of the last page: the pages before and after are read separately. " +
+    "Give page: the number of the page it starts on, counting the first image as 1. " +
+    "Set unclear: true if any part was hard to read (blurred, cut off, handwriting) so a person checks it.\n";
+  for (const start of pageBatches(pages.length)) {
+    const batch = pages.slice(start, start + PAGES_PER_BATCH);
+    const label = batch.length === 1 ? `Page ${start + 1}` : `Pages ${start + 1}–${start + batch.length}`;
+    try {
+      const found = await askForQuestions(user, subject, level, readingInstructions(subject, level, extra), `${label} of ${pages.length}.`, batch);
+      for (const raw of found) {
+        const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+        const key = sameQuestionKey(str(r.text ?? r.question, 4000));
+        if (key && seen.has(key)) continue;
+        if (key) seen.add(key);
+        const page = Math.round(Number(r.page));
+        raws.push({ ...r, page: page >= 1 && page <= batch.length ? start + page : start + 1 });
+      }
+    } catch (error) {
+      problems.push(`${label} couldn't be read: ${error instanceof HttpError ? error.message : "the AI didn't answer."}`);
+    }
+  }
+  return { raws, problems };
+}
+
+/** Where an upload's page image is kept. */
+function pagePath(file: string) {
+  return path.join(FILES_DIR, path.basename(file));
+}
+
+async function removePages(files: string[]) {
+  await Promise.all(files.map((f) => rm(pagePath(f), { force: true })));
+}
+
+/** One uploaded page image, for checking a question against what was on the paper. */
+export function pageImage(uploadId: string, page: number) {
+  const row = db().prepare("SELECT page_files FROM question_uploads WHERE id = ?").get(uploadId) as { page_files: string } | undefined;
+  const file = row ? (JSON.parse(row.page_files) as string[])[page - 1] : undefined;
+  if (!file) throw new HttpError(404, "Page not found.");
+  const ext = file.split(".").pop() ?? "";
+  return { path: pagePath(file), type: IMAGE_TYPES[ext] ?? "application/octet-stream" };
+}
+
+const extOf = (name: string) => name.toLowerCase().split(".").pop() ?? "";
+
 /**
  * Adds an uploaded file's questions to the bank, all waiting for review.
+ *
+ * - CSV or JSON: read as it is.
+ * - Typed PDF, Word or text: the text is read by the AI.
+ * - Scanned PDF, or photos (several photos are the pages of one paper):
+ *   the page images are read by the vision model, and kept so the admin
+ *   can check each question against its page.
+ *
  * A file the AI can't read is still listed, as failed, so the admin can see what happened.
  */
-export async function importUpload(user: UserRow, file: { name: string; bytes: Uint8Array }, subject: string, level: string): Promise<QuestionUpload> {
-  const ext = file.name.toLowerCase().split(".").pop() ?? "";
-  if (!QUESTION_FILE_TYPES.split(",").includes(`.${ext}`)) throw new HttpError(400, "Use a PDF, Word (.docx), text, CSV or JSON file.");
+export async function importUpload(
+  user: UserRow,
+  files: Array<{ name: string; bytes: Uint8Array }>,
+  subject: string,
+  level: string
+): Promise<QuestionUpload> {
+  if (files.length === 0) throw new HttpError(400, "Choose a file first.");
+  for (const f of files) {
+    if (!QUESTION_FILE_TYPES.split(",").includes(`.${extOf(f.name)}`)) {
+      throw new HttpError(400, "Use a PDF, Word (.docx), text, CSV, JSON or photo (PNG, JPG, WebP) file.");
+    }
+  }
+  const photos = files.every((f) => QUESTION_IMAGE_TYPES.split(",").includes(`.${extOf(f.name)}`));
+  if (files.length > 1 && !photos) throw new HttpError(400, "Upload one file at a time, or several photos of one paper's pages.");
+  if (files.length > MAX_SCAN_PAGES) throw new HttpError(400, `Upload up to ${MAX_SCAN_PAGES} photos at a time.`);
   if (!subject || !level) throw new HttpError(400, "Pick the subject and level first.");
 
+  const first = files[0];
+  const ext = extOf(first.name);
+  const id = newId("qu");
   const problems: string[] = [];
-  let raws: unknown[];
+  let raws: unknown[] = [];
   let failed = "";
+  let pages: PageImage[] = [];
+
   if (ext === "csv" || ext === "json") {
-    const content = new TextDecoder().decode(file.bytes);
+    const content = new TextDecoder().decode(first.bytes);
     raws = ext === "csv" ? csvQuestions(content) : jsonQuestions(content);
   } else {
-    const paper = await extractText(file.name, file.bytes);
-    if (!paper) throw new HttpError(400, "That file's text couldn't be read. If it's a scanned paper, try a typed copy.");
-    if (paper.length > MAX_PAPER_CHARS) problems.push(`Only the first ${MAX_PAPER_CHARS.toLocaleString()} characters were read. Split long papers into parts.`);
-    try {
-      raws = await readPaperWithAI(user, paper, subject, level);
-    } catch (error) {
-      raws = [];
-      failed = error instanceof HttpError ? error.message : "The AI couldn't read that file.";
+    let paper = "";
+    if (photos) {
+      pages = files.map((f) => ({ type: IMAGE_TYPES[extOf(f.name)], bytes: f.bytes }));
+    } else if (ext === "pdf") {
+      const pdf = await readPdf(first.bytes);
+      if (pdf.pages > 0 && pdf.text.trim().length < SCAN_TEXT_PER_PAGE * pdf.pages) {
+        // A scan: read it from pictures of its pages.
+        if (pdf.pages > MAX_SCAN_PAGES) problems.push(`Only the first ${MAX_SCAN_PAGES} of ${pdf.pages} pages were read. Split long papers into parts.`);
+        try {
+          pages = (await renderPdfPages(first.bytes)).map((bytes) => ({ type: "image/png", bytes }));
+        } catch {
+          throw new HttpError(400, "That scanned PDF's pages couldn't be turned into images. Try exporting it again, or upload photos of the pages.");
+        }
+      } else paper = pdf.text;
+    } else {
+      paper = await extractText(first.name, first.bytes);
+    }
+
+    if (pages.length) {
+      const read = await readPagesWithAI(user, pages, subject, level);
+      raws = read.raws;
+      problems.push(...read.problems);
+      if (raws.length === 0 && read.problems.length) failed = read.problems[0].replace(/^Pages? [\d–]+ couldn't be read: /, "");
+    } else {
+      if (!paper.trim()) throw new HttpError(400, "That file's text couldn't be read. If it's a scan, try a PDF of the scan or photos of the pages.");
+      if (paper.length > MAX_PAPER_CHARS) problems.push(`Only the first ${MAX_PAPER_CHARS.toLocaleString()} characters were read. Split long papers into parts.`);
+      try {
+        raws = await readPaperWithAI(user, paper, subject, level);
+      } catch (error) {
+        failed = error instanceof HttpError ? error.message : "The AI couldn't read that file.";
+      }
     }
   }
 
@@ -271,11 +433,17 @@ export async function importUpload(user: UserRow, file: { name: string; bytes: U
   if (failed) problems.unshift(failed);
   else if (drafts.length === 0 && problems.length === 0) problems.push("No questions were found in that file.");
 
-  const id = newId("qu");
+  // Keep the page images while there are questions to check against them.
+  const pageFiles = drafts.length ? pages.map((p, i) => `${id}-p${i + 1}.${p.type === "image/jpeg" ? "jpg" : p.type.split("/")[1]}`) : [];
+  await Promise.all(pageFiles.map((file, i) => writeFile(pagePath(file), pages[i].bytes)));
+
   const status = drafts.length ? "ready" : "failed";
+  const name = files.length > 1 ? `${first.name} + ${files.length - 1} more` : first.name;
   db()
-    .prepare("INSERT INTO question_uploads (id, admin_id, file_name, subject, level, status, found, problems, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(id, user.id, file.name.slice(0, 200), subject, level, status, drafts.length, JSON.stringify(problems.slice(0, 50)), Date.now());
+    .prepare(
+      "INSERT INTO question_uploads (id, admin_id, file_name, subject, level, status, found, problems, page_files, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    .run(id, user.id, name.slice(0, 200), subject, level, status, drafts.length, JSON.stringify(problems.slice(0, 50)), JSON.stringify(pageFiles), Date.now());
   insertQuestions(drafts, { subject, level, source: "upload", status: "review", uploadId: id });
   return listUploads().find((u) => u.id === id)!;
 }
@@ -368,6 +536,7 @@ export function listUploads(): QuestionUpload[] {
     found: r.found,
     problems: JSON.parse(r.problems) as string[],
     pending: r.pending,
+    pages: (JSON.parse(r.page_files) as string[]).length,
     createdAt: r.created_at,
   }));
 }
@@ -377,12 +546,16 @@ export function listUploads(): QuestionUpload[] {
  * already approved stay, since the admin has checked them. The upload is
  * taken off the list once none of its questions are left.
  */
-export function undoUpload(id: string) {
+export async function undoUpload(id: string) {
   const conn = db();
-  if (!conn.prepare("SELECT 1 FROM question_uploads WHERE id = ?").get(id)) throw new HttpError(404, "Upload not found.");
+  const row = conn.prepare("SELECT page_files FROM question_uploads WHERE id = ?").get(id) as { page_files: string } | undefined;
+  if (!row) throw new HttpError(404, "Upload not found.");
   const removed = Number(conn.prepare("DELETE FROM questions WHERE upload_id = ? AND status = 'review'").run(id).changes);
   const left = (conn.prepare("SELECT COUNT(*) AS n FROM questions WHERE upload_id = ?").get(id) as { n: number }).n;
-  if (left === 0) conn.prepare("DELETE FROM question_uploads WHERE id = ?").run(id);
+  if (left === 0) {
+    conn.prepare("DELETE FROM question_uploads WHERE id = ?").run(id);
+    await removePages(JSON.parse(row.page_files) as string[]);
+  }
   return { removed, kept: left };
 }
 

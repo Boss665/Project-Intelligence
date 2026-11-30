@@ -167,6 +167,7 @@ CREATE TABLE IF NOT EXISTS question_uploads (
   status TEXT NOT NULL,
   found INTEGER NOT NULL DEFAULT 0,
   problems TEXT NOT NULL DEFAULT '[]',
+  page_files TEXT NOT NULL DEFAULT '[]',
   created_at INTEGER NOT NULL
 );
 `;
@@ -336,6 +337,12 @@ function upgrade(conn: DatabaseSync) {
           .run(newId("v"), block, DEFAULT_PROMPTS[block], now);
       }
     }
+  }
+
+  // Question uploads keep the page images of scanned papers and photos.
+  const uploadColumns = conn.prepare("PRAGMA table_info(question_uploads)").all() as Array<{ name: string }>;
+  if (!uploadColumns.some((c) => c.name === "page_files")) {
+    conn.exec("ALTER TABLE question_uploads ADD COLUMN page_files TEXT NOT NULL DEFAULT '[]'");
   }
 
   // Usage is counted in tokens x tier multiplier: add the column and fill it in for earlier messages.
