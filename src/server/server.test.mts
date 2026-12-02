@@ -1543,12 +1543,15 @@ test("relax games: time is counted on the server, gaps count 20s at most, and th
   assert.equal((await api("POST", "relax/star-catcher/start", { cookie: student })).status, 200);
 });
 
-test("Secondary 3 and 4 are one level, O Levels, and older accounts move to it", async () => {
+test("Secondary 3, 4 and 5 are one level, O Levels, and older accounts move to it", async () => {
   const { LEVELS } = await import("../lib/config");
   assert.ok(LEVELS.includes("O Levels"));
-  assert.ok(!LEVELS.includes("Secondary 3") && !LEVELS.includes("Secondary 4"));
-  const userId = addLevelStudent("Primary 4");
-  db().prepare("UPDATE users SET level = 'Secondary 4' WHERE id = ?").run(userId);
+  for (const old of ["Secondary 3", "Secondary 4", "Secondary 5"]) assert.ok(!LEVELS.includes(old));
+  const ids = ["Secondary 4", "Secondary 5"].map((old) => {
+    const id = addLevelStudent("Primary 4");
+    db().prepare("UPDATE users SET level = ? WHERE id = ?").run(old, id);
+    return id;
+  });
   restart();
-  assert.equal((db().prepare("SELECT level FROM users WHERE id = ?").get(userId) as { level: string }).level, "O Levels");
+  for (const id of ids) assert.equal((db().prepare("SELECT level FROM users WHERE id = ?").get(id) as { level: string }).level, "O Levels");
 });

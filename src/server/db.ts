@@ -432,9 +432,9 @@ function upgrade(conn: DatabaseSync) {
     conn.exec("ALTER TABLE question_uploads ADD COLUMN page_files TEXT NOT NULL DEFAULT '[]'");
   }
 
-  // Secondary 3 and 4 became one level, O Levels (Dec 2026).
+  // Secondary 3, 4 and 5 became one level, O Levels (Dec 2026).
   for (const table of ["users", "syllabus_docs", "questions", "papers", "practice_sessions", "question_uploads"]) {
-    conn.exec(`UPDATE ${table} SET level = 'O Levels' WHERE level IN ('Secondary 3', 'Secondary 4')`);
+    conn.exec(`UPDATE ${table} SET level = 'O Levels' WHERE level IN ('Secondary 3', 'Secondary 4', 'Secondary 5')`);
   }
 
   // Test papers can cost points to unlock.

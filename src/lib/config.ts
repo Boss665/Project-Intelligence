@@ -81,12 +81,11 @@ export const SCHOOL_STAGES = [
   {
     id: "secondary",
     label: "Secondary",
-    // Sec 3 and 4 are one level, O Levels: the two years that lead to the exam.
+    // Sec 3, 4 and 5 are one level, O Levels: the years that lead to the exam.
     levels: [
       { name: "Secondary 1", short: "Sec 1" },
       { name: "Secondary 2", short: "Sec 2" },
       { name: "O Levels", short: "O Levels" },
-      { name: "Secondary 5", short: "Sec 5" },
     ],
   },
   {
