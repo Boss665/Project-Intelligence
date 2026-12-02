@@ -11,6 +11,7 @@ import { finishGame, getGames, keys, startGame } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { GameId, GameInfo, GameResult, GameRound } from "@/lib/types";
 import { PointsPop } from "./points-pop";
+import { RelaxSection } from "./relax";
 
 const ICONS: Record<GameId, typeof Brain> = { "recall-rush": Brain, "match-up": Puzzle, "number-sprint": Calculator };
 
@@ -31,9 +32,11 @@ export function GamesScreen() {
       <BackLink href="/practice" label="Practice" />
       <PageHeader
         eyebrow="Games"
-        title="Quick games"
-        description="Short rounds built from your own flashcards and your level's maths. Good for a break that still helps you revise."
+        title="Games"
+        description="Games just for a break, with a daily time limit, and quick revision rounds built from your own flashcards and your level's maths."
       />
+      <RelaxSection />
+      <h2 className="font-display text-xl font-semibold">Revision rounds</h2>
       {error && <ErrorNote>Couldn&apos;t load the games.</ErrorNote>}
       {isLoading && <LoadingRows count={3} />}
       {data && (

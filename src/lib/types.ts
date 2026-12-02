@@ -97,7 +97,7 @@ export interface CurrentUser {
   email: string;
   planId: PlanId;
   region: string;
-  /** School level, e.g. "Secondary 3". Sent to the AI with every message. */
+  /** School level, e.g. "O Levels". Sent to the AI with every message. */
   level: string;
   role: Role;
   profile: StudentProfile;
@@ -513,6 +513,23 @@ export interface GamesState {
   passUntil: number | null;
   earnedToday: number;
   dailyCap: number;
+}
+
+export type RelaxGameId = "star-catcher" | "star-pairs" | "comet";
+
+/** Today's game time: relax games stop when it runs out, until tomorrow. */
+export interface RelaxTime {
+  limitSeconds: number;
+  leftSeconds: number;
+}
+
+export interface RelaxState extends RelaxTime {
+  games: Array<{ id: RelaxGameId; name: string; description: string; best: number | null }>;
+}
+
+/** A sitting of one relax game; its time is counted on the server while it beats. */
+export interface RelaxPlay extends RelaxTime {
+  id: string;
 }
 
 /* ---------- Test papers (admin) ---------- */

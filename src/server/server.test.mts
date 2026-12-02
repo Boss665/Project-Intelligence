@@ -1511,3 +1511,44 @@ test("Recall Rush and Match Up use the student's flashcards", async () => {
   assert.equal(result.correct, 6);
   assert.equal(result.score, 60 + 20, "all six, with 60 seconds left: a 20-point time bonus");
 });
+
+test("relax games: time is counted on the server, gaps count 20s at most, and the day's limit stops play", async () => {
+  const { RELAX_MINUTES_PER_DAY } = await import("../lib/config");
+  const userId = addLevelStudent("Primary 4");
+  const student = cookieFor(userId);
+  const limit = RELAX_MINUTES_PER_DAY * 60;
+  const state = (await (await api("GET", "relax", { cookie: student })).json()) as { leftSeconds: number; limitSeconds: number; games: unknown[] };
+  assert.equal(state.leftSeconds, limit);
+  assert.equal(state.games.length, 3);
+  assert.equal((await api("POST", "relax/not-a-game/start", { cookie: student })).status, 404);
+
+  const play = (await (await api("POST", "relax/comet/start", { cookie: student })).json()) as { id: string };
+  // A tab left open for an hour only counts 20 seconds.
+  db().prepare("UPDATE relax_plays SET last_seen = ? WHERE id = ?").run(Date.now() - HOUR, play.id);
+  const after = (await (await api("POST", `relax/plays/${play.id}/beat`, { cookie: student, json: { score: 40 } })).json()) as { leftSeconds: number };
+  assert.ok(after.leftSeconds >= limit - 21 && after.leftSeconds <= limit - 19, `left ${after.leftSeconds}`);
+  const best = (await (await api("GET", "relax", { cookie: student })).json()) as { games: Array<{ id: string; best: number | null }> };
+  assert.equal(best.games.find((g) => g.id === "comet")!.best, 40);
+
+  // Someone else's play can't be beaten.
+  assert.equal((await api("POST", `relax/plays/${play.id}/beat`, { cookie: cookieFor(addLevelStudent("Primary 4")) })).status, 404);
+
+  // Use up the day: no new plays until tomorrow.
+  db().prepare("UPDATE relax_plays SET used_ms = ? WHERE id = ?").run(limit * 1000, play.id);
+  const out = (await (await api("POST", `relax/plays/${play.id}/beat`, { cookie: student })).json()) as { leftSeconds: number };
+  assert.equal(out.leftSeconds, 0);
+  assert.equal((await api("POST", "relax/star-catcher/start", { cookie: student })).status, 400);
+  // Yesterday's play doesn't count today.
+  db().prepare("UPDATE relax_plays SET started_at = ? WHERE id = ?").run(Date.now() - 2 * DAY, play.id);
+  assert.equal((await api("POST", "relax/star-catcher/start", { cookie: student })).status, 200);
+});
+
+test("Secondary 3 and 4 are one level, O Levels, and older accounts move to it", async () => {
+  const { LEVELS } = await import("../lib/config");
+  assert.ok(LEVELS.includes("O Levels"));
+  assert.ok(!LEVELS.includes("Secondary 3") && !LEVELS.includes("Secondary 4"));
+  const userId = addLevelStudent("Primary 4");
+  db().prepare("UPDATE users SET level = 'Secondary 4' WHERE id = ?").run(userId);
+  restart();
+  assert.equal((db().prepare("SELECT level FROM users WHERE id = ?").get(userId) as { level: string }).level, "O Levels");
+});

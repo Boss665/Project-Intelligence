@@ -235,6 +235,16 @@ CREATE TABLE IF NOT EXISTS topic_mastery (
   last_seen INTEGER NOT NULL,
   PRIMARY KEY (user_id, subject, topic)
 );
+CREATE TABLE IF NOT EXISTS relax_plays (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  game TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL,
+  used_ms INTEGER NOT NULL DEFAULT 0,
+  score INTEGER
+);
+CREATE INDEX IF NOT EXISTS relax_plays_by_user ON relax_plays (user_id, started_at);
 CREATE TABLE IF NOT EXISTS question_uploads (
   id TEXT PRIMARY KEY,
   admin_id TEXT NOT NULL,
@@ -420,6 +430,11 @@ function upgrade(conn: DatabaseSync) {
   const uploadColumns = conn.prepare("PRAGMA table_info(question_uploads)").all() as Array<{ name: string }>;
   if (!uploadColumns.some((c) => c.name === "page_files")) {
     conn.exec("ALTER TABLE question_uploads ADD COLUMN page_files TEXT NOT NULL DEFAULT '[]'");
+  }
+
+  // Secondary 3 and 4 became one level, O Levels (Dec 2026).
+  for (const table of ["users", "syllabus_docs", "questions", "papers", "practice_sessions", "question_uploads"]) {
+    conn.exec(`UPDATE ${table} SET level = 'O Levels' WHERE level IN ('Secondary 3', 'Secondary 4')`);
   }
 
   // Test papers can cost points to unlock.

@@ -221,7 +221,7 @@ function PromptPreview({ blocks, hasDrafts }: { blocks: Partial<Record<PromptBlo
   const [tier, setTier] = useState<TierId>("standard");
   const [mode, setMode] = useState<Mode>("chat");
   const [subject, setSubject] = useState(SUBJECTS[0]);
-  const [level, setLevel] = useState("Secondary 3");
+  const [level, setLevel] = useState("O Levels");
   const text = buildSystemPrompt({ tier, mode, subject, level }, blocks);
   const words = text.split(/\s+/).filter(Boolean).length;
 
