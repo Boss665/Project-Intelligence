@@ -60,6 +60,9 @@ export const MAX_SCAN_PAGES = 20;
 /** The most questions one uploaded file can add. */
 export const MAX_QUESTIONS_PER_UPLOAD = 200;
 
+/** Minutes a day a student can spend on the relax games (Star Catcher and the rest), counted on the server. */
+export const RELAX_MINUTES_PER_DAY = 15;
+
 export const SUBJECTS = ["Mathematics", "Science", "English", "[Your subject]"];
 /** Regions students can pick. Singapore only for now. */
 export const REGIONS = ["Singapore"];
@@ -78,7 +81,12 @@ export const SCHOOL_STAGES = [
   {
     id: "secondary",
     label: "Secondary",
-    levels: [1, 2, 3, 4, 5].map((n) => ({ name: `Secondary ${n}`, short: `Sec ${n}` })),
+    // Sec 3, 4 and 5 are one level, O Levels: the years that lead to the exam.
+    levels: [
+      { name: "Secondary 1", short: "Sec 1" },
+      { name: "Secondary 2", short: "Sec 2" },
+      { name: "O Levels", short: "O Levels" },
+    ],
   },
   {
     id: "jc",
@@ -92,7 +100,7 @@ export type SchoolStageId = (typeof SCHOOL_STAGES)[number]["id"];
 /** Every level, in order: Primary 1 … JC 2. */
 export const LEVELS: string[] = SCHOOL_STAGES.flatMap((stage) => stage.levels.map((level) => level.name));
 
-/** The stage a level belongs to, e.g. "Secondary 3" → secondary; null if it isn't a known level. */
+/** The stage a level belongs to, e.g. "O Levels" → secondary; null if it isn't a known level. */
 export function stageOfLevel(level: string): SchoolStageId | null {
   return SCHOOL_STAGES.find((stage) => stage.levels.some((l) => l.name === level))?.id ?? null;
 }

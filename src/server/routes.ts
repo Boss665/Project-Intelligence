@@ -87,6 +87,7 @@ import * as papers from "./papers";
 import * as practice from "./practice";
 import * as points from "./points";
 import * as games from "./games";
+import * as relax from "./relax";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 import { checkTotp, newTotpSecret, totpUri } from "./totp";
@@ -1033,6 +1034,13 @@ const finishGame: Handler = async ({ request, user, params }) => {
   return games.finishGame(user, params.id, answers);
 };
 
+const getRelax: Handler = ({ user }) => relax.relaxState(user);
+const startRelax: Handler = ({ user, params }) => relax.startPlay(user, params.id);
+const beatRelax: Handler = async ({ request, user, params }) => {
+  const input = await body(request).catch(() => ({}) as Record<string, unknown>);
+  return relax.beat(user, params.id, input.score);
+};
+
 /* ---------- student: promo codes ---------- */
 
 interface PromoRow {
@@ -1855,6 +1863,9 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/games", "student", getGames],
   ["POST", "/games/:id/start", "student", startGame],
   ["POST", "/games/rounds/:id/finish", "student", finishGame],
+  ["GET", "/relax", "student", getRelax],
+  ["POST", "/relax/:id/start", "student", startRelax],
+  ["POST", "/relax/plays/:id/beat", "student", beatRelax],
 
   ["GET", "/family", "parent", getFamily],
   ["POST", "/family/children", "parent", addChild],

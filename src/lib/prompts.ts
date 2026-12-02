@@ -102,7 +102,7 @@ export interface PromptSession {
   mode: Mode;
   /** e.g. "Mathematics"; leave empty in open chat. */
   subject?: string;
-  /** e.g. "Secondary 3", from the student's profile. */
+  /** e.g. "O Levels", from the student's profile. */
   level: string;
   /** From the chat's Effort picker; balanced when left out. */
   effort?: Effort;

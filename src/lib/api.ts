@@ -32,6 +32,9 @@ import type {
   GameResult,
   GameRound,
   GamesState,
+  RelaxPlay,
+  RelaxState,
+  RelaxTime,
   PointsSummary,
   ShopState,
   MyUsage,
@@ -91,6 +94,7 @@ export const keys = {
   points: "points",
   shop: "shop",
   games: "games",
+  relax: "relax",
   papers: "admin/papers",
   paper: (id: string) => ["admin/paper", id] as const,
   bank: (filter: BankFilter) => ["admin/questions", filter] as const,
@@ -296,6 +300,10 @@ export const buyItem = (id: string) => call<ShopState>("POST", `/shop/${id}/buy`
 export const equipItem = (id: string, on: boolean) => call<ShopState>("POST", `/shop/${id}/equip`, { on });
 export const getGames = () => get<GamesState>("/games");
 export const startGame = (id: string) => call<GameRound>("POST", `/games/${id}/start`);
+export const getRelax = () => get<RelaxState>("/relax");
+export const startRelax = (id: string) => call<RelaxPlay>("POST", `/relax/${id}/start`);
+/** Counts the time played since the last beat; send the score when the game ends. */
+export const beatRelax = (playId: string, score?: number) => call<RelaxTime>("POST", `/relax/plays/${playId}/beat`, score === undefined ? {} : { score }, true);
 export const finishGame = (roundId: string, answers: Record<string, string>) => call<GameResult>("POST", `/games/rounds/${roundId}/finish`, { answers });
 
 export const paperZipUrl = (id: string, formats: string[]) => `/api/practice/papers/${id}/download${query({ formats: formats.join(",") })}`;
