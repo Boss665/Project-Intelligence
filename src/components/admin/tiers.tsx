@@ -4,6 +4,7 @@ import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, ErrorNote, LoadingRows, Page, PageHeader, StatusNote } from "@/components/ui/core";
 import { COST_CURRENCY, DEFAULT_REPLY_TOKENS } from "@/lib/config";
+import { DEFAULT_CREDIT_PRICE_PER_M, pricePerM } from "@/lib/pricing";
 import { Field, Input, Segmented, Switch, SwitchRow } from "@/components/ui/form";
 import { getPlans, getTierSettings, keys, savePlans, saveTierSettings } from "@/lib/api";
 import type { Plan, Tier, TierId, TierSettings } from "@/lib/types";
@@ -25,6 +26,13 @@ export function TiersScreen() {
       )}
     </Page>
   );
+}
+
+/** "US$0.05 per 1M tokens", or what's missing. */
+function costLine(tier: Tier, settings: TierSettings) {
+  const price = pricePerM(tier, settings).input;
+  if (!price) return "Not set, so cost isn't estimated.";
+  return `${COST_CURRENCY}${price.toFixed(price < 0.1 ? 4 : 2).replace(/0+$/, "").replace(/\.$/, "")} per 1M tokens.`;
 }
 
 function TiersForm({ initial, initialPlans }: { initial: TierSettings; initialPlans: Plan[] }) {
@@ -78,6 +86,35 @@ function TiersForm({ initial, initialPlans }: { initial: TierSettings; initialPl
         }
       />
 
+      <Card>
+        <div className="flex flex-col gap-0.5">
+          <h2 className="font-display text-lg font-semibold">Provider pricing</h2>
+          <span className="text-[13px] text-muted">
+            How your provider charges, for the cost estimates on Usage &amp; spend. Credits: one price per 1M tokens, times each model&apos;s
+            multiplier, the same for input, cached input and output.
+          </span>
+        </div>
+        <Segmented
+          label="Pricing"
+          options={[
+            { value: "split", label: "Input and output prices" },
+            { value: "credits", label: "Credits x model multiplier" },
+          ]}
+          value={settings.pricing ?? "split"}
+          onChange={(pricing) => setSettings((s) => ({ ...s, pricing }))}
+        />
+        {settings.pricing === "credits" && (
+          <Field label="Credit price per 1M tokens at 1x" hint={`In ${COST_CURRENCY}. For example, US$5 for 50M tokens is 0.10.`} className="max-w-xs">
+            <Input
+              inputMode="decimal"
+              value={settings.creditPricePerM ?? ""}
+              onChange={(e) => setSettings((s) => ({ ...s, creditPricePerM: e.target.value }))}
+              placeholder={DEFAULT_CREDIT_PRICE_PER_M}
+            />
+          </Field>
+        )}
+      </Card>
+
       {settings.tiers.map((tier) => (
         <Card key={tier.id}>
           <div className="flex items-center justify-between gap-3">
@@ -99,22 +136,35 @@ function TiersForm({ initial, initialPlans }: { initial: TierSettings; initialPl
                 placeholder={String(DEFAULT_REPLY_TOKENS[tier.id])}
               />
             </Field>
-            <Field label="Input price per 1M tokens" hint={`In ${COST_CURRENCY}, from your provider. Used to estimate cost`}>
-              <Input
-                inputMode="decimal"
-                value={tier.inputPricePerM}
-                onChange={(e) => updateTier(tier.id, { inputPricePerM: e.target.value })}
-                placeholder="e.g. 3.00"
-              />
-            </Field>
-            <Field label="Output price per 1M tokens" hint={`In ${COST_CURRENCY}, from your provider. Used to estimate cost`}>
-              <Input
-                inputMode="decimal"
-                value={tier.outputPricePerM}
-                onChange={(e) => updateTier(tier.id, { outputPricePerM: e.target.value })}
-                placeholder="e.g. 3.00"
-              />
-            </Field>
+            {settings.pricing === "credits" ? (
+              <Field label="Model multiplier" hint={`From your provider's price list. ${costLine(tier, settings)}`}>
+                <Input
+                  inputMode="decimal"
+                  value={tier.creditMultiplier ?? ""}
+                  onChange={(e) => updateTier(tier.id, { creditMultiplier: e.target.value })}
+                  placeholder="e.g. 0.5"
+                />
+              </Field>
+            ) : (
+              <>
+                <Field label="Input price per 1M tokens" hint={`In ${COST_CURRENCY}, from your provider. Used to estimate cost`}>
+                  <Input
+                    inputMode="decimal"
+                    value={tier.inputPricePerM}
+                    onChange={(e) => updateTier(tier.id, { inputPricePerM: e.target.value })}
+                    placeholder="e.g. 3.00"
+                  />
+                </Field>
+                <Field label="Output price per 1M tokens" hint={`In ${COST_CURRENCY}, from your provider. Used to estimate cost`}>
+                  <Input
+                    inputMode="decimal"
+                    value={tier.outputPricePerM}
+                    onChange={(e) => updateTier(tier.id, { outputPricePerM: e.target.value })}
+                    placeholder="e.g. 3.00"
+                  />
+                </Field>
+              </>
+            )}
             <Field label="Usage multiplier" hint="Each token counts this many times against plan limits">
               <Input
                 inputMode="decimal"

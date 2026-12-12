@@ -478,8 +478,10 @@ const getTiers: Handler = ({ user }) => {
   // Students don't need to see model IDs or prices.
   return {
     ...settings,
-    tiers: settings.tiers.map((t) => ({ ...t, modelId: "", maxReplyTokens: "", inputPricePerM: "", outputPricePerM: "" })),
+    tiers: settings.tiers.map((t) => ({ ...t, modelId: "", maxReplyTokens: "", inputPricePerM: "", outputPricePerM: "", creditMultiplier: "" })),
     visionModelId: "",
+    pricing: undefined,
+    creditPricePerM: "",
   };
 };
 
@@ -1337,6 +1339,7 @@ const putTiers: Handler = async ({ request }) => {
       maxReplyTokens: text(next.maxReplyTokens, 12),
       inputPricePerM: text(next.inputPricePerM, 12),
       outputPricePerM: text(next.outputPricePerM, 12),
+      creditMultiplier: text(next.creditMultiplier, 12),
       usageMultiplier: multiplier(next.usageMultiplier, old.usageMultiplier),
     };
   });
@@ -1344,6 +1347,8 @@ const putTiers: Handler = async ({ request }) => {
     tiers,
     defaultTier: oneOf(input.defaultTier, TIER_IDS, "Unknown default tier."),
     visionModelId: text(input.visionModelId, 200),
+    pricing: input.pricing === "credits" ? "credits" : "split",
+    creditPricePerM: text(input.creditPricePerM, 12),
   };
   setSetting("tiers", settings);
   return settings;

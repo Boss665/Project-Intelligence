@@ -36,6 +36,8 @@ export interface Tier {
   maxReplyTokens: string;
   inputPricePerM: string;
   outputPricePerM: string;
+  /** With credit pricing: the provider's multiplier for this tier's model, e.g. "0.5". */
+  creditMultiplier?: string;
   /** How much each token on this tier counts against plan limits, e.g. "2" for Standard. */
   usageMultiplier: string;
 }
@@ -48,6 +50,10 @@ export interface TierSettings {
    * It must accept images. Empty: the Pro tier's model.
    */
   visionModelId?: string;
+  /** How the provider charges: input/output prices per tier ("split", the default) or credits x a model multiplier. */
+  pricing?: "split" | "credits";
+  /** With credit pricing: the price of 1M tokens at 1x, in the cost currency. Empty: DEFAULT_CREDIT_PRICE_PER_M. */
+  creditPricePerM?: string;
 }
 
 export interface Plan {

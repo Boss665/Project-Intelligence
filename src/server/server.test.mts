@@ -1759,3 +1759,27 @@ test("every token counts: input, cached input and output, however the gateway re
   assert.deepEqual(countTokens({ prompt_tokens: 100, completion_tokens: 50, total_tokens: 400 }), { tokensIn: 350, tokensOut: 50 });
   assert.deepEqual(countTokens(undefined), { tokensIn: 0, tokensOut: 0 });
 });
+
+test("credit pricing: one price per 1M tokens times the model multiplier, flat across input and output", async () => {
+  const { replyCost, pricePerM } = await import("../lib/pricing");
+  const tier = { id: "standard", inputPricePerM: "3", outputPricePerM: "15", creditMultiplier: "0.5" } as never;
+  assert.equal(replyCost(tier, { pricing: "split" }, 1_000_000, 1_000_000), 18);
+  assert.equal(replyCost(tier, { pricing: "credits", creditPricePerM: "0.10" }, 1_000_000, 1_000_000), 0.1);
+  assert.equal(pricePerM(tier, { pricing: "credits", creditPricePerM: "" }).output, 0.05, "an empty credit price uses US$0.10");
+  assert.equal(pricePerM({ id: "lite" } as never, { pricing: "credits" }).input, 0, "no multiplier: no estimate");
+
+  const before = getSetting<Record<string, unknown> & { tiers: Array<Record<string, unknown>> }>("tiers");
+  const admin = adminCookie();
+  try {
+    const sent = { ...before, pricing: "credits", creditPricePerM: "0.10", tiers: before.tiers.map((t) => ({ ...t, creditMultiplier: "0.5" })) };
+    const saved = (await (await api("PUT", "admin/tiers", { cookie: admin, json: sent })).json()) as { pricing: string; tiers: Array<{ creditMultiplier: string }> };
+    assert.equal(saved.pricing, "credits");
+    assert.deepEqual(saved.tiers.map((t) => t.creditMultiplier), ["0.5", "0.5", "0.5"]);
+    const seen = (await (await api("GET", "tiers", { cookie: cookieFor(addTrialStudent()) })).json()) as { pricing?: string; creditPricePerM: string; tiers: Array<{ creditMultiplier: string }> };
+    assert.equal(seen.pricing, undefined, "students don't see prices");
+    assert.equal(seen.creditPricePerM, "");
+    assert.ok(seen.tiers.every((t) => t.creditMultiplier === ""));
+  } finally {
+    setSetting("tiers", before);
+  }
+});

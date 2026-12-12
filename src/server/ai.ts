@@ -5,6 +5,7 @@
  */
 import { DEFAULT_REPLY_TOKENS, MAX_SYLLABUS_PROMPT_CHARS, comingSoonTiers } from "@/lib/config";
 import { PEAK_HOURS, multiplierOf, peakMultiplierOf } from "@/lib/limits";
+import { replyCost } from "@/lib/pricing";
 import { CONTRIBUTOR_PLAN, planIncludes, productName, productOfMode } from "@/lib/products";
 import { buildSystemPrompt, levelBlockFor, stageBlockFor } from "@/lib/prompts";
 import type { ChatMessage, Effort, Mode, Plan, PromptBlock, SpendSettings, Tier, TierId, TierSettings } from "@/lib/types";
@@ -333,8 +334,7 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
   for (const endpoint of chain) {
     try {
       const reply = await complete(endpoint, model, messages, maxTokens);
-      const cost =
-        (reply.tokensIn * (Number(tier.inputPricePerM) || 0) + reply.tokensOut * (Number(tier.outputPricePerM) || 0)) / 1_000_000;
+      const cost = replyCost(tier, getSetting<TierSettings>("tiers"), reply.tokensIn, reply.tokensOut);
       // Some providers don't report tokens; estimate about 4 characters a token so usage still counts.
       const tokens =
         reply.tokensIn + reply.tokensOut ||

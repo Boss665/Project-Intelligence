@@ -114,6 +114,7 @@ For each of **Lite**, **Standard** and **Pro**:
 | **Model ID** | The model name exactly as NewAPI lists it. A typo here makes every message in that tier fail. |
 | **Longest reply** | Optional cap on reply length, in tokens (about ¾ of a word each). Leave empty for the model's own limit. |
 | **Input / Output price per 1M tokens** | From your provider's price list, in US$. Only used to estimate cost on the **Usage** screen and for the spend limit. |
+| **Provider pricing** (top of the screen) | **Input and output prices** uses the two prices above. **Credits x model multiplier** is for a reseller that sells credits at one price per 1M tokens and charges each model a multiplier of it, the same for input, cached input and output: enter the credit price (US$5 for 50M tokens is 0.10) and each tier's **Model multiplier** from its price list. Either way, only used to estimate cost and for the spend limit. |
 | **Usage multiplier** | How many times each token on this tier counts against a plan's usage limits. Starts at 1 for Lite, 3 for Standard and 6 for Pro. |
 
 **Tier for new chats** is the tier a chat starts on. Press **Save changes** when done.
