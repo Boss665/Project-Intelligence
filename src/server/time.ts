@@ -21,6 +21,14 @@ function offsetMs(at: Date) {
   return asUtc - Math.floor(at.getTime() / 1000) * 1000;
 }
 
+/** Whether it's peak hours (PEAK_HOURS: weekday evenings) in the app's time zone. */
+export function isPeakHour(at = Date.now(), hours: { start: number; end: number } = { start: 17, end: 21 }) {
+  const local = new Date(at + offsetMs(new Date(at)));
+  const day = local.getUTCDay();
+  const hour = local.getUTCHours();
+  return day >= 1 && day <= 5 && hour >= hours.start && hour < hours.end;
+}
+
 /** The moment the current day, week (Monday) or month began, as epoch milliseconds. */
 export function startOf(period: UsagePeriod, at = new Date()) {
   const offset = offsetMs(at);

@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/form";
 import { accessLabel } from "@/lib/access";
 import { applyPromoCode, checkPayment, getMe, getPlans, getTierSettings, keys } from "@/lib/api";
 import { ACCESS_EMAIL, CHAT_NAME, comingSoonTiers, paymentsOpen, signupOpen } from "@/lib/config";
+import { PEAK_HOURS, peakMultiplierOf } from "@/lib/limits";
 import { planIncludes } from "@/lib/products";
 import { cn } from "@/lib/cn";
 import type { CurrentUser, Plan, PromoResult } from "@/lib/types";
@@ -89,12 +90,12 @@ export function usageLine(plan: Plan, previous?: Plan) {
   return ratio === 1 ? `Same usage as ${previous.name}` : `${ratio}x the usage of ${previous.name}`;
 }
 
-/** What a plan includes of Practice, and whether it has a peak-hour limit. */
+/** What a plan includes of Practice, and whether peak hours count extra. */
 export function studyLines(plan: Plan) {
   return [
     plan.practice === false ? "No topic drills" : "Topic drills from the question bank",
     plan.allPapers === false ? "L1 test papers" : "Every test paper, L1 to L3",
-    plan.limits.peak > 0 ? "Reduced usage from 4pm to 10pm" : "No peak-hour limits",
+    peakMultiplierOf(plan) > 1 ? `Usage counts ${peakMultiplierOf(plan)}x on ${PEAK_HOURS.label}` : "No peak-hour rates",
   ];
 }
 

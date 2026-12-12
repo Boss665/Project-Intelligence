@@ -1720,26 +1720,21 @@ test("Study Lite gets the L1 papers only and no question bank drills; Standard g
   assert.notEqual(allowed.status, 403, "drills are in Standard");
 });
 
-test("the peak-hour limit only counts from 4pm to 10pm, and Plus has none", async () => {
-  const { usageWindows } = await import("./limits");
-  const userId = addStudent();
-  const today = startOf("today");
-  const add = (at: number, units: number) =>
-    db()
-      .prepare("INSERT INTO usage (user_id, mode, tier, model, provider, ok, units, created_at) VALUES (?, 'chat', 'lite', 'm', 'p', 1, ?, ?)")
-      .run(userId, units, at);
-  add(today + 10 * HOUR, 500);
-  add(today + 17 * HOUR, 300);
-  const plan = { limits: { fiveHour: 0, daily: 0, weekly: 0, total: 0, peak: 1000 } } as never;
-  const peakOf = (now: number) => usageWindows(userId, plan, now).find((w) => w.window === "peak");
-  assert.equal(peakOf(today + 12 * HOUR), undefined, "no peak limit before 4pm");
-  const evening = peakOf(today + 18 * HOUR);
-  assert.equal(evening?.used, 300, "only usage since 4pm counts");
-  assert.equal(evening?.resetsAt, today + 22 * HOUR);
-  assert.equal(peakOf(today + 23 * HOUR), undefined, "no peak limit after 10pm");
-  const plus = getSetting<Array<{ id: string; limits: { peak: number } }>>("plans").find((p) => p.id === "plus");
-  assert.equal(plus?.limits.peak, 0);
-  assert.equal(usageWindows(userId, plus as never, today + 18 * HOUR).some((w) => w.window === "peak"), false);
+test("weekday evenings (5pm to 9pm) count 1.5x on Study Lite and Standard, not on Plus", async () => {
+  const { isPeakHour } = await import("./time");
+  const { PEAK_HOURS } = await import("../lib/limits");
+  // Singapore time (UTC+8). 2026-12-14 is a Monday; 2026-12-19 a Saturday.
+  const at = (day: string, hour: number) => Date.parse(`${day}T${String(hour).padStart(2, "0")}:30:00+08:00`);
+  assert.equal(isPeakHour(at("2026-12-14", 16), PEAK_HOURS), false);
+  assert.equal(isPeakHour(at("2026-12-14", 17), PEAK_HOURS), true);
+  assert.equal(isPeakHour(at("2026-12-14", 20), PEAK_HOURS), true);
+  assert.equal(isPeakHour(at("2026-12-14", 21), PEAK_HOURS), false);
+  assert.equal(isPeakHour(at("2026-12-19", 18), PEAK_HOURS), false, "not on weekends");
+
+  const plans = getSetting<Array<{ id: string; peakMultiplier?: number; limits: Record<string, number> }>>("plans");
+  const rate = (id: string) => plans.find((p) => p.id === id)?.peakMultiplier;
+  assert.deepEqual([rate("studylite"), rate("standard"), rate("plus")], [1.5, 1.5, 1]);
+  assert.ok(plans.every((p) => !("peak" in p.limits)), "no separate peak limit");
 });
 
 test("the plans keep their promises: Standard has 3x Study Lite's usage and Plus at least 6x", () => {

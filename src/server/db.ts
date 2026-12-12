@@ -274,13 +274,11 @@ const DEFAULT_TIERS: TierSettings = {
  * src/lib/limits.ts). With Standard at 3x and Pro at 6x, a unit costs about
  * the same on either tier. Per day is 40% of the week and every 5 hours 25%,
  * so a long homework sitting isn't cut short; the weekly limit is what keeps
- * the cost down. Plans with a peak cap can use half a day's limit between
- * 4pm and 10pm, when the gateway is busiest; Plus has no peak cap.
+ * the cost down. On weekday evenings (PEAK_HOURS), usage on Study Lite and
+ * Standard counts 1.5x; Plus has no peak rate.
  */
-const windows = (weekly: number, peakCap = true) => {
-  const daily = (weekly * 2) / 5;
-  return { fiveHour: weekly / 4, daily, weekly, total: 0, peak: peakCap ? daily / 2 : 0 };
-};
+const windows = (weekly: number) => ({ fiveHour: weekly / 4, daily: (weekly * 2) / 5, weekly, total: 0 });
+const PEAK = 1.5;
 const STUDY: Plan["products"] = ["study"];
 const BOTH: Plan["products"] = ["study", "chat"];
 const ALL_TIERS: Plan["tiers"] = ["lite", "standard", "pro"];
@@ -289,12 +287,12 @@ const ALL_TIERS: Plan["tiers"] = ["lite", "standard", "pro"];
  * fees. Standard has 3x Study Lite's usage and Plus 8x.
  */
 export const DEFAULT_PLANS: Plan[] = [
-  { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 150_000, peak: 0 }, tiers: ["lite", "standard"], tutoring: false, practice: true, allPapers: true, openChats: 2, products: BOTH },
-  { id: "studylite", name: "Study Lite", price: "S$5.50", limits: windows(500_000), tiers: ["lite"], tutoring: false, practice: false, allPapers: false, openChats: 3, products: STUDY },
-  { id: "standard", name: "Standard", price: "S$10.50", limits: windows(1_500_000), tiers: ["lite", "standard"], tutoring: true, practice: true, allPapers: true, openChats: 6, products: BOTH },
-  { id: "plus", name: "Plus", price: "S$20.50", limits: windows(4_000_000, false), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, openChats: 10, products: BOTH },
+  { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 150_000 }, tiers: ["lite", "standard"], tutoring: false, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 2, products: BOTH },
+  { id: "studylite", name: "Study Lite", price: "S$5.50", limits: windows(500_000), tiers: ["lite"], tutoring: false, practice: false, allPapers: false, peakMultiplier: PEAK, openChats: 3, products: STUDY },
+  { id: "standard", name: "Standard", price: "S$10.50", limits: windows(1_500_000), tiers: ["lite", "standard"], tutoring: true, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 6, products: BOTH },
+  { id: "plus", name: "Plus", price: "S$20.50", limits: windows(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
   // Not sold: the admin's plan, which the admin can also give testers.
-  { id: "contributor", name: "Contributor", price: "", limits: windows(4_000_000, false), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, openChats: 10, products: BOTH },
+  { id: "contributor", name: "Contributor", price: "", limits: windows(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
 ];
 
 /** SHA-256 of earlier default prompts, so untouched ones are swapped for the current text. */
@@ -605,6 +603,22 @@ function upgrade(conn: DatabaseSync) {
       conn.prepare("UPDATE settings SET value = ? WHERE key = 'billing'").run(JSON.stringify(settings));
     }
     conn.prepare("INSERT INTO settings (key, value) VALUES ('pricing_v4', '1')").run();
+  }
+
+  // Peak hours count extra instead of having their own limit (Dec 2026): built-in plans
+  // get their default peak multiplier, and the old peak limit goes.
+  if (!conn.prepare("SELECT 1 FROM settings WHERE key = 'peak_rate'").get()) {
+    const row = conn.prepare("SELECT value FROM settings WHERE key = 'plans'").get() as { value: string } | undefined;
+    if (row) {
+      const plans = (JSON.parse(row.value) as Plan[]).map((plan) => {
+        const limits = { ...plan.limits } as Plan["limits"] & { peak?: number };
+        delete limits.peak;
+        const fallback = DEFAULT_PLANS.find((d) => d.id === plan.id)?.peakMultiplier ?? 1;
+        return { ...plan, limits, peakMultiplier: plan.peakMultiplier ?? fallback };
+      });
+      conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify(plans));
+    }
+    conn.prepare("INSERT INTO settings (key, value) VALUES ('peak_rate', '1')").run();
   }
 }
 

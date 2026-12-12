@@ -1416,12 +1416,12 @@ const putPlans: Handler = async ({ request }) => {
         daily: limit(next.limits?.daily),
         weekly: limit(next.limits?.weekly),
         total: limit(next.limits?.total),
-        peak: limit(next.limits?.peak),
       },
       tiers: TIER_IDS.filter((id) => Array.isArray(next.tiers) && next.tiers.includes(id)),
       tutoring: typeof next.tutoring === "boolean" ? next.tutoring : (old?.tutoring ?? true),
       practice: typeof next.practice === "boolean" ? next.practice : (old?.practice ?? true),
       allPapers: typeof next.allPapers === "boolean" ? next.allPapers : (old?.allPapers ?? true),
+      peakMultiplier: Math.min(5, Math.max(1, Math.round((Number(next.peakMultiplier) || 1) * 100) / 100)),
       openChats: Math.min(50, Math.max(1, Math.floor(Number(next.openChats)) || openChatsOf(old))),
       products,
     };

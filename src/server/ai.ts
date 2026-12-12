@@ -4,7 +4,7 @@
  * gateway (or a provider), and the usage record.
  */
 import { DEFAULT_REPLY_TOKENS, MAX_SYLLABUS_PROMPT_CHARS, comingSoonTiers } from "@/lib/config";
-import { multiplierOf } from "@/lib/limits";
+import { PEAK_HOURS, multiplierOf, peakMultiplierOf } from "@/lib/limits";
 import { CONTRIBUTOR_PLAN, planIncludes, productName, productOfMode } from "@/lib/products";
 import { buildSystemPrompt, levelBlockFor, stageBlockFor } from "@/lib/prompts";
 import type { ChatMessage, Effort, Mode, Plan, PromptBlock, SpendSettings, Tier, TierId, TierSettings } from "@/lib/types";
@@ -13,7 +13,7 @@ import { checkAccess } from "./billing";
 import { decrypt } from "./crypto";
 import { db, getSetting, type StoredGateway } from "./db";
 import { checkLimits } from "./limits";
-import { startOf } from "./time";
+import { isPeakHour, startOf } from "./time";
 
 export function planOf(user: UserRow): Plan {
   const plans = getSetting<Plan[]>("plans");
@@ -302,8 +302,11 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
       const tokens =
         reply.tokensIn + reply.tokensOut ||
         Math.ceil(messages.reduce((n, m) => n + tokenEstimate(m), 0) + reply.text.length / 4);
-      const units = tokens * multiplier;
-      record.run(user.id, input.mode, tier.id, model, endpoint.name, reply.tokensIn, reply.tokensOut, cost, units, 1, Date.now());
+      // Weekday evenings count extra on plans with a peak multiplier.
+      const now = Date.now();
+      const peak = isPeakHour(now, PEAK_HOURS) ? peakMultiplierOf(planOf(user)) : 1;
+      const units = tokens * multiplier * peak;
+      record.run(user.id, input.mode, tier.id, model, endpoint.name, reply.tokensIn, reply.tokensOut, cost, units, 1, now);
       return reply.text;
     } catch (error) {
       console.error(`[ai] ${endpoint.name} failed:`, error instanceof Error ? error.message : error);

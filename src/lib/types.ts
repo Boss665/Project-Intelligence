@@ -14,7 +14,7 @@ export type PlanId = string;
 /** The Nightfall products a plan can cover: Study (app.) and Chat (chat.). */
 export type Product = "study" | "chat";
 /** The usage limits each plan has. "total" never resets (used by the free trial). */
-export type LimitWindow = "fiveHour" | "daily" | "weekly" | "total" | "peak";
+export type LimitWindow = "fiveHour" | "daily" | "weekly" | "total";
 export type Effort = "quick" | "balanced" | "deep";
 /** chat is study help on the home screen; general is the everyday chat. */
 export type Mode = "chat" | "general" | "study" | "worksheets" | "tutoring";
@@ -66,6 +66,8 @@ export interface Plan {
   practice?: boolean;
   /** Whether the plan includes every test paper; false means L1 (easiest) papers only. Missing: every paper. */
   allPapers?: boolean;
+  /** Usage counts this many times over during peak hours (PEAK_HOURS); 1 or missing: no peak rate. */
+  peakMultiplier?: number;
   /** Most saved Chat conversations at once. Missing on older saved plans: DEFAULT_OPEN_CHATS then. */
   openChats?: number;
   /** Which products the plan covers. Missing on older saved plans: both. */

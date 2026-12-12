@@ -26,7 +26,7 @@ import {
   savePlans,
   setPromoActive,
 } from "@/lib/api";
-import { DEFAULT_OPEN_CHATS, LIMIT_WINDOWS, formatUnits, multiplierOf } from "@/lib/limits";
+import { DEFAULT_OPEN_CHATS, LIMIT_WINDOWS, PEAK_HOURS, formatUnits, multiplierOf } from "@/lib/limits";
 import { BUILT_IN_PLANS, CONTRIBUTOR_PLAN, PRODUCTS, productsOf } from "@/lib/products";
 import type { Plan, Product, TierId, TierSettings } from "@/lib/types";
 
@@ -97,9 +97,10 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
         id: `new-${crypto.randomUUID()}`,
         name: "New plan",
         price: "",
-        limits: { fiveHour: 0, daily: 0, weekly: 0, total: 0, peak: 0 },
+        limits: { fiveHour: 0, daily: 0, weekly: 0, total: 0 },
         tiers: ["lite", "standard"],
         tutoring: false,
+        peakMultiplier: 1,
         openChats: DEFAULT_OPEN_CHATS,
         products: ["chat"],
       },
@@ -166,6 +167,16 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
                 value={plan.openChats ?? ""}
                 onChange={(e) => update(plan.id, { openChats: Number(e.target.value.replace(/[^\d]/g, "")) || undefined })}
                 placeholder={String(DEFAULT_OPEN_CHATS)}
+              />
+            </Field>
+            <Field label="Peak-hour multiplier" hint={`Usage counts this many times over on ${PEAK_HOURS.label}. 1 for none.`}>
+              <Input
+                type="number"
+                min={1}
+                max={5}
+                step={0.1}
+                value={plan.peakMultiplier ?? 1}
+                onChange={(e) => update(plan.id, { peakMultiplier: Number(e.target.value) || 1 })}
               />
             </Field>
             <div className="flex flex-col gap-1.5">

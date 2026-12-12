@@ -2,7 +2,7 @@
  * How much of each plan limit a student has used, and the check that runs
  * before every AI request. See src/lib/limits.ts for how usage is counted.
  */
-import { FIVE_HOURS_MS, LIMIT_WINDOWS, PEAK_HOURS, formatReset } from "@/lib/limits";
+import { FIVE_HOURS_MS, LIMIT_WINDOWS, formatReset } from "@/lib/limits";
 import type { LimitWindow, Plan, UsageWindow } from "@/lib/types";
 import { HttpError } from "./auth";
 import { db } from "./db";
@@ -16,20 +16,10 @@ interface UsagePoint {
   created_at: number;
 }
 
-const HOUR_MS = 60 * 60 * 1000;
-
-/** Today's peak hours, or null outside them. */
-function peakNow(now: number) {
-  const midnight = startOf("today", new Date(now));
-  const start = midnight + PEAK_HOURS.start * HOUR_MS;
-  const end = midnight + PEAK_HOURS.end * HOUR_MS;
-  return now >= start && now < end ? { start, end } : null;
-}
-
 /** Where each window starts, now. */
 function windowStarts(now: number): Record<LimitWindow, number> {
   const at = new Date(now);
-  return { fiveHour: now - FIVE_HOURS_MS, daily: startOf("today", at), weekly: startOf("week", at), total: 0, peak: peakNow(now)?.start ?? now };
+  return { fiveHour: now - FIVE_HOURS_MS, daily: startOf("today", at), weekly: startOf("week", at), total: 0 };
 }
 
 /**
@@ -52,11 +42,7 @@ function rollingReset(points: UsagePoint[], used: number, limit: number) {
 export function usageWindows(userId: string, plan: Plan, now = Date.now()): UsageWindow[] {
   const starts = windowStarts(now);
   // Read from the earliest window that has a limit (all usage if there's a total limit).
-  // The peak limit only applies during peak hours, and only on plans that have one.
-  const peak = peakNow(now);
-  const limited = LIMIT_WINDOWS.filter(({ id }) =>
-    id === "total" ? (plan.limits?.total ?? 0) > 0 : id === "peak" ? peak !== null && (plan.limits?.peak ?? 0) > 0 : true
-  );
+  const limited = LIMIT_WINDOWS.filter(({ id }) => id !== "total" || (plan.limits?.total ?? 0) > 0);
   const from = Math.min(...limited.map(({ id }) => starts[id]));
   const points = db()
     .prepare("SELECT units, created_at FROM usage WHERE user_id = ? AND ok = 1 AND created_at >= ? ORDER BY created_at")
@@ -78,7 +64,6 @@ export function usageWindows(userId: string, plan: Plan, now = Date.now()): Usag
     const limit = Math.max(0, plan.limits?.[id] ?? 0) + boost;
     let resetsAt: number | null;
     if (id === "fiveHour") resetsAt = rollingReset(inWindow, used, limit);
-    else if (id === "peak") resetsAt = peak?.end ?? null;
     else if (id === "total" || inWindow.length === 0) resetsAt = null;
     else resetsAt = starts[id] + (id === "daily" ? DAY_MS : 7 * DAY_MS);
     return { window: id, label, used: Math.round(used), limit, resetsAt, ...(boost ? { boost } : {}) };
@@ -96,6 +81,6 @@ export function checkLimits(userId: string, plan: Plan) {
   const blocked = full.sort((a, b) => (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
   if (!blocked) return;
   const when = blocked.resetsAt ? formatReset(blocked.resetsAt) : "soon";
-  const name = { fiveHour: "5-hour", daily: "daily", weekly: "weekly", total: "trial", peak: "peak-hour" }[blocked.window];
+  const name = { fiveHour: "5-hour", daily: "daily", weekly: "weekly", total: "trial" }[blocked.window];
   throw new HttpError(429, `You've used your ${name} limit. You can send more ${when.startsWith("in ") ? when : `on ${when}`}.`);
 }
