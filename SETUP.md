@@ -140,11 +140,11 @@ A simple starting point that fits your plan: a fast, cheap model for Lite, a Son
 
 ### Plans
 
-The app ships with three plans for sale. Each price includes about S$0.60 towards card, PayNow and subscription fees:
+The app ships with three plans for sale. Each price is rounded up to cover card, PayNow and subscription fees:
 
-- **Light** (S$5.60): Study only, the Lite AI tier, the L1 (easiest) test papers, no Tutoring and no question bank drills.
-- **Standard** (S$10.60): Study and the Chat site, the Lite and Standard tiers, Tutoring, question bank drills and every test paper. 3x the usage of Light.
-- **Plus** (S$20.70): everything in Standard, every AI tier and no peak-hour rate. 8x the usage of Light.
+- **Light** (S$6): Study only, the Lite AI tier, the L1 (easiest) test papers, no Tutoring and no question bank drills.
+- **Standard** (S$11): Study and the Chat site, the Lite and Standard tiers, Tutoring, question bank drills and every test paper. 3x the usage of Light.
+- **Plus** (S$22): everything in Standard, every AI tier and no peak-hour rate. 8x the usage of Light.
 
 Parents see the plans that cover Study; chat members see the plans that cover the Chat site (Standard and Plus).
 

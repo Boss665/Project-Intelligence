@@ -302,9 +302,9 @@ const ALL_TIERS: Plan["tiers"] = ["lite", "standard", "pro"];
  */
 export const DEFAULT_PLANS: Plan[] = [
   { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 150_000 }, tiers: ["lite", "standard"], tutoring: false, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 2, products: BOTH },
-  { id: "studylite", name: "Light", price: "S$5.60", limits: windows(500_000), tiers: ["lite"], tutoring: false, practice: false, allPapers: false, peakMultiplier: PEAK, openChats: 3, products: STUDY },
-  { id: "standard", name: "Standard", price: "S$10.60", limits: windows(1_500_000), tiers: ["lite", "standard"], tutoring: true, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 6, products: BOTH },
-  { id: "plus", name: "Plus", price: "S$20.70", limits: windows(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
+  { id: "studylite", name: "Light", price: "S$6", limits: windows(500_000), tiers: ["lite"], tutoring: false, practice: false, allPapers: false, peakMultiplier: PEAK, openChats: 3, products: STUDY },
+  { id: "standard", name: "Standard", price: "S$11", limits: windows(1_500_000), tiers: ["lite", "standard"], tutoring: true, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 6, products: BOTH },
+  { id: "plus", name: "Plus", price: "S$22", limits: windows(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
   // Not sold: the admin's plan, which the admin can also give testers.
   { id: "contributor", name: "Contributor", price: "", limits: windows(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
 ];
@@ -657,17 +657,17 @@ function upgrade(conn: DatabaseSync) {
     const row = conn.prepare("SELECT value FROM settings WHERE key = 'plans'").get() as { value: string } | undefined;
     if (row) {
       const plans = JSON.parse(row.value) as Plan[];
-      const old: Record<string, { names: string[]; price: string }> = {
-        studylite: { names: ["Study Lite", "Lite"], price: "S$5.50" },
-        standard: { names: ["Standard"], price: "S$10.50" },
-        plus: { names: ["Plus"], price: "S$20.50" },
+      const old: Record<string, { names: string[]; prices: string[] }> = {
+        studylite: { names: ["Study Lite", "Lite"], prices: ["S$5.50", "S$5.60"] },
+        standard: { names: ["Standard"], prices: ["S$10.50", "S$10.60"] },
+        plus: { names: ["Plus"], prices: ["S$20.50", "S$20.70"] },
       };
       for (const plan of plans) {
         const was = old[plan.id];
         const now = DEFAULT_PLANS.find((d) => d.id === plan.id);
         if (!was || !now) continue;
         if (was.names.includes(plan.name)) plan.name = now.name;
-        if (plan.price === was.price) plan.price = now.price;
+        if (was.prices.includes(plan.price)) plan.price = now.price;
       }
       conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify(plans));
     }

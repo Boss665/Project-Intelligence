@@ -1804,7 +1804,7 @@ test("the plans keep their promises: Standard has 3x Light's usage and Plus at l
   const weekly = (id: string) => plans.find((p) => p.id === id)!.limits.weekly;
   assert.ok(weekly("standard") >= 3 * weekly("studylite"));
   assert.ok(weekly("plus") >= 6 * weekly("studylite"));
-  assert.deepEqual(["studylite", "standard", "plus"].map((id) => plans.find((p) => p.id === id)?.price), ["S$5.60", "S$10.60", "S$20.70"]);
+  assert.deepEqual(["studylite", "standard", "plus"].map((id) => plans.find((p) => p.id === id)?.price), ["S$6", "S$11", "S$22"]);
 });
 
 test("every token counts: input, cached input and output, however the gateway reports them", async () => {
@@ -1870,7 +1870,7 @@ test("refunds: within 48 hours and 10% of the usage, less S$2, refunded through 
     const offers = ((await (await api("GET", "billing", { cookie })).json()) as { refunds: Array<{ eligible: boolean; amount: string; usedPercent: number }> }).refunds;
     assert.equal(offers.length, 1);
     assert.equal(offers[0].eligible, true);
-    assert.equal(offers[0].amount, "S$8.60", "S$10.60 less the S$2 fee");
+    assert.equal(offers[0].amount, "S$9", "S$11 less the S$2 fee");
     assert.ok(offers[0].usedPercent > 1 && offers[0].usedPercent < 2);
 
     // Someone else can't ask; the payer can, once.
@@ -1880,10 +1880,10 @@ test("refunds: within 48 hours and 10% of the usage, less S$2, refunded through 
 
     const admin = adminCookie();
     const queue = (await (await api("GET", "admin/payments", { cookie: admin })).json()) as { refunds: Array<{ id: string; refund: { amount: string; reason: string } }> };
-    assert.deepEqual(queue.refunds.map((p) => [p.id, p.refund.amount, p.refund.reason]), [[paymentId, "S$8.60", "Wrong plan"]]);
+    assert.deepEqual(queue.refunds.map((p) => [p.id, p.refund.amount, p.refund.reason]), [[paymentId, "S$9", "Wrong plan"]]);
     assert.equal((await api("POST", `admin/payments/${paymentId}/refund`, { cookie: admin, json: { action: "refund" } })).status, 200);
     assert.equal(stripe.refunds.length, 1);
-    assert.equal(stripe.refunds[0].form.get("amount"), "860");
+    assert.equal(stripe.refunds[0].form.get("amount"), "900");
     assert.equal(stripe.refunds[0].form.get("payment_intent"), "pi_test_1");
     assert.equal(stripe.refunds[0].key, `refund-${paymentId}`);
     assert.ok(paidUntil() <= before - 29 * DAY, "the days come off");
@@ -1925,7 +1925,7 @@ test("a PayNow transfer is refunded by the admin by hand, or declined", async ()
   assert.equal((await api("POST", `admin/payments/${first}/refund`, { cookie: admin, json: { action: "refund" } })).status, 400, "no Stripe payment to refund");
   assert.equal((await api("POST", `admin/payments/${first}/refund`, { cookie: admin, json: { action: "manual" } })).status, 200);
   const row = db().prepare("SELECT refund_status, refund_cents FROM payments WHERE id = ?").get(first) as { refund_status: string; refund_cents: number };
-  assert.deepEqual([row.refund_status, row.refund_cents], ["refunded", 1870]);
+  assert.deepEqual([row.refund_status, row.refund_cents], ["refunded", 2000]);
 
   const second = await transfer();
   await api("POST", `payments/${second}/refund`, { cookie });
@@ -1964,7 +1964,7 @@ test("subscriptions: card only, renew every period through invoice.paid once eac
     assert.equal(form.get("payment_method_types[1]"), null, "no PayNow on a subscription");
     assert.equal(form.get("line_items[0][price_data][recurring][interval]"), "day");
     assert.equal(form.get("line_items[0][price_data][recurring][interval_count]"), "30");
-    assert.equal(form.get("line_items[0][price_data][unit_amount]"), "1060");
+    assert.equal(form.get("line_items[0][price_data][unit_amount]"), "1100");
     assert.ok(stripe.versions.has("2024-06-20"), "the API version is pinned");
 
     // The first payment goes through: the subscription is remembered.
@@ -1975,7 +1975,7 @@ test("subscriptions: card only, renew every period through invoice.paid once eac
     assert.ok(afterFirst > Date.now() + 29 * DAY);
     const billing = async () =>
       (await (await api("GET", "billing", { cookie })).json()) as { subscriptions: Array<{ id: string; renews: boolean; amount: string; status: string }> };
-    assert.deepEqual((await billing()).subscriptions.map((s) => [s.id, s.renews, s.amount]), [["sub_test_1", true, "S$10.60"]]);
+    assert.deepEqual((await billing()).subscriptions.map((s) => [s.id, s.renews, s.amount]), [["sub_test_1", true, "S$11"]]);
 
     // A second subscription for the same account is refused while one renews.
     assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "plus", method: "subscription" } })).status, 400);
@@ -1983,7 +1983,7 @@ test("subscriptions: card only, renew every period through invoice.paid once eac
     // The first invoice is the checkout's: it adds nothing more. A renewal adds a period, once.
     const invoice = (n: number, reason: string) => ({
       type: "invoice.paid",
-      data: { object: { id: `in_renew_${n}`, subscription: "sub_test_1", billing_reason: reason, amount_paid: 1060, currency: "sgd", payment_intent: `pi_renew_${n}` } },
+      data: { object: { id: `in_renew_${n}`, subscription: "sub_test_1", billing_reason: reason, amount_paid: 1100, currency: "sgd", payment_intent: `pi_renew_${n}` } },
     });
     await webhook(invoice(0, "subscription_create"));
     assert.equal(paidUntil(), afterFirst);
@@ -1991,7 +1991,7 @@ test("subscriptions: card only, renew every period through invoice.paid once eac
     await webhook(invoice(1, "subscription_cycle"));
     assert.ok(Math.abs(paidUntil() - (afterFirst + 30 * DAY)) < 5000, "one renewal adds 30 days, once");
     const renewal = db().prepare("SELECT status, kind, amount_cents, stripe_payment_intent FROM payments WHERE stripe_invoice = 'in_renew_1'").get() as Record<string, unknown>;
-    assert.deepEqual({ ...renewal }, { status: "confirmed", kind: "subscription", amount_cents: 1060, stripe_payment_intent: "pi_renew_1" });
+    assert.deepEqual({ ...renewal }, { status: "confirmed", kind: "subscription", amount_cents: 1100, stripe_payment_intent: "pi_renew_1" });
 
     // Turning renewal off goes to Stripe; Stripe's update webhook keeps it in step.
     const off = (await (await api("PUT", "subscriptions/sub_test_1/renewal", { cookie, json: { on: false } })).json()) as Array<{ renews: boolean }>;
@@ -2007,7 +2007,7 @@ test("subscriptions: card only, renew every period through invoice.paid once eac
     assert.equal((await api("POST", `payments/${renewalId}/refund`, { cookie })).status, 200);
     assert.equal((await api("POST", `admin/payments/${renewalId}/refund`, { cookie: adminCookie(), json: { action: "refund" } })).status, 200);
     assert.equal(stripe.refunds.at(-1)?.form.get("payment_intent"), "pi_renew_1");
-    assert.equal(stripe.refunds.at(-1)?.form.get("amount"), "860");
+    assert.equal(stripe.refunds.at(-1)?.form.get("amount"), "900");
     assert.deepEqual(stripe.subscriptionCalls.at(-1)?.slice(0, 2), ["DELETE", "sub_test_1"]);
     assert.deepEqual((await billing()).subscriptions, [], "an ended subscription isn't listed");
 
@@ -2032,19 +2032,19 @@ test("a subscription's promo code comes off the first payment only, and its firs
     assert.equal((await api("POST", "promo", { cookie, json: { code } })).status, 200);
     const started = (await (await api("POST", "billing/payments", { cookie, json: { planId: "plus", method: "subscription" } })).json()) as { id: string; amount: string };
     const form = stripe.opened[0];
-    assert.equal(form.get("line_items[0][price_data][unit_amount]"), "2070", "renewals charge the full price");
+    assert.equal(form.get("line_items[0][price_data][unit_amount]"), "2200", "renewals charge the full price");
     assert.ok(form.get("discounts[0][coupon]"), "a once-off coupon for the first payment");
     const session = stripe.sessions.get("cs_test_1")!;
-    assert.equal(session.amount_total, 1035);
+    assert.equal(session.amount_total, 1100);
     Object.assign(session, { status: "complete", payment_status: "paid" });
     await webhook({ type: "checkout.session.completed", data: { object: session } });
     assert.equal((db().prepare("SELECT status FROM payments WHERE id = ?").get(started.id) as { status: string }).status, "confirmed");
-    assert.equal((db().prepare("SELECT cents FROM subscriptions WHERE id = 'sub_promo_1'").get() as { cents: number }).cents, 2070);
+    assert.equal((db().prepare("SELECT cents FROM subscriptions WHERE id = 'sub_promo_1'").get() as { cents: number }).cents, 2200);
 
     await api("POST", `payments/${started.id}/refund`, { cookie });
     assert.equal((await api("POST", `admin/payments/${started.id}/refund`, { cookie: adminCookie(), json: { action: "refund" } })).status, 200);
     assert.equal(stripe.refunds.at(-1)?.form.get("payment_intent"), "pi_in_promo_1", "found through the first invoice");
-    assert.equal(stripe.refunds.at(-1)?.form.get("amount"), "835", "S$10.35 paid, less S$2");
+    assert.equal(stripe.refunds.at(-1)?.form.get("amount"), "900", "S$11 paid, less S$2");
   } finally {
     stripe.close();
   }

@@ -181,7 +181,7 @@ export interface Subscription {
   childId: string;
   childName: string;
   planName: string;
-  /** What each renewal charges, e.g. "S$10.60". */
+  /** What each renewal charges, e.g. "S$11". */
   amount: string;
   /** "card-problem": the last renewal failed and Stripe is retrying the card. */
   status: "active" | "card-problem";

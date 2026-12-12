@@ -44,8 +44,8 @@ export default function Page() {
 
       <PolicySection n={2} title="Administrative fee">
         <p>
-          A <strong>{FEE} administrative fee</strong> is kept from every refund to cover payment processing. For example, if you paid S$10.60,
-          you get back S$8.60. If you used a promo code, the refund is based on what you actually paid. A payment of {FEE} or less can&apos;t be
+          A <strong>{FEE} administrative fee</strong> is kept from every refund to cover payment processing. For example, if you paid S$11,
+          you get back S$9. If you used a promo code, the refund is based on what you actually paid. A payment of {FEE} or less can&apos;t be
           refunded.
         </p>
       </PolicySection>
