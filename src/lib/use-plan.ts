@@ -11,11 +11,11 @@ export function useMyPlan() {
   const plan = plans?.find((p) => p.id === (me?.role === "admin" ? CONTRIBUTOR_PLAN : me?.planId));
   return {
     plan,
-    /** Unknown until loaded; then false on plans without Tutoring (Study Lite). */
+    /** Unknown until loaded; then false on plans without Tutoring (Lite). */
     tutoring: me?.role === "admin" || plan?.tutoring !== false,
-    /** False on plans without question bank drills (Study Lite). */
+    /** False on plans without question bank drills (Lite). */
     practice: me?.role === "admin" || plan?.practice !== false,
-    /** False on plans with L1 test papers only (Study Lite). */
+    /** False on plans with L1 test papers only (Lite). */
     allPapers: me?.role === "admin" || plan?.allPapers !== false,
   };
 }

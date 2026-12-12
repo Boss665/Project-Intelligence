@@ -592,7 +592,7 @@ test("a chat member pays for themselves; the admin's confirmation adds the time"
   const cookie = cookieFor(id);
 
   assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "trial" } })).status, 400, "free trials aren't sold");
-  assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "studylite" } })).status, 400, "Study Lite covers Study only");
+  assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "studylite" } })).status, 400, "Lite covers Study only");
   assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "contributor" } })).status, 400, "Contributor isn't sold");
   const payment = (await (await api("POST", "billing/payments", { cookie, json: { planId: "plus" } })).json()) as { id: string; reference: string; parentName: string };
   assert.match(payment.reference, /^NS-/);
@@ -1710,7 +1710,7 @@ test("Secondary 3, 4 and 5 are one level, O Levels, and older accounts move to i
   for (const id of ids) assert.equal((db().prepare("SELECT level FROM users WHERE id = ?").get(id) as { level: string }).level, "O Levels");
 });
 
-test("Study Lite gets the L1 papers only and no question bank drills; Standard gets both", async () => {
+test("Lite gets the L1 papers only and no question bank drills; Standard gets both", async () => {
   const level = "Secondary 1";
   const admin = newAdminCookie();
   await addLive(admin, level, { topic: "Integers", difficulty: 1, type: "short", text: "What is -3 + 5?", marks: 1, answer: "2" });
@@ -1732,7 +1732,7 @@ test("Study Lite gets the L1 papers only and no question bank drills; Standard g
   assert.equal((await api("GET", `practice/papers/${hard.id}/download`, { cookie })).status, 403);
   assert.equal((await api("POST", `practice/papers/${easy.id}/start`, { cookie })).status, 200);
   const drill = await api("POST", "practice/drills", { cookie, json: { subject: "Mathematics", topics: ["Integers"] } });
-  assert.equal(drill.status, 403, "no drills on Study Lite");
+  assert.equal(drill.status, 403, "no drills on Lite");
 
   db().prepare("UPDATE users SET plan_id = 'standard' WHERE id = ?").run(lite);
   assert.equal(((await (await api("GET", "practice/papers", { cookie })).json()) as unknown[]).length, 2);
@@ -1741,7 +1741,7 @@ test("Study Lite gets the L1 papers only and no question bank drills; Standard g
   assert.notEqual(allowed.status, 403, "drills are in Standard");
 });
 
-test("weekday evenings (5pm to 9pm) count 1.5x on Study Lite and Standard, not on Plus", async () => {
+test("weekday evenings (5pm to 9pm) count 1.5x on Lite and Standard, not on Plus", async () => {
   const { isPeakHour } = await import("./time");
   const { PEAK_HOURS } = await import("../lib/limits");
   // Singapore time (UTC+8). 2026-12-14 is a Monday; 2026-12-19 a Saturday.
@@ -1758,7 +1758,8 @@ test("weekday evenings (5pm to 9pm) count 1.5x on Study Lite and Standard, not o
   assert.ok(plans.every((p) => !("peak" in p.limits)), "no separate peak limit");
 });
 
-test("the plans keep their promises: Standard has 3x Study Lite's usage and Plus at least 6x", () => {
+test("the plans keep their promises: Standard has 3x Lite's usage and Plus at least 6x", () => {
+  assert.equal(getSetting<Array<{ id: string; name: string }>>("plans").find((p) => p.id === "studylite")?.name, "Lite");
   const plans = getSetting<Array<{ id: string; price: string; limits: { weekly: number } }>>("plans");
   const weekly = (id: string) => plans.find((p) => p.id === id)!.limits.weekly;
   assert.ok(weekly("standard") >= 3 * weekly("studylite"));

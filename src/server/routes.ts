@@ -713,7 +713,7 @@ function tutorInstructions(session: TutoringSession) {
   );
 }
 
-/** Tutoring isn't on every plan (not on Study Lite). */
+/** Tutoring isn't on every plan (not on Lite). */
 function checkTutoring(user: UserRow) {
   if (planOf(user).tutoring === false) {
     throw new HttpError(403, "Tutoring isn't included in your plan. A parent can upgrade it on their Family page.", "no-tutoring");

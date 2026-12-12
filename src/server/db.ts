@@ -274,7 +274,7 @@ const DEFAULT_TIERS: TierSettings = {
  * src/lib/limits.ts). With Standard at 3x and Pro at 6x, a unit costs about
  * the same on either tier. Per day is 40% of the week and every 5 hours 25%,
  * so a long homework sitting isn't cut short; the weekly limit is what keeps
- * the cost down. On weekday evenings (PEAK_HOURS), usage on Study Lite and
+ * the cost down. On weekday evenings (PEAK_HOURS), usage on Lite and
  * Standard counts 1.5x; Plus has no peak rate.
  */
 const windows = (weekly: number) => ({ fiveHour: weekly / 4, daily: (weekly * 2) / 5, weekly, total: 0 });
@@ -284,11 +284,11 @@ const BOTH: Plan["products"] = ["study", "chat"];
 const ALL_TIERS: Plan["tiers"] = ["lite", "standard", "pro"];
 /**
  * Three plans (Dec 2026), each priced with S$0.50 to cover card and PayNow
- * fees. Standard has 3x Study Lite's usage and Plus 8x.
+ * fees. Standard has 3x Lite's usage and Plus 8x.
  */
 export const DEFAULT_PLANS: Plan[] = [
   { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 150_000 }, tiers: ["lite", "standard"], tutoring: false, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 2, products: BOTH },
-  { id: "studylite", name: "Study Lite", price: "S$5.50", limits: windows(500_000), tiers: ["lite"], tutoring: false, practice: false, allPapers: false, peakMultiplier: PEAK, openChats: 3, products: STUDY },
+  { id: "studylite", name: "Lite", price: "S$5.50", limits: windows(500_000), tiers: ["lite"], tutoring: false, practice: false, allPapers: false, peakMultiplier: PEAK, openChats: 3, products: STUDY },
   { id: "standard", name: "Standard", price: "S$10.50", limits: windows(1_500_000), tiers: ["lite", "standard"], tutoring: true, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 6, products: BOTH },
   { id: "plus", name: "Plus", price: "S$20.50", limits: windows(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
   // Not sold: the admin's plan, which the admin can also give testers.
@@ -587,7 +587,7 @@ function upgrade(conn: DatabaseSync) {
     conn.prepare("INSERT INTO settings (key, value) VALUES ('pricing_v3', '1')").run();
   }
 
-  // Three plans (Dec 2026): Study Lite, Standard and Plus replace the Study, Chat and Unified
+  // Three plans (Dec 2026): Lite, Standard and Plus replace the Study, Chat and Unified
   // plans. Everyone on a removed plan, and their waiting payments, moves to the closest one.
   if (!conn.prepare("SELECT 1 FROM settings WHERE key = 'pricing_v4'").get()) {
     const removed = ["basic", "pro", "max", "max5", "chat", "chatpro", "unified"];
@@ -628,6 +628,17 @@ function upgrade(conn: DatabaseSync) {
       conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify(plans));
     }
     conn.prepare("INSERT INTO settings (key, value) VALUES ('peak_rate', '1')").run();
+  }
+
+  // Study Lite is now called Lite (Dec 2026); a name the admin changed stays.
+  const renameRow = conn.prepare("SELECT value FROM settings WHERE key = 'plans'").get() as { value: string } | undefined;
+  if (renameRow) {
+    const plans = JSON.parse(renameRow.value) as Plan[];
+    const lite = plans.find((p) => p.id === "studylite" && p.name === "Study Lite");
+    if (lite) {
+      lite.name = "Lite";
+      conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify(plans));
+    }
   }
 }
 

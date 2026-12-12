@@ -142,9 +142,9 @@ A simple starting point that fits your plan: a fast, cheap model for Lite, a Son
 
 The app ships with three plans for sale. Each price includes S$0.50 towards card and PayNow fees:
 
-- **Study Lite** (S$5.50): Study only, the Lite AI tier, the L1 (easiest) test papers, no Tutoring and no question bank drills.
-- **Standard** (S$10.50): Study and the Chat site, the Lite and Standard tiers, Tutoring, question bank drills and every test paper. 3x the usage of Study Lite.
-- **Plus** (S$20.50): everything in Standard, every AI tier and no peak-hour rate. 8x the usage of Study Lite.
+- **Lite** (S$5.50): Study only, the Lite AI tier, the L1 (easiest) test papers, no Tutoring and no question bank drills.
+- **Standard** (S$10.50): Study and the Chat site, the Lite and Standard tiers, Tutoring, question bank drills and every test paper. 3x the usage of Lite.
+- **Plus** (S$20.50): everything in Standard, every AI tier and no peak-hour rate. 8x the usage of Lite.
 
 Parents see the plans that cover Study; chat members see the plans that cover the Chat site (Standard and Plus).
 
@@ -156,10 +156,10 @@ There are also two plans nobody buys. **Free trial** is what new students and ch
 | **Price per month** | Shown on the **Plans** pages and charged at checkout. Leave it empty on Free trial and Contributor. This is the full amount parents pay; no GST is added. |
 | **Usage limits, in tokens** | Four limits: **Every 5 hours** (a rolling window over the last 5 hours), **Per day** (resets at midnight), **Per week** (resets Monday at midnight), Singapore time, and **In total** (never resets; used by the Free trial). Every token a message uses (input, cached input and output) counts once on Lite, 3 times on Standard and 6 times on Pro (the multipliers in **AI tiers**). Leave a limit empty for no limit. |
 | **AI tiers included** | Which tiers the plan can use. A student can see other tiers in the menu, marked with the plan that unlocks them, but can't use them. |
-| **Tools: Tutoring** | Whether the plan includes Tutoring. Off on the Free trial and Study Lite. |
-| **Question bank practice** | Whether the plan includes topic drills from the question bank. Off on Study Lite. |
-| **Peak-hour multiplier** | On weekdays from 5pm to 9pm, Singapore time, usage counts this many times over, on top of the tier multiplier. 1.5 on the Free trial, Study Lite and Standard; 1 (none) on Plus and Contributor. |
-| **All test papers** | Off means the plan only sees L1 papers. You set a paper's level (L1, L2 or L3) on **Test papers**; papers made before levels existed are L2. Off on Study Lite. |
+| **Tools: Tutoring** | Whether the plan includes Tutoring. Off on the Free trial and Lite. |
+| **Question bank practice** | Whether the plan includes topic drills from the question bank. Off on Lite. |
+| **Peak-hour multiplier** | On weekdays from 5pm to 9pm, Singapore time, usage counts this many times over, on top of the tier multiplier. 1.5 on the Free trial, Lite and Standard; 1 (none) on Plus and Contributor. |
+| **All test papers** | Off means the plan only sees L1 papers. You set a paper's level (L1, L2 or L3) on **Test papers**; papers made before levels existed are L2. Off on Lite. |
 
 Press **Save plans**.
 
@@ -168,18 +168,18 @@ The starting limits are:
 | Plan | Every 5 hours | Per day | Per week | In total |
 | --- | --- | --- | --- | --- |
 | Free trial | – | – | – | 150,000 |
-| Study Lite | 125,000 | 200,000 | 500,000 | – |
+| Lite | 125,000 | 200,000 | 500,000 | – |
 | Standard | 375,000 | 600,000 | 1,500,000 | – |
 | Plus | 1,000,000 | 1,600,000 | 4,000,000 | – |
 | Contributor | 1,000,000 | 1,600,000 | 4,000,000 | – |
 
-The daily limit is 40% of the week and the 5-hour limit 25%, so a long homework sitting isn't cut short. On Study Lite and Standard, usage on weekdays from 5pm to 9pm counts 1.5x; Plus has no peak rate.
+The daily limit is 40% of the week and the 5-hour limit 25%, so a long homework sitting isn't cut short. On Lite and Standard, usage on weekdays from 5pm to 9pm counts 1.5x; Plus has no peak rate.
 
 A typical message uses roughly 1,500 to 3,000 tokens, including the system prompt and the chat so far. Check the limits against your provider's prices before launch: a student who uses a full weekly limit on Pro every week can cost more than their plan brings in.
 
 **Parents pay online by PayNow or card through Stripe, or by PayNow transfer that you confirm.** See [Free trials and parent payments](#free-trials-and-parent-payments) below. You can still change a student's plan by hand in the **Plan** column on **Users & access**.
 
-When this version first starts, anyone on an earlier plan moves to the closest new one: Study Basic to Study Lite; Study Pro and Chat to Standard; Study Max, Chat Pro and Unified to Plus. Plans you added yourself stay as they are.
+When this version first starts, anyone on an earlier plan moves to the closest new one: Study Basic to Lite; Study Pro and Chat to Standard; Study Max, Chat Pro and Unified to Plus. Plans you added yourself stay as they are.
 
 ### Promo codes
 
