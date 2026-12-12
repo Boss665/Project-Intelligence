@@ -10,6 +10,7 @@
  */
 import { DEFAULT_PROMPTS } from "./prompts";
 import type {
+  Difficulty,
   BankCoverage,
   BankQuestion,
   BankStatus,
@@ -412,9 +413,9 @@ export function uploadQuestions(input: { files: File[]; subject: string; level: 
 
 export const listPapers = () => get<Paper[]>("/admin/papers");
 export const getPaper = (id: string) => get<PaperDetail>(`/admin/papers/${id}`);
-export const createPaper = (input: { title: string; subject: string; level: string; durationMin: number; sections: Array<Partial<PaperSection>> }) =>
+export const createPaper = (input: { title: string; subject: string; level: string; durationMin: number; difficulty: Difficulty; sections: Array<Partial<PaperSection>> }) =>
   call<PaperDetail>("POST", "/admin/papers", input);
-export const editPaper = (id: string, changes: Partial<Pick<Paper, "title" | "durationMin" | "unlockCost" | "status" | "sections">>) =>
+export const editPaper = (id: string, changes: Partial<Pick<Paper, "title" | "durationMin" | "unlockCost" | "difficulty" | "status" | "sections">>) =>
   call<PaperDetail>("PATCH", `/admin/papers/${id}`, changes);
 export const swapPaperQuestion = (id: string, questionId: string) => call<PaperDetail>("POST", `/admin/papers/${id}/swap`, { questionId });
 export const fillPaperWithAI = (id: string) => call<PaperDetail>("POST", `/admin/papers/${id}/fill-ai`);

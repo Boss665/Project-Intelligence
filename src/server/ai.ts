@@ -19,7 +19,7 @@ export function planOf(user: UserRow): Plan {
   const plans = getSetting<Plan[]>("plans");
   // Admins are always on Contributor, with every tier and tool, so they can test before students do.
   const id = user.role === "admin" ? CONTRIBUTOR_PLAN : user.plan_id;
-  const plan = plans.find((p) => p.id === id) ?? plans.find((p) => p.id === "basic") ?? plans[0];
+  const plan = plans.find((p) => p.id === id) ?? plans.find((p) => p.id === "studylite") ?? plans[0];
   return user.role === "admin" ? { ...plan, tiers: ["lite", "standard", "pro"], tutoring: true } : plan;
 }
 

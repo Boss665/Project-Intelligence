@@ -3,7 +3,7 @@
 import { ArrowUpRight, Check } from "lucide-react";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { PaymentReturnNote, PaymentsClosedNote, PromoCard, tierLine, usageLine } from "@/components/student/plans";
+import { PaymentReturnNote, PaymentsClosedNote, PromoCard, studyLines, tierLine, usageLine } from "@/components/student/plans";
 import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, Tag } from "@/components/ui/core";
 import { accessLabel } from "@/lib/access";
 import { cancelOwnPayment, getMe, getMyBilling, getPlans, getTierSettings, keys, payForSelf, type MyBilling, type PayMethod } from "@/lib/api";
@@ -60,9 +60,9 @@ export function ChatPlansScreen() {
               current={plan.id === me?.planId}
               features={[
                 tierLine(plan, tierName),
-                usageLine(plan, forSale[i - 1]),
+                usageLine(plan, i > 0 ? forSale[0] : undefined),
                 `Keeps ${openChatsOf(plan)} chats at once`,
-                ...(planIncludes(plan, "study") ? ["Nightfall Study included"] : []),
+                ...(planIncludes(plan, "study") ? ["Nightfall Study included", ...studyLines(plan)] : []),
               ]}
               me={me}
               billing={member ? billing : undefined}

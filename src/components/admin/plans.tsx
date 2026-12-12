@@ -97,7 +97,7 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
         id: `new-${crypto.randomUUID()}`,
         name: "New plan",
         price: "",
-        limits: { fiveHour: 0, daily: 0, weekly: 0, total: 0 },
+        limits: { fiveHour: 0, daily: 0, weekly: 0, total: 0, peak: 0 },
         tiers: ["lite", "standard"],
         tutoring: false,
         openChats: DEFAULT_OPEN_CHATS,
@@ -207,6 +207,18 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
               description="Step-by-step tutor sessions"
               checked={plan.tutoring !== false}
               onChange={(on) => update(plan.id, { tutoring: on })}
+            />
+            <SwitchRow
+              title="Question bank practice"
+              description="Drills from the question bank"
+              checked={plan.practice !== false}
+              onChange={(on) => update(plan.id, { practice: on })}
+            />
+            <SwitchRow
+              title="All test papers"
+              description="Off: L1 (easiest) papers only"
+              checked={plan.allPapers !== false}
+              onChange={(on) => update(plan.id, { allPapers: on })}
             />
           </Card>
         ))}

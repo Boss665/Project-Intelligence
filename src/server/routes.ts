@@ -237,7 +237,7 @@ const signUp: Handler = async ({ request }) => {
   const id = newId("u");
   db()
     .prepare(
-      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, 'waiting', 'basic', ?, ?, ?)"
+      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, 'waiting', 'studylite', ?, ?, ?)"
     )
     .run(id, name, email, hashPassword(password), role, REGIONS[0], level, Date.now());
   return withCookie({ role, status: "waiting" }, startSession(id));
@@ -710,7 +710,7 @@ function tutorInstructions(session: TutoringSession) {
   );
 }
 
-/** Tutoring isn't on every plan (not on Basic). */
+/** Tutoring isn't on every plan (not on Study Lite). */
 function checkTutoring(user: UserRow) {
   if (planOf(user).tutoring === false) {
     throw new HttpError(403, "Tutoring isn't included in your plan. A parent can upgrade it on their Family page.", "no-tutoring");
@@ -961,6 +961,9 @@ const practiceOverview: Handler = ({ user, url }) => practice.overview(user, tex
 const startDrill: Handler = async ({ request, user }) => {
   const input = await body(request);
   const topics = (Array.isArray(input.topics) ? input.topics : []).map((t) => text(t, 100)).filter(Boolean).slice(0, 5);
+  if (user.role !== "admin" && planOf(user).practice === false) {
+    throw new HttpError(403, "Question bank practice isn't included in your plan. A parent can upgrade it on their Family page.", "no-practice");
+  }
   return practice.startDrill(user, text(input.subject, 60), topics);
 };
 
@@ -994,6 +997,7 @@ function studentPapers(user: UserRow, ids: string[]) {
   return ids.map((id) => {
     const paper = papers.getPublishedPaper(id);
     if (!paper || paper.level !== user.level) throw new HttpError(404, "Paper not found.");
+    if (!practice.paperInPlan(user, paper)) throw practice.paperNotInPlan();
     if (practice.isLocked(user, paper)) throw new HttpError(403, `Unlock "${paper.title}" with points first.`);
     return paper;
   });
@@ -1412,9 +1416,12 @@ const putPlans: Handler = async ({ request }) => {
         daily: limit(next.limits?.daily),
         weekly: limit(next.limits?.weekly),
         total: limit(next.limits?.total),
+        peak: limit(next.limits?.peak),
       },
       tiers: TIER_IDS.filter((id) => Array.isArray(next.tiers) && next.tiers.includes(id)),
       tutoring: typeof next.tutoring === "boolean" ? next.tutoring : (old?.tutoring ?? true),
+      practice: typeof next.practice === "boolean" ? next.practice : (old?.practice ?? true),
+      allPapers: typeof next.allPapers === "boolean" ? next.allPapers : (old?.allPapers ?? true),
       openChats: Math.min(50, Math.max(1, Math.floor(Number(next.openChats)) || openChatsOf(old))),
       products,
     };
@@ -1638,7 +1645,7 @@ const addChild: Handler = async ({ request, user }) => {
   const id = newId("u");
   db()
     .prepare(
-      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, parent_id, created_at) VALUES (?, ?, ?, ?, 'student', 'active', 'basic', ?, ?, ?, ?)"
+      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, parent_id, created_at) VALUES (?, ?, ?, ?, 'student', 'active', 'studylite', ?, ?, ?, ?)"
     )
     .run(id, name, email, hashPassword(password), REGIONS[0], level, user.id, Date.now());
   startTrial(id);
@@ -1665,7 +1672,7 @@ const addAccount: Handler = async ({ request }) => {
   const id = newId("u");
   db()
     .prepare(
-      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, 'active', 'basic', ?, ?, ?)"
+      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, 'active', 'studylite', ?, ?, ?)"
     )
     .run(id, name, email, hashPassword(password), role, REGIONS[0], level, Date.now());
   startTrial(id);

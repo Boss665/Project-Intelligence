@@ -85,10 +85,10 @@ test("paying during a trial adds the paid days after the trial ends", () => {
   const now = Date.now();
   startTrial(id, now);
   const { trial_ends_at } = db().prepare("SELECT trial_ends_at FROM users WHERE id = ?").get(id) as { trial_ends_at: number };
-  addPaidDays(id, 30, "pro", now);
+  addPaidDays(id, 30, "plus", now);
   const after = db().prepare("SELECT paid_until, plan_id FROM users WHERE id = ?").get(id) as { paid_until: number; plan_id: string };
   assert.equal(after.paid_until, trial_ends_at + 30 * DAY);
-  assert.equal(after.plan_id, "pro");
+  assert.equal(after.plan_id, "plus");
 });
 
 /* ---------- the AI request guard ---------- */
@@ -538,7 +538,7 @@ function adminCookie() {
 test("a Chat site sign-up is a chat member: no level, approved by the admin, then a trial on the chat trial plan", async () => {
   const billingBefore = getSetting<Record<string, unknown> | undefined>("billing");
   try {
-    setSetting("billing", { ...billingBefore, chatTrialPlan: "basic" });
+    setSetting("billing", { ...billingBefore, chatTrialPlan: "standard" });
     const signup = await api("POST", "auth/signup", { json: { name: "Ana", email: "ana@chat.test", password: "a-long-password", accountType: "member" } });
     assert.equal(signup.status, 200);
     const row = db().prepare("SELECT id, role, status, level FROM users WHERE email = 'ana@chat.test'").get() as { id: string; role: string; status: string; level: string };
@@ -548,7 +548,7 @@ test("a Chat site sign-up is a chat member: no level, approved by the admin, the
     assert.equal(pending.find((p) => p.id === row.id)?.role, "member");
     assert.equal((await api("POST", `admin/pending/${row.id}/approve`, { cookie: adminCookie() })).status, 200);
     const after = db().prepare("SELECT plan_id, trial_ends_at FROM users WHERE id = ?").get(row.id) as { plan_id: string; trial_ends_at: number };
-    assert.equal(after.plan_id, "basic");
+    assert.equal(after.plan_id, "standard");
     assert.ok(after.trial_ends_at > Date.now());
 
     const people = (await (await api("GET", "admin/students", { cookie: adminCookie() })).json()) as Array<{ id: string; role: string }>;
@@ -592,9 +592,9 @@ test("a chat member pays for themselves; the admin's confirmation adds the time"
   const cookie = cookieFor(id);
 
   assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "trial" } })).status, 400, "free trials aren't sold");
-  assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "pro" } })).status, 400, "Study Pro covers Study only");
+  assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "studylite" } })).status, 400, "Study Lite covers Study only");
   assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "contributor" } })).status, 400, "Contributor isn't sold");
-  const payment = (await (await api("POST", "billing/payments", { cookie, json: { planId: "chatpro" } })).json()) as { id: string; reference: string; parentName: string };
+  const payment = (await (await api("POST", "billing/payments", { cookie, json: { planId: "plus" } })).json()) as { id: string; reference: string; parentName: string };
   assert.match(payment.reference, /^NS-/);
   assert.equal(payment.parentName, "themselves");
   const mine = (await (await api("GET", "billing", { cookie })).json()) as { waiting: { id: string } | null };
@@ -602,11 +602,11 @@ test("a chat member pays for themselves; the admin's confirmation adds the time"
 
   assert.equal((await api("POST", `admin/payments/${payment.id}/confirm`, { cookie: adminCookie() })).status, 200);
   const after = db().prepare("SELECT plan_id, paid_until FROM users WHERE id = ?").get(id) as { plan_id: string; paid_until: number };
-  assert.equal(after.plan_id, "chatpro");
+  assert.equal(after.plan_id, "plus");
   assert.ok(after.paid_until > Date.now() + 29 * DAY);
 
   // A student's plan is paid by a parent, not by the student.
-  assert.equal((await api("POST", "billing/payments", { cookie: cookieFor(addTrialStudent()), json: { planId: "pro" } })).status, 403);
+  assert.equal((await api("POST", "billing/payments", { cookie: cookieFor(addTrialStudent()), json: { planId: "standard" } })).status, 403);
 });
 
 /** A stand-in Stripe that opens Checkout sessions and reports whatever `sessions` holds. */
@@ -673,7 +673,7 @@ test("paying online through Stripe: only a signed, full payment adds the time, a
       .prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Kai', ?, 'x', 'member', 'active', ?)")
       .run(id, `${id}@chat.test`, Date.now());
     const cookie = cookieFor(id);
-    const started = (await (await api("POST", "billing/payments", { cookie, json: { planId: "chatpro", method: "stripe" } })).json()) as {
+    const started = (await (await api("POST", "billing/payments", { cookie, json: { planId: "plus", method: "stripe" } })).json()) as {
       id: string;
       checkoutUrl: string;
       method: string;
@@ -716,7 +716,7 @@ test("paying online through Stripe: only a signed, full payment adds the time, a
     assert.equal((await api("POST", `payments/${started.id}/check`, { cookie: cookieFor(addTrialStudent()) })).status, 404);
 
     // A checkout left to expire is cancelled.
-    const second = (await (await api("POST", "billing/payments", { cookie, json: { planId: "chat", method: "stripe" } })).json()) as { id: string };
+    const second = (await (await api("POST", "billing/payments", { cookie, json: { planId: "standard", method: "stripe" } })).json()) as { id: string };
     await webhook({ type: "checkout.session.expired", data: { object: { ...stripe.sessions.get("cs_test_2")!, status: "expired" } } });
     assert.equal((db().prepare("SELECT status FROM payments WHERE id = ?").get(second.id) as { status: string }).status, "cancelled");
   } finally {
@@ -730,12 +730,12 @@ test("without Stripe set up, online payment is refused and the PayNow transfer s
     .prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Kai', ?, 'x', 'member', 'active', ?)")
     .run(id, `${id}@chat.test`, Date.now());
   const cookie = cookieFor(id);
-  assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "chat", method: "stripe" } })).status, 400);
-  assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "chat" } })).status, 200);
+  assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "standard", method: "stripe" } })).status, 400);
+  assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "standard" } })).status, 200);
   const billingBefore = getSetting<Record<string, unknown> | undefined>("billing") ?? {};
   try {
     setSetting("billing", { ...billingBefore, manualPayNow: false });
-    assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "chat" } })).status, 400, "transfer switched off");
+    assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "standard" } })).status, 400, "transfer switched off");
   } finally {
     setSetting("billing", billingBefore);
   }
@@ -751,13 +751,13 @@ test("the admin can add a Chat-only plan and remove it, but not a built-in plan 
     assert.ok(plus && plus.id.startsWith("plan"), "a new plan gets its own id");
     assert.deepEqual(plus.products, ["chat"]);
 
-    assert.equal((await save(added.filter((p) => p.id !== "basic"))).status, 400, "built-in plans stay");
+    assert.equal((await save(added.filter((p) => p.id !== "studylite"))).status, 400, "built-in plans stay");
     assert.equal((await save(added.map((p) => (p.id === plus.id ? { ...p, products: [] } : p)))).status, 400, "a plan covers at least one product");
 
     const member = addStudent();
     db().prepare("UPDATE users SET plan_id = ? WHERE id = ?").run(plus.id, member);
     assert.equal((await save(added.filter((p) => p.id !== plus.id))).status, 400, "someone is on it");
-    db().prepare("UPDATE users SET plan_id = 'basic' WHERE id = ?").run(member);
+    db().prepare("UPDATE users SET plan_id = 'studylite' WHERE id = ?").run(member);
     assert.equal((await save(added.filter((p) => p.id !== plus.id))).status, 200);
     assert.ok(!getSetting<Array<{ id: string }>>("plans").some((p) => p.id === plus.id));
   } finally {
@@ -818,7 +818,7 @@ test("the test launch: Lite only, no payments, sign-up by email, Primary levels 
     const { id: member, status, trial_ends_at } = db().prepare("SELECT id, status, trial_ends_at FROM users WHERE email = 'lee@chat.test'").get() as { id: string; status: string; trial_ends_at: number };
     assert.equal(status, "active");
     assert.ok(trial_ends_at > Date.now(), "their trial starts at once");
-    const pay = await api("POST", "billing/payments", { cookie: cookieFor(member), json: { planId: "chatpro" } });
+    const pay = await api("POST", "billing/payments", { cookie: cookieFor(member), json: { planId: "plus" } });
     assert.equal(pay.status, 403);
     assert.equal(((await pay.json()) as { code: string }).code, "payments-closed");
   } finally {
@@ -1687,4 +1687,65 @@ test("Secondary 3, 4 and 5 are one level, O Levels, and older accounts move to i
   });
   restart();
   for (const id of ids) assert.equal((db().prepare("SELECT level FROM users WHERE id = ?").get(id) as { level: string }).level, "O Levels");
+});
+
+test("Study Lite gets the L1 papers only and no question bank drills; Standard gets both", async () => {
+  const level = "Secondary 1";
+  const admin = newAdminCookie();
+  await addLive(admin, level, { topic: "Integers", difficulty: 1, type: "short", text: "What is -3 + 5?", marks: 1, answer: "2" });
+  const make = async (title: string, difficulty: number) => {
+    const paper = (await (await api("POST", "admin/papers", { cookie: admin, json: { title, subject: "Mathematics", level, difficulty, sections: [{ topics: ["Integers"], count: 1 }] } })).json()) as { id: string; difficulty: number };
+    await api("PATCH", `admin/papers/${paper.id}`, { cookie: admin, json: { status: "published" } });
+    return paper;
+  };
+  const easy = await make("Easy", 1);
+  const hard = await make("Hard", 3);
+  assert.deepEqual([easy.difficulty, hard.difficulty], [1, 3]);
+
+  const lite = addStudent();
+  db().prepare("UPDATE users SET level = ?, plan_id = 'studylite', paid_until = ? WHERE id = ?").run(level, Date.now() + 30 * DAY, lite);
+  const cookie = cookieFor(lite);
+  const listed = (await (await api("GET", "practice/papers", { cookie })).json()) as Array<{ id: string; difficulty: number }>;
+  assert.deepEqual(listed.map((p) => [p.id, p.difficulty]), [[easy.id, 1]], "only the L1 paper is listed");
+  assert.equal((await api("POST", `practice/papers/${hard.id}/start`, { cookie })).status, 403);
+  assert.equal((await api("GET", `practice/papers/${hard.id}/download`, { cookie })).status, 403);
+  assert.equal((await api("POST", `practice/papers/${easy.id}/start`, { cookie })).status, 200);
+  const drill = await api("POST", "practice/drills", { cookie, json: { subject: "Mathematics", topics: ["Integers"] } });
+  assert.equal(drill.status, 403, "no drills on Study Lite");
+
+  db().prepare("UPDATE users SET plan_id = 'standard' WHERE id = ?").run(lite);
+  assert.equal(((await (await api("GET", "practice/papers", { cookie })).json()) as unknown[]).length, 2);
+  assert.equal((await api("POST", `practice/papers/${hard.id}/start`, { cookie })).status, 200);
+  const allowed = await api("POST", "practice/drills", { cookie, json: { subject: "Mathematics", topics: ["Integers"] } });
+  assert.notEqual(allowed.status, 403, "drills are in Standard");
+});
+
+test("the peak-hour limit only counts from 4pm to 10pm, and Plus has none", async () => {
+  const { usageWindows } = await import("./limits");
+  const userId = addStudent();
+  const today = startOf("today");
+  const add = (at: number, units: number) =>
+    db()
+      .prepare("INSERT INTO usage (user_id, mode, tier, model, provider, ok, units, created_at) VALUES (?, 'chat', 'lite', 'm', 'p', 1, ?, ?)")
+      .run(userId, units, at);
+  add(today + 10 * HOUR, 500);
+  add(today + 17 * HOUR, 300);
+  const plan = { limits: { fiveHour: 0, daily: 0, weekly: 0, total: 0, peak: 1000 } } as never;
+  const peakOf = (now: number) => usageWindows(userId, plan, now).find((w) => w.window === "peak");
+  assert.equal(peakOf(today + 12 * HOUR), undefined, "no peak limit before 4pm");
+  const evening = peakOf(today + 18 * HOUR);
+  assert.equal(evening?.used, 300, "only usage since 4pm counts");
+  assert.equal(evening?.resetsAt, today + 22 * HOUR);
+  assert.equal(peakOf(today + 23 * HOUR), undefined, "no peak limit after 10pm");
+  const plus = getSetting<Array<{ id: string; limits: { peak: number } }>>("plans").find((p) => p.id === "plus");
+  assert.equal(plus?.limits.peak, 0);
+  assert.equal(usageWindows(userId, plus as never, today + 18 * HOUR).some((w) => w.window === "peak"), false);
+});
+
+test("the plans keep their promises: Standard has 3x Study Lite's usage and Plus at least 6x", () => {
+  const plans = getSetting<Array<{ id: string; price: string; limits: { weekly: number } }>>("plans");
+  const weekly = (id: string) => plans.find((p) => p.id === id)!.limits.weekly;
+  assert.ok(weekly("standard") >= 3 * weekly("studylite"));
+  assert.ok(weekly("plus") >= 6 * weekly("studylite"));
+  assert.deepEqual(["studylite", "standard", "plus"].map((id) => plans.find((p) => p.id === id)?.price), ["S$5.50", "S$10.50", "S$20.50"]);
 });

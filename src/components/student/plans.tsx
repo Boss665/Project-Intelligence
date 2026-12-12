@@ -79,7 +79,7 @@ export function PaymentReturnNote({ refresh }: { refresh: string[] }) {
   );
 }
 
-/** "3x the usage of Basic", compared on the weekly limit with the plan before it. */
+/** "3x the usage of Study Lite", compared on the weekly limit with the cheapest plan. */
 export function usageLine(plan: Plan, previous?: Plan) {
   const mine = plan.limits.weekly;
   const theirs = previous?.limits.weekly ?? 0;
@@ -87,6 +87,15 @@ export function usageLine(plan: Plan, previous?: Plan) {
   if (!previous || !theirs) return "Usage limits that reset every 5 hours, daily and weekly";
   const ratio = Math.round((mine / theirs) * 10) / 10;
   return ratio === 1 ? `Same usage as ${previous.name}` : `${ratio}x the usage of ${previous.name}`;
+}
+
+/** What a plan includes of Practice, and whether it has a peak-hour limit. */
+export function studyLines(plan: Plan) {
+  return [
+    plan.practice === false ? "No topic drills" : "Topic drills from the question bank",
+    plan.allPapers === false ? "L1 test papers" : "Every test paper, L1 to L3",
+    plan.limits.peak > 0 ? "Reduced usage from 4pm to 10pm" : "No peak-hour limits",
+  ];
 }
 
 export function PlansScreen() {
@@ -113,9 +122,10 @@ export function PlansScreen() {
             const current = plan.id === me?.planId;
             const features = [
               tierLine(plan, tierName),
-              usageLine(plan, paid[i - 1]),
+              usageLine(plan, i > 0 ? paid[0] : undefined),
               "Study, Worksheets and Syllabus",
               plan.tutoring === false ? "No Tutoring" : "Step-by-step Tutoring",
+              ...studyLines(plan),
               ...(planIncludes(plan, "chat") ? [`${CHAT_NAME} included`] : []),
             ];
             return (

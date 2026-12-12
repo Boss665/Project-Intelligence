@@ -18,7 +18,7 @@ import type {
   StudentPaper,
   TopicMastery,
 } from "@/lib/types";
-import { generate, parseJsonReply } from "./ai";
+import { generate, parseJsonReply, planOf } from "./ai";
 import { HttpError, type UserRow } from "./auth";
 import { newId } from "./crypto";
 import { db } from "./db";
@@ -461,14 +461,25 @@ export async function finishSession(user: UserRow, id: string, responses?: Recor
 
 /* ---------- test papers, for students ---------- */
 
+/** Whether the student's plan covers this paper: plans without all papers get L1 (the easiest) only. */
+export function paperInPlan(user: UserRow, paper: { difficulty: number }) {
+  return user.role === "admin" || planOf(user).allPapers !== false || paper.difficulty === 1;
+}
+
+/** The friendly refusal for a paper the plan doesn't cover. */
+export function paperNotInPlan() {
+  return new HttpError(403, "Your plan includes the L1 papers only. A parent can upgrade it on their Family page for every paper.", "no-paper");
+}
+
 /** Published papers for the student's level, with their best score and any paper left unfinished. */
 export function papersFor(user: UserRow, subject?: string): StudentPaper[] {
   const rows = db()
     .prepare(`SELECT id FROM papers WHERE status = 'published' AND level = ? ${subject ? "AND subject = ?" : ""} ORDER BY updated_at DESC`)
     .all(...(subject ? [user.level, subject] : [user.level])) as Array<{ id: string }>;
   const sessions = db().prepare("SELECT id, finished_at, score FROM practice_sessions WHERE user_id = ? AND paper_id = ?");
-  return rows.map(({ id }) => {
+  return rows.flatMap(({ id }) => {
     const paper = getPublishedPaper(id)!;
+    if (!paperInPlan(user, paper)) return [];
     const mine = sessions.all(user.id, id) as Array<{ id: string; finished_at: number | null; score: number }>;
     const finished = mine.filter((s) => s.finished_at);
     return {
@@ -476,6 +487,7 @@ export function papersFor(user: UserRow, subject?: string): StudentPaper[] {
       title: paper.title,
       subject: paper.subject,
       level: paper.level,
+      difficulty: paper.difficulty,
       durationMin: paper.durationMin,
       totalMarks: paper.totalMarks,
       questionCount: paper.questionCount,
@@ -496,6 +508,7 @@ export function isLocked(user: UserRow, paper: { id: string; unlockCost: number 
 export function unlockStudentPaper(user: UserRow, paperId: string) {
   const paper = getPublishedPaper(paperId);
   if (!paper || paper.level !== user.level) throw new HttpError(404, "Paper not found.");
+  if (!paperInPlan(user, paper)) throw paperNotInPlan();
   if (isLocked(user, paper)) unlockPaper(user.id, paper.id, paper.unlockCost, paper.title);
   return papersFor(user, paper.subject).find((p) => p.id === paperId)!;
 }
@@ -509,6 +522,7 @@ export function hasFinishedPaper(user: UserRow, paperId: string) {
 export function startPaper(user: UserRow, paperId: string) {
   const paper = getPublishedPaper(paperId);
   if (!paper || paper.level !== user.level) throw new HttpError(404, "Paper not found.");
+  if (!paperInPlan(user, paper)) throw paperNotInPlan();
   if (isLocked(user, paper)) throw new HttpError(403, "Unlock this paper with points first.");
   const open = db().prepare("SELECT id FROM practice_sessions WHERE user_id = ? AND paper_id = ? AND finished_at IS NULL").get(user.id, paperId) as
     | { id: string }

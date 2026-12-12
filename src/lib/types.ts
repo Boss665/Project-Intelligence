@@ -7,14 +7,14 @@ import type { ShopItem } from "./shop";
 
 export type TierId = "lite" | "standard" | "pro";
 /**
- * The app ships with "trial" (the free trial; nobody buys it), "basic",
- * "pro", "max" and "max5" (Max x5). The admin can add more on Plans & limits.
+ * The app ships with "trial" (the free trial; nobody buys it), "studylite",
+ * "standard", "plus" and "contributor" (not sold). The admin can add more on Plans & limits.
  */
 export type PlanId = string;
 /** The Nightfall products a plan can cover: Study (app.) and Chat (chat.). */
 export type Product = "study" | "chat";
 /** The usage limits each plan has. "total" never resets (used by the free trial). */
-export type LimitWindow = "fiveHour" | "daily" | "weekly" | "total";
+export type LimitWindow = "fiveHour" | "daily" | "weekly" | "total" | "peak";
 export type Effort = "quick" | "balanced" | "deep";
 /** chat is study help on the home screen; general is the everyday chat. */
 export type Mode = "chat" | "general" | "study" | "worksheets" | "tutoring";
@@ -62,6 +62,10 @@ export interface Plan {
   tiers: TierId[];
   /** Whether the plan includes the Tutoring tool. */
   tutoring: boolean;
+  /** Whether the plan includes question-bank practice (drills). Missing on older saved plans: yes. */
+  practice?: boolean;
+  /** Whether the plan includes every test paper; false means L1 (easiest) papers only. Missing: every paper. */
+  allPapers?: boolean;
   /** Most saved Chat conversations at once. Missing on older saved plans: DEFAULT_OPEN_CHATS then. */
   openChats?: number;
   /** Which products the plan covers. Missing on older saved plans: both. */
@@ -422,6 +426,8 @@ export interface StudentPaper {
   unlockCost: number;
   /** True until the student unlocks a paper that costs points. */
   locked: boolean;
+  /** How hard the paper is overall: L1 (easiest) to L3. */
+  difficulty: Difficulty;
 }
 
 /* ---------- Points, shop and games ---------- */
@@ -574,6 +580,8 @@ export interface Paper {
   durationMin: number;
   /** Points a student spends to unlock it; 0 means free. */
   unlockCost: number;
+  /** How hard the paper is overall: L1 (easiest) to L3. Plans without every paper get L1 only. */
+  difficulty: Difficulty;
   status: PaperStatus;
   sections: PaperSection[];
   shortfalls: Shortfall[];

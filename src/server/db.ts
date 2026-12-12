@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'student',
   status TEXT NOT NULL DEFAULT 'waiting',
-  plan_id TEXT NOT NULL DEFAULT 'basic',
+  plan_id TEXT NOT NULL DEFAULT 'studylite',
   region TEXT NOT NULL DEFAULT 'Singapore',
   level TEXT NOT NULL DEFAULT '',
   profile TEXT NOT NULL DEFAULT '{}',
@@ -165,6 +165,7 @@ CREATE TABLE IF NOT EXISTS papers (
   level TEXT NOT NULL,
   duration_min INTEGER NOT NULL DEFAULT 0,
   unlock_cost INTEGER NOT NULL DEFAULT 0,
+  difficulty INTEGER NOT NULL DEFAULT 2,
   status TEXT NOT NULL,
   sections TEXT NOT NULL,
   shortfalls TEXT NOT NULL DEFAULT '[]',
@@ -271,27 +272,29 @@ const DEFAULT_TIERS: TierSettings = {
 /**
  * Usage limits are in usage units (tokens x tier multiplier, see
  * src/lib/limits.ts). With Standard at 3x and Pro at 6x, a unit costs about
- * the same on either tier, so each plan is sized so that using all of it
- * costs no more than about 60% of its price. Per day is 40% of the week and
- * every 5 hours 25%, so a long homework sitting isn't cut short; the weekly
- * limit is what keeps the cost down.
+ * the same on either tier. Per day is 40% of the week and every 5 hours 25%,
+ * so a long homework sitting isn't cut short; the weekly limit is what keeps
+ * the cost down. Plans with a peak cap can use half a day's limit between
+ * 4pm and 10pm, when the gateway is busiest; Plus has no peak cap.
  */
-const windows = (weekly: number) => ({ fiveHour: weekly / 4, daily: (weekly * 2) / 5, weekly, total: 0 });
+const windows = (weekly: number, peakCap = true) => {
+  const daily = (weekly * 2) / 5;
+  return { fiveHour: weekly / 4, daily, weekly, total: 0, peak: peakCap ? daily / 2 : 0 };
+};
 const STUDY: Plan["products"] = ["study"];
-const CHAT: Plan["products"] = ["chat"];
 const BOTH: Plan["products"] = ["study", "chat"];
 const ALL_TIERS: Plan["tiers"] = ["lite", "standard", "pro"];
-/** Study plans, Chat plans and one Unified plan for both; the free trial covers both. */
+/**
+ * Three plans (Dec 2026), each priced with S$0.50 to cover card and PayNow
+ * fees. Standard has 3x Study Lite's usage and Plus 8x.
+ */
 export const DEFAULT_PLANS: Plan[] = [
-  { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 150_000 }, tiers: ["lite", "standard"], tutoring: false, openChats: 2, products: BOTH },
-  { id: "basic", name: "Study Basic", price: "S$5", limits: windows(360_000), tiers: ["lite", "standard"], tutoring: false, openChats: 3, products: STUDY },
-  { id: "pro", name: "Study Pro", price: "S$12", limits: windows(880_000), tiers: ALL_TIERS, tutoring: true, openChats: 5, products: STUDY },
-  { id: "max", name: "Study Max", price: "S$29", limits: windows(2_100_000), tiers: ALL_TIERS, tutoring: true, openChats: 8, products: STUDY },
-  { id: "chat", name: "Chat", price: "S$7", limits: windows(500_000), tiers: ["lite", "standard"], tutoring: false, openChats: 5, products: CHAT },
-  { id: "chatpro", name: "Chat Pro", price: "S$18", limits: windows(1_300_000), tiers: ALL_TIERS, tutoring: false, openChats: 10, products: CHAT },
-  { id: "unified", name: "Unified", price: "S$24", limits: windows(1_760_000), tiers: ALL_TIERS, tutoring: true, openChats: 10, products: BOTH },
+  { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 150_000, peak: 0 }, tiers: ["lite", "standard"], tutoring: false, practice: true, allPapers: true, openChats: 2, products: BOTH },
+  { id: "studylite", name: "Study Lite", price: "S$5.50", limits: windows(500_000), tiers: ["lite"], tutoring: false, practice: false, allPapers: false, openChats: 3, products: STUDY },
+  { id: "standard", name: "Standard", price: "S$10.50", limits: windows(1_500_000), tiers: ["lite", "standard"], tutoring: true, practice: true, allPapers: true, openChats: 6, products: BOTH },
+  { id: "plus", name: "Plus", price: "S$20.50", limits: windows(4_000_000, false), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, openChats: 10, products: BOTH },
   // Not sold: the admin's plan, which the admin can also give testers.
-  { id: "contributor", name: "Contributor", price: "", limits: windows(2_100_000), tiers: ALL_TIERS, tutoring: true, openChats: 10, products: BOTH },
+  { id: "contributor", name: "Contributor", price: "", limits: windows(4_000_000, false), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, openChats: 10, products: BOTH },
 ];
 
 /** SHA-256 of earlier default prompts, so untouched ones are swapped for the current text. */
@@ -463,6 +466,10 @@ function upgrade(conn: DatabaseSync) {
   if (!paperColumns.some((c) => c.name === "unlock_cost")) {
     conn.exec("ALTER TABLE papers ADD COLUMN unlock_cost INTEGER NOT NULL DEFAULT 0");
   }
+  // Test papers have a difficulty, L1 to L3; earlier papers count as L2.
+  if (!paperColumns.some((c) => c.name === "difficulty")) {
+    conn.exec("ALTER TABLE papers ADD COLUMN difficulty INTEGER NOT NULL DEFAULT 2");
+  }
 
   // Usage is counted in tokens x tier multiplier: add the column and fill it in for earlier messages.
   const usageColumns = conn.prepare("PRAGMA table_info(usage)").all() as Array<{ name: string }>;
@@ -571,6 +578,33 @@ function upgrade(conn: DatabaseSync) {
       UPDATE users SET plan_id = 'contributor' WHERE role = 'admin';
     `);
     conn.prepare("INSERT INTO settings (key, value) VALUES ('pricing_v3', '1')").run();
+  }
+
+  // Three plans (Dec 2026): Study Lite, Standard and Plus replace the Study, Chat and Unified
+  // plans. Everyone on a removed plan, and their waiting payments, moves to the closest one.
+  if (!conn.prepare("SELECT 1 FROM settings WHERE key = 'pricing_v4'").get()) {
+    const removed = ["basic", "pro", "max", "max5", "chat", "chatpro", "unified"];
+    const row = conn.prepare("SELECT value FROM settings WHERE key = 'plans'").get() as { value: string } | undefined;
+    if (row) {
+      const stored = JSON.parse(row.value) as Plan[];
+      const added = stored.filter((p) => !removed.includes(p.id) && !DEFAULT_PLANS.some((d) => d.id === p.id));
+      conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify([...structuredClone(DEFAULT_PLANS), ...added]));
+    }
+    const move = `CASE plan_id WHEN 'basic' THEN 'studylite' WHEN 'pro' THEN 'standard' WHEN 'chat' THEN 'standard' ELSE 'plus' END`;
+    const list = removed.map((id) => `'${id}'`).join(", ");
+    conn.exec(`
+      UPDATE users SET plan_id = ${move} WHERE plan_id IN (${list});
+      UPDATE payments SET plan_id = ${move} WHERE plan_id IN (${list});
+    `);
+    const billingRow = conn.prepare("SELECT value FROM settings WHERE key = 'billing'").get() as { value: string } | undefined;
+    if (billingRow) {
+      const settings = JSON.parse(billingRow.value) as Record<string, unknown>;
+      for (const key of ["trialPlan", "chatTrialPlan"]) {
+        if (removed.includes(String(settings[key]))) settings[key] = "trial";
+      }
+      conn.prepare("UPDATE settings SET value = ? WHERE key = 'billing'").run(JSON.stringify(settings));
+    }
+    conn.prepare("INSERT INTO settings (key, value) VALUES ('pricing_v4', '1')").run();
   }
 }
 

@@ -9,6 +9,8 @@
  *   - daily: since midnight in the app's time zone
  *   - weekly: since Monday 00:00 in the app's time zone
  *   - total: everything ever used; never resets (the free trial's limit)
+ *   - peak: since PEAK_HOURS began today; only counts during peak hours
+ *     (after-school homework time), and plans without it have no peak limit
  */
 import type { LimitWindow, TierId } from "./types";
 
@@ -17,7 +19,11 @@ export const LIMIT_WINDOWS: ReadonlyArray<{ id: LimitWindow; label: string; ever
   { id: "daily", label: "Today", every: "per day" },
   { id: "weekly", label: "This week", every: "per week" },
   { id: "total", label: "Trial total", every: "in total (never resets)" },
+  { id: "peak", label: "Peak hours", every: "during peak hours (4pm to 10pm)" },
 ];
+
+/** Busy hours, in the app's time zone: from 4pm to 10pm, when most homework happens. */
+export const PEAK_HOURS = { start: 16, end: 22 } as const;
 
 /** Length of the rolling window, in milliseconds. */
 export const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;

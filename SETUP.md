@@ -139,42 +139,45 @@ A simple starting point that fits your plan: a fast, cheap model for Lite, a Son
 
 ### Plans
 
-The app ships with three kinds of plan:
+The app ships with three plans for sale. Each price includes S$0.50 towards card and PayNow fees:
 
-- **Study plans:** **Study Basic**, **Study Pro** and **Study Max**. Study only; parents buy them on the Family page.
-- **Chat plans:** **Chat** and **Chat Pro**. The Chat site only; chat members buy them for themselves.
-- **Unified:** Study and the Chat site, with one set of limits shared across both. Offered to parents and chat members.
+- **Study Lite** (S$5.50): Study only, the Lite AI tier, the L1 (easiest) test papers, no Tutoring and no question bank drills.
+- **Standard** (S$10.50): Study and the Chat site, the Lite and Standard tiers, Tutoring, question bank drills and every test paper. 3x the usage of Study Lite.
+- **Plus** (S$20.50): everything in Standard, every AI tier and no peak-hour limit. 8x the usage of Study Lite.
+
+Parents see the plans that cover Study; chat members see the plans that cover the Chat site (Standard and Plus).
 
 There are also two plans nobody buys. **Free trial** is what new students and chat members start on (it covers both sites, without Tutoring). **Contributor** is for the admin, who is always on it, and for testers: give someone Contributor in the **Plan** column on **Users & access** and they keep access without paying, even after their trial ends. For each plan:
 
 | Field | What it does |
 | --- | --- |
 | **Plan name** | Shown to students. |
-| **Price per month** | Shown on the student **Plans** page. Already set to S$5 (Study Basic), S$12 (Study Pro), S$29 (Study Max), S$7 (Chat), S$18 (Chat Pro) and S$24 (Unified). Leave it empty on Free trial and Contributor. This is the full amount parents pay; no GST is added. |
-| **Usage limits, in tokens** | Four limits: **Every 5 hours** (a rolling window over the last 5 hours), **Per day** (resets at midnight), **Per week** (resets Monday at midnight), Singapore time, and **In total** (never resets; used by the Free trial). Every token a message uses, sent and received, counts once on Lite, 3 times on Standard and 6 times on Pro (the multipliers in **AI tiers**). Leave a limit empty for no limit. |
+| **Price per month** | Shown on the **Plans** pages and charged at checkout. Leave it empty on Free trial and Contributor. This is the full amount parents pay; no GST is added. |
+| **Usage limits, in tokens** | Five limits: **Every 5 hours** (a rolling window over the last 5 hours), **Per day** (resets at midnight), **Per week** (resets Monday at midnight), **In total** (never resets; used by the Free trial) and **Peak hours** (what can be used from 4pm to 10pm, Singapore time, when most homework happens). Every token a message uses, sent and received, counts once on Lite, 3 times on Standard and 6 times on Pro (the multipliers in **AI tiers**). Leave a limit empty for no limit. |
 | **AI tiers included** | Which tiers the plan can use. A student can see other tiers in the menu, marked with the plan that unlocks them, but can't use them. |
-| **Tools: Tutoring** | Whether the plan includes Tutoring. Off on the Free trial and Study Basic. |
+| **Tools: Tutoring** | Whether the plan includes Tutoring. Off on the Free trial and Study Lite. |
+| **Question bank practice** | Whether the plan includes topic drills from the question bank. Off on Study Lite. |
+| **All test papers** | Off means the plan only sees L1 papers. You set a paper's level (L1, L2 or L3) on **Test papers**; papers made before levels existed are L2. Off on Study Lite. |
 
 Press **Save plans**.
 
 The starting limits are:
 
-| Plan | Every 5 hours | Per day | Per week | In total |
-| --- | --- | --- | --- | --- |
-| Free trial | – | – | – | 150,000 |
-| Study Basic | 90,000 | 144,000 | 360,000 | – |
-| Study Pro | 220,000 | 352,000 | 880,000 | – |
-| Study Max | 525,000 | 840,000 | 2,100,000 | – |
-| Chat | 125,000 | 200,000 | 500,000 | – |
-| Chat Pro | 325,000 | 520,000 | 1,300,000 | – |
-| Unified | 440,000 | 704,000 | 1,760,000 | – |
-| Contributor | 525,000 | 840,000 | 2,100,000 | – |
+| Plan | Every 5 hours | Per day | Per week | In total | Peak hours |
+| --- | --- | --- | --- | --- | --- |
+| Free trial | – | – | – | 150,000 | – |
+| Study Lite | 125,000 | 200,000 | 500,000 | – | 100,000 |
+| Standard | 375,000 | 600,000 | 1,500,000 | – | 300,000 |
+| Plus | 1,000,000 | 1,600,000 | 4,000,000 | – | – |
+| Contributor | 1,000,000 | 1,600,000 | 4,000,000 | – | – |
 
-Each plan is sized so that a full month of its weekly limit costs about 60% of its price with a Haiku-class model on Lite, a Sonnet-class one on Standard and an Opus-class one on Pro. The daily limit is 40% of the week and the 5-hour limit 25%, so a long homework sitting isn't cut short.
+The daily limit is 40% of the week and the 5-hour limit 25%, so a long homework sitting isn't cut short. Study Lite and Standard can use half a day's limit between 4pm and 10pm; Plus has no peak limit.
 
 A typical message uses roughly 1,500 to 3,000 tokens, including the system prompt and the chat so far. Check the limits against your provider's prices before launch: a student who uses a full weekly limit on Pro every week can cost more than their plan brings in.
 
-**Parents pay, by PayNow, and you confirm it.** There's no card payment yet. See [Free trials and parent payments](#free-trials-and-parent-payments) below. You can still change a student's plan by hand in the **Plan** column on **Users & access**.
+**Parents pay online by PayNow or card through Stripe, or by PayNow transfer that you confirm.** See [Free trials and parent payments](#free-trials-and-parent-payments) below. You can still change a student's plan by hand in the **Plan** column on **Users & access**.
+
+When this version first starts, anyone on an earlier plan moves to the closest new one: Study Basic to Study Lite; Study Pro and Chat to Standard; Study Max, Chat Pro and Unified to Plus. Plans you added yourself stay as they are.
 
 ### Promo codes
 
