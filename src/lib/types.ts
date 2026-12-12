@@ -155,6 +155,35 @@ export interface Payment {
   method: "stripe" | "paynow";
   createdOn: string;
   decidedOn: string | null;
+  /** A refund asked for on this payment, if any. */
+  refund: PaymentRefund | null;
+}
+
+/** A refund on a payment (see src/lib/refunds.ts for the policy). */
+export interface PaymentRefund {
+  status: "requested" | "processing" | "refunded" | "declined";
+  /** What comes back, after the administrative fee, e.g. "S$8.50". */
+  amount: string;
+  /** Share of the plan's usage used when it was asked for. */
+  usedPercent: number;
+  reason: string;
+  /** The admin's note, e.g. why it was declined. */
+  note: string;
+  requestedOn: string | null;
+  decidedOn: string | null;
+}
+
+/** A recent payment on the payer's Family or Plans page, and whether it can be refunded. */
+export interface RefundOffer {
+  payment: Payment;
+  eligible: boolean;
+  /** Why it can't be refunded; empty when it can. */
+  reason: string;
+  /** What would come back (or did), after the administrative fee. */
+  amount: string;
+  usedPercent: number;
+  /** When the refund window closes, epoch ms. */
+  closesAt: number;
 }
 
 /** One child on the parent's Family page. */
@@ -194,6 +223,8 @@ export interface FamilyOverview {
   billing: BillingSettings;
   /** Whether paying online through Stripe is set up. */
   online: boolean;
+  /** Recent payments and whether each can still be refunded. */
+  refunds: RefundOffer[];
 }
 
 /** Course within a stage: Standard/Foundation in Primary (P5–P6), G1–G3 in Secondary. Empty if not set. */

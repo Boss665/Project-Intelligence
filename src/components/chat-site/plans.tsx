@@ -1,5 +1,7 @@
 "use client";
 
+import { PolicyLinks } from "@/components/billing/policy-links";
+import { RefundsCard } from "@/components/billing/refunds";
 import { ArrowUpRight, Check } from "lucide-react";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
@@ -23,7 +25,7 @@ export function ChatPlansScreen() {
   const { data: me } = useSWR(keys.me, getMe);
   const { data: tierSettings } = useSWR(keys.tiers, getTierSettings);
   const member = me?.role === "member";
-  const { data: billing } = useSWR(member ? keys.myBilling : null, getMyBilling);
+  const { data: billing, mutate: refreshBilling } = useSWR(member ? keys.myBilling : null, getMyBilling);
 
   // Plans that cover the Chat site and have a price: free trials aren't sold.
   const forSale = plans?.filter((p) => p.price && planIncludes(p, "chat")) ?? [];
@@ -71,7 +73,9 @@ export function ChatPlansScreen() {
         </div>
       )}
 
+      {member && billing && <RefundsCard offers={billing.refunds} onChanged={() => void refreshBilling()} />}
       {me && me.role !== "admin" && <PromoCard />}
+      <PolicyLinks />
     </Page>
   );
 }

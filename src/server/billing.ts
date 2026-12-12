@@ -11,7 +11,8 @@
  * parents aren't billed.
  */
 import { randomInt } from "node:crypto";
-import type { AccessInfo, BillingSettings, Payment, PaymentStatus, Plan, PlanId } from "@/lib/types";
+import type { AccessInfo, BillingSettings, Payment, PaymentRefund, PaymentStatus, Plan, PlanId } from "@/lib/types";
+import { sgd } from "@/lib/refunds";
 import { CONTRIBUTOR_PLAN } from "@/lib/products";
 import { HttpError, type UserRow } from "./auth";
 import { db, getSetting } from "./db";
@@ -138,6 +139,13 @@ export interface PaymentRow {
   created_at: number;
   decided_at: number | null;
   decided_by: string;
+  refund_status: string;
+  refund_cents: number;
+  refund_used_percent: number;
+  refund_reason: string;
+  refund_note: string;
+  refund_requested_at: number | null;
+  refund_decided_at: number | null;
 }
 
 const PAYMENT_SELECT = `
@@ -176,6 +184,17 @@ function toPayment(row: JoinedPayment): Payment {
     method: row.method === "stripe" ? "stripe" : "paynow",
     createdOn: formatDateTime(row.created_at),
     decidedOn: row.decided_at ? formatDate(row.decided_at) : null,
+    refund: row.refund_status
+      ? {
+          status: row.refund_status as PaymentRefund["status"],
+          amount: sgd(row.refund_cents),
+          usedPercent: row.refund_used_percent,
+          reason: row.refund_reason,
+          note: row.refund_note,
+          requestedOn: row.refund_requested_at ? formatDateTime(row.refund_requested_at) : null,
+          decidedOn: row.refund_decided_at ? formatDate(row.refund_decided_at) : null,
+        }
+      : null,
   };
 }
 

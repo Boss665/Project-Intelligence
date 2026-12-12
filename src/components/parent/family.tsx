@@ -1,5 +1,7 @@
 "use client";
 
+import { PolicyLinks } from "@/components/billing/policy-links";
+import { RefundsCard } from "@/components/billing/refunds";
 import { LogOut, Plus } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import useSWR, { useSWRConfig } from "swr";
@@ -61,7 +63,7 @@ export function ParentGate({ children }: { children: ReactNode }) {
 }
 
 export function FamilyScreen() {
-  const { data, error, isLoading } = useSWR(keys.family, getFamily);
+  const { data, error, isLoading, mutate: refreshFamily } = useSWR(keys.family, getFamily);
   const { data: plans } = useSWR(keys.plans, getPlans);
   const [adding, setAdding] = useState(false);
   const [paying, setPaying] = useState<{ child: FamilyChild; payment?: Payment } | null>(null);
@@ -102,6 +104,7 @@ export function FamilyScreen() {
         />
       ))}
 
+      {data && <RefundsCard offers={data.refunds} onChanged={() => void refreshFamily()} />}
       {data && paymentsOpen() && <HowPaymentWorks billing={data.billing} online={data.online} />}
 
       <div className="flex flex-wrap justify-end gap-2">
@@ -259,6 +262,7 @@ function HowPaymentWorks({ billing, online }: { billing: BillingSettings; online
             renews by itself.
           </li>
         </ol>
+        <PolicyLinks />
       </Card>
     );
   }
@@ -272,6 +276,7 @@ function HowPaymentWorks({ billing, online }: { billing: BillingSettings; online
           We check the payment and add {billing.paidDays} days to your child&apos;s account. {billing.note}
         </li>
       </ol>
+      <PolicyLinks />
     </Card>
   );
 }

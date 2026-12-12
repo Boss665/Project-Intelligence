@@ -497,8 +497,14 @@ function SiteFooter() {
           </nav>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-6 text-[13px] text-muted">
-          <span>
-            © 2026 {COMPANY_NAME}
+          <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span>© 2026 {COMPANY_NAME}</span>
+            <a href="/terms" className="transition-colors hover:text-ink">
+              Terms
+            </a>
+            <a href="/refunds" className="transition-colors hover:text-ink">
+              Refund policy
+            </a>
           </span>
           <span className="font-mono text-[12px]">{MAIN_DOMAIN}</span>
         </div>

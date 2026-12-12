@@ -18,7 +18,8 @@ import {
   Tag,
 } from "@/components/ui/core";
 import { Field, Input, Select, SwitchRow } from "@/components/ui/form";
-import { confirmPayment, getBillingSettings, getPlans, keys, listAdminPayments, rejectPayment, saveBillingSettings } from "@/lib/api";
+import { confirmPayment, decideRefund, getBillingSettings, getPlans, keys, listAdminPayments, rejectPayment, saveBillingSettings } from "@/lib/api";
+import { REFUND_POLICY, sgd } from "@/lib/refunds";
 import type { BillingSettings, Payment, Plan } from "@/lib/types";
 
 const STATUS_TAG: Record<Payment["status"], { label: string; tone: "good" | "warn" | "neutral" | "info" }> = {
@@ -85,6 +86,56 @@ export function PaymentsScreen() {
         )}
       </Section>
 
+      <Section title="Refund requests" count={data?.refunds.length}>
+        {data && data.refunds.length === 0 && (
+          <EmptyState>
+            No refund requests. Payers can ask within {REFUND_POLICY.windowHours} hours of paying, if they&apos;ve used {REFUND_POLICY.maxUsagePercent}% or
+            less of the plan; {sgd(REFUND_POLICY.feeCents)} is kept.
+          </EmptyState>
+        )}
+        {data && data.refunds.length > 0 && (
+          <List>
+            {data.refunds.map((p) => (
+              <ListRow
+                key={p.id}
+                title={
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono">{p.reference}</span>
+                    <span>
+                      {p.refund?.amount} back of {p.amount} · {p.planName}
+                    </span>
+                  </span>
+                }
+                meta={`For ${p.childName} · from ${p.parentName}${p.parentEmail ? ` (${p.parentEmail})` : ""} · ${p.refund?.usedPercent}% used · asked ${p.refund?.requestedOn ?? ""}${p.refund?.reason ? ` · "${p.refund.reason}"` : ""}`}
+              >
+                <Tag>{p.method === "stripe" ? "Stripe" : "Transfer"}</Tag>
+                {p.refund?.status === "processing" ? (
+                  <Tag tone="info">Refunding…</Tag>
+                ) : (
+                  <>
+                    {p.method === "stripe" && (
+                      <Button variant="primary" disabled={busyId === p.id} onClick={() => decide(p.id, (id) => decideRefund(id, "refund").then(() => undefined))}>
+                        Refund {p.refund?.amount} via Stripe
+                      </Button>
+                    )}
+                    <Button
+                      variant={p.method === "stripe" ? "ghost" : "primary"}
+                      disabled={busyId === p.id}
+                      onClick={() => decide(p.id, (id) => decideRefund(id, "manual").then(() => undefined))}
+                    >
+                      {p.method === "stripe" ? "I paid it back myself" : `Paid back ${p.refund?.amount} by PayNow`}
+                    </Button>
+                    <Button disabled={busyId === p.id} onClick={() => decide(p.id, (id) => decideRefund(id, "decline").then(() => undefined))}>
+                      Decline
+                    </Button>
+                  </>
+                )}
+              </ListRow>
+            ))}
+          </List>
+        )}
+      </Section>
+
       {settings && plans && <BillingCard key={JSON.stringify(settings)} saved={settings} plans={plans} />}
 
       <Section title="Last 90 days" count={data?.recent.length}>
@@ -106,6 +157,8 @@ export function PaymentsScreen() {
               >
                 <Tag>{p.method === "stripe" ? "Stripe" : "Transfer"}</Tag>
                 <Tag tone={STATUS_TAG[p.status].tone}>{STATUS_TAG[p.status].label}</Tag>
+                {p.refund?.status === "refunded" && <Tag tone="warn">Refunded {p.refund.amount}</Tag>}
+                {p.refund?.status === "declined" && <Tag>Refund declined</Tag>}
               </ListRow>
             ))}
           </List>

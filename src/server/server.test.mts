@@ -613,6 +613,7 @@ test("a chat member pays for themselves; the admin's confirmation adds the time"
 async function fakeStripe() {
   const sessions = new Map<string, Record<string, unknown>>();
   const opened: URLSearchParams[] = [];
+  const refunds: Array<{ form: URLSearchParams; key: string }> = [];
   const server = createServer((req, res) => {
     let raw = "";
     req.on("data", (chunk) => (raw += chunk));
@@ -629,9 +630,14 @@ async function fakeStripe() {
           amount_total: Number(form.get("line_items[0][price_data][unit_amount]")),
           currency: "sgd",
           client_reference_id: form.get("client_reference_id"),
+          payment_intent: `pi_test_${opened.length}`,
         };
         sessions.set(session.id, session);
         return res.end(JSON.stringify(session));
+      }
+      if (req.method === "POST" && req.url === "/v1/refunds") {
+        refunds.push({ form: new URLSearchParams(raw), key: String(req.headers["idempotency-key"] ?? "") });
+        return res.end(JSON.stringify({ id: `re_test_${refunds.length}` }));
       }
       const session = sessions.get(decodeURIComponent(req.url?.split("/").pop() ?? ""));
       res.statusCode = session ? 200 : 404;
@@ -645,6 +651,7 @@ async function fakeStripe() {
   return {
     sessions,
     opened,
+    refunds,
     close() {
       server.close();
       delete process.env.STRIPE_API_BASE;
@@ -1795,5 +1802,106 @@ test("credit pricing: one price per 1M tokens times the model multiplier, flat a
     assert.ok(seen.tiers.every((t) => t.creditMultiplier === ""));
   } finally {
     setSetting("tiers", before);
+  }
+});
+
+test("refunds: within 48 hours and 10% of the usage, less S$2, refunded through Stripe once, and the days come off", async () => {
+  const stripe = await fakeStripe();
+  try {
+    const id = newId("u");
+    db()
+      .prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Rin', ?, 'x', 'member', 'active', ?)")
+      .run(id, `${id}@chat.test`, Date.now());
+    const cookie = cookieFor(id);
+    const paidUntil = () => (db().prepare("SELECT paid_until FROM users WHERE id = ?").get(id) as { paid_until: number }).paid_until;
+    const pay = async () => {
+      const started = (await (await api("POST", "billing/payments", { cookie, json: { planId: "standard", method: "stripe" } })).json()) as { id: string };
+      const session = [...stripe.sessions.values()].find((x) => x.client_reference_id === started.id)!;
+      Object.assign(session, { status: "complete", payment_status: "paid" });
+      await api("POST", `payments/${started.id}/check`, { cookie });
+      return started.id;
+    };
+    const paymentId = await pay();
+    const before = paidUntil();
+
+    // 10% of Standard's usage for 30 days is 1.5M x 30/7 x 10% = about 643k units. Use a little.
+    db().prepare("INSERT INTO usage (user_id, mode, tier, model, provider, ok, units, created_at) VALUES (?, 'general', 'lite', 'm', 'p', 1, 100000, ?)").run(id, Date.now());
+    const offers = ((await (await api("GET", "billing", { cookie })).json()) as { refunds: Array<{ eligible: boolean; amount: string; usedPercent: number }> }).refunds;
+    assert.equal(offers.length, 1);
+    assert.equal(offers[0].eligible, true);
+    assert.equal(offers[0].amount, "S$8.50", "S$10.50 less the S$2 fee");
+    assert.ok(offers[0].usedPercent > 1 && offers[0].usedPercent < 2);
+
+    // Someone else can't ask; the payer can, once.
+    assert.equal((await api("POST", `payments/${paymentId}/refund`, { cookie: cookieFor(addTrialStudent()) })).status, 404);
+    assert.equal((await api("POST", `payments/${paymentId}/refund`, { cookie, json: { reason: "Wrong plan" } })).status, 200);
+    assert.equal((await api("POST", `payments/${paymentId}/refund`, { cookie })).status, 400, "only once");
+
+    const admin = adminCookie();
+    const queue = (await (await api("GET", "admin/payments", { cookie: admin })).json()) as { refunds: Array<{ id: string; refund: { amount: string; reason: string } }> };
+    assert.deepEqual(queue.refunds.map((p) => [p.id, p.refund.amount, p.refund.reason]), [[paymentId, "S$8.50", "Wrong plan"]]);
+    assert.equal((await api("POST", `admin/payments/${paymentId}/refund`, { cookie: admin, json: { action: "refund" } })).status, 200);
+    assert.equal(stripe.refunds.length, 1);
+    assert.equal(stripe.refunds[0].form.get("amount"), "850");
+    assert.equal(stripe.refunds[0].form.get("payment_intent"), "pi_test_1");
+    assert.equal(stripe.refunds[0].key, `refund-${paymentId}`);
+    assert.ok(paidUntil() <= before - 29 * DAY, "the days come off");
+    assert.equal((await api("POST", `admin/payments/${paymentId}/refund`, { cookie: admin, json: { action: "refund" } })).status, 404, "refunded once");
+
+    // Over 10% used: no refund.
+    const second = await pay();
+    db().prepare("INSERT INTO usage (user_id, mode, tier, model, provider, ok, units, created_at) VALUES (?, 'general', 'lite', 'm', 'p', 1, 700000, ?)").run(id, Date.now());
+    const over = await api("POST", `payments/${second}/refund`, { cookie });
+    assert.equal(over.status, 400);
+    assert.match(((await over.json()) as { error: string }).error, /More than 10%/);
+
+    // After 48 hours: no refund.
+    const third = await pay();
+    db().prepare("UPDATE payments SET decided_at = ? WHERE id = ?").run(Date.now() - 49 * 3_600_000, third);
+    db().prepare("DELETE FROM usage WHERE user_id = ?").run(id);
+    const late = await api("POST", `payments/${third}/refund`, { cookie });
+    assert.equal(late.status, 400);
+    assert.match(((await late.json()) as { error: string }).error, /48 hours/);
+  } finally {
+    stripe.close();
+  }
+});
+
+test("a PayNow transfer is refunded by the admin by hand, or declined", async () => {
+  const id = newId("u");
+  db()
+    .prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Sol', ?, 'x', 'member', 'active', ?)")
+    .run(id, `${id}@chat.test`, Date.now());
+  const cookie = cookieFor(id);
+  const admin = adminCookie();
+  const transfer = async () => {
+    const payment = (await (await api("POST", "billing/payments", { cookie, json: { planId: "plus" } })).json()) as { id: string };
+    assert.equal((await api("POST", `admin/payments/${payment.id}/confirm`, { cookie: admin })).status, 200);
+    return payment.id;
+  };
+  const first = await transfer();
+  await api("POST", `payments/${first}/refund`, { cookie });
+  assert.equal((await api("POST", `admin/payments/${first}/refund`, { cookie: admin, json: { action: "refund" } })).status, 400, "no Stripe payment to refund");
+  assert.equal((await api("POST", `admin/payments/${first}/refund`, { cookie: admin, json: { action: "manual" } })).status, 200);
+  const row = db().prepare("SELECT refund_status, refund_cents FROM payments WHERE id = ?").get(first) as { refund_status: string; refund_cents: number };
+  assert.deepEqual([row.refund_status, row.refund_cents], ["refunded", 1850]);
+
+  const second = await transfer();
+  await api("POST", `payments/${second}/refund`, { cookie });
+  assert.equal((await api("POST", `admin/payments/${second}/refund`, { cookie: admin, json: { action: "decline", note: "Used heavily" } })).status, 200);
+  const offers = ((await (await api("GET", "billing", { cookie })).json()) as { refunds: Array<{ payment: { id: string; refund: { status: string; note: string } } }> }).refunds;
+  const declined = offers.find((o) => o.payment.id === second)?.payment.refund;
+  assert.deepEqual([declined?.status, declined?.note], ["declined", "Used heavily"]);
+});
+
+test("the Terms and Refund policy are open on every site without signing in", async () => {
+  const { proxy } = await import("../proxy");
+  const { NextRequest } = await import("next/server");
+  for (const host of ["nightfall.test", "chat.localhost", "app.nightfall.test", "home.localhost"]) {
+    for (const path of ["/terms", "/refunds"]) {
+      const res = proxy(new NextRequest(`http://${host}${path}`, { headers: { host } }));
+      assert.equal(res.headers.get("location"), null, `${host}${path} isn't redirected`);
+      assert.equal(res.headers.get("x-middleware-rewrite"), null, `${host}${path} isn't rewritten`);
+    }
   }
 });

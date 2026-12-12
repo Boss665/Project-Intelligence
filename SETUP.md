@@ -200,6 +200,16 @@ Students see "Code applied: 10% off your next bill". The next time their parent 
 
 Students who were already approved before this update got a 7-day trial from the moment you upgraded, so nobody was locked out.
 
+### Refunds, Terms and Conditions
+
+The **Terms and Conditions** (`/terms`) and **Refund policy** (`/refunds`) are open on every site without signing in, and are linked from the sign-up form, the Plans and Family pages and the website footer. Read both before launch and change anything that doesn't fit how you run things; they are in `src/app/(legal)`. The refund rules themselves are in `src/lib/refunds.ts`.
+
+The refund policy: a payer can ask within **48 hours** of a payment going through, if no more than **10%** of the usage it paid for has been used (the plan's weekly limit over the days it added), and gets the amount back less a **S$2 administrative fee**. Only the latest payment for an account can be refunded, once.
+
+- Parents ask on the **Family** page and chat members on the **Plans** page, under **Recent payments**. The page checks the rules and refuses straight away if they don't apply.
+- Requests show under **Refund requests** on **Payments**. For a Stripe payment, press **Refund via Stripe**: it goes back to the card or PayNow account it came from. If Stripe can't refund it, pay it back yourself and press **I paid it back myself**. For a PayNow transfer, pay it back by PayNow, then press **Paid back by PayNow**. Or **Decline**.
+- Once refunded, the days that payment added are taken off the account.
+
 ## 6. Set a monthly spend limit
 
 **Screen: Usage**, under **Monthly spend limit**.

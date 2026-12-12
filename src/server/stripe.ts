@@ -36,19 +36,24 @@ function apiBase() {
 }
 
 /** Stripe takes form-encoded bodies, with nested keys like line_items[0][price_data][currency]. */
-async function stripe<T>(method: "GET" | "POST", path: string, params?: Record<string, string>): Promise<T> {
+async function stripe<T>(method: "GET" | "POST", path: string, params?: Record<string, string>, idempotencyKey?: string): Promise<T> {
   const key = process.env.STRIPE_SECRET_KEY?.trim();
   if (!key) throw new HttpError(503, "Online payment isn't set up yet.");
   const response = await fetch(`${apiBase()}/v1${path}`, {
     method,
-    headers: { authorization: `Bearer ${key}`, ...(params ? { "content-type": "application/x-www-form-urlencoded" } : {}) },
+    headers: {
+      authorization: `Bearer ${key}`,
+      ...(params ? { "content-type": "application/x-www-form-urlencoded" } : {}),
+      // Stripe does a repeated request with the same key only once.
+      ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
+    },
     body: params ? new URLSearchParams(params) : undefined,
     signal: AbortSignal.timeout(20_000),
   });
   const data = (await response.json().catch(() => ({}))) as T & { error?: { message?: string } };
   if (!response.ok) {
     console.error(`[stripe] ${method} ${path} failed: ${response.status} ${data.error?.message ?? ""}`);
-    throw new HttpError(502, "Couldn't reach the payment service. Please try again in a moment.");
+    throw new HttpError(502, data.error?.message ? `Stripe said: ${data.error.message}` : "Couldn't reach the payment service. Please try again in a moment.");
   }
   return data;
 }
@@ -107,7 +112,10 @@ export async function openCheckout(payment: Pick<PaymentRow, "id" | "reference">
  * Returns the payment's status afterwards.
  */
 export function fulfil(session: CheckoutSession): string {
-  const row = db().prepare("SELECT * FROM payments WHERE stripe_session = ?").get(session.id) as (PaymentRow & { amount_cents: number }) | undefined;
+  // The session names its payment (client_reference_id), and the payment names its session.
+  const row = db()
+    .prepare("SELECT * FROM payments WHERE id = ? AND stripe_session = ?")
+    .get(session.client_reference_id ?? "", session.id) as PaymentRow | undefined;
   if (!row) return "unknown";
   if (row.status !== "waiting" && row.status !== "cancelled") return row.status;
   if (session.status === "expired") {
@@ -117,7 +125,6 @@ export function fulfil(session: CheckoutSession): string {
   }
   const paidInFull =
     session.payment_status === "paid" &&
-    session.client_reference_id === row.id &&
     session.currency === "sgd" &&
     session.amount_total === row.amount_cents;
   if (!paidInFull) return row.status;
@@ -149,6 +156,23 @@ export async function checkPayment(row: { id: string; status: string; stripe_ses
   if ((row.status !== "waiting" && row.status !== "cancelled") || !row.stripe_session) return row.status;
   const session = await stripe<CheckoutSession>("GET", `/checkout/sessions/${encodeURIComponent(row.stripe_session)}`);
   return fulfil(session);
+}
+
+/**
+ * Refunds part or all of a paid Checkout to the way it was paid. Returns
+ * Stripe's refund id. Stripe answers with an error if the payment method
+ * can't be refunded this way; the admin then pays it back themselves.
+ */
+export async function refundCheckout(sessionId: string, cents: number, paymentId: string) {
+  const session = await stripe<{ payment_intent: string | null }>("GET", `/checkout/sessions/${encodeURIComponent(sessionId)}`);
+  if (!session.payment_intent) throw new HttpError(400, "Stripe has no payment for this checkout to refund.");
+  const refund = await stripe<{ id: string }>(
+    "POST",
+    "/refunds",
+    { payment_intent: session.payment_intent, amount: String(cents), "metadata[payment_id]": paymentId },
+    `refund-${paymentId}`
+  );
+  return refund.id;
 }
 
 /** Checks a webhook's Stripe-Signature header against the raw body. */

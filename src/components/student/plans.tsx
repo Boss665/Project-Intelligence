@@ -1,6 +1,7 @@
 "use client";
 
 import { Check } from "lucide-react";
+import { PolicyLinks } from "@/components/billing/policy-links";
 import { useEffect, useState, type FormEvent } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, StatusNote, Tag } from "@/components/ui/core";
@@ -156,6 +157,7 @@ export function PlansScreen() {
       )}
 
       <PromoCard />
+      <PolicyLinks />
     </Page>
   );
 }

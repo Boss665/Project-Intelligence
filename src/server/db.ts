@@ -443,6 +443,15 @@ function upgrade(conn: DatabaseSync) {
     ["method", "TEXT NOT NULL DEFAULT 'paynow'"],
     ["stripe_session", "TEXT NOT NULL DEFAULT ''"],
     ["amount_cents", "INTEGER NOT NULL DEFAULT 0"],
+    // Refunds (see ./refunds.ts): '' none, 'requested', 'processing', 'refunded' or 'declined'.
+    ["refund_status", "TEXT NOT NULL DEFAULT ''"],
+    ["refund_cents", "INTEGER NOT NULL DEFAULT 0"],
+    ["refund_used_percent", "REAL NOT NULL DEFAULT 0"],
+    ["refund_reason", "TEXT NOT NULL DEFAULT ''"],
+    ["refund_note", "TEXT NOT NULL DEFAULT ''"],
+    ["refund_ref", "TEXT NOT NULL DEFAULT ''"],
+    ["refund_requested_at", "INTEGER"],
+    ["refund_decided_at", "INTEGER"],
   ] as const) {
     if (!paymentColumns.some((c) => c.name === name)) conn.exec(`ALTER TABLE payments ADD COLUMN ${name} ${type}`);
   }

@@ -92,6 +92,7 @@ import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 import { checkTotp, newTotpSecret, totpUri } from "./totp";
 import { checkPayment, handleWebhook, openCheckout, priceCents, stripeReady } from "./stripe";
+import { decideRefund, refundOffers, requestRefund } from "./refunds";
 
 interface Ctx {
   request: Request;
@@ -1621,6 +1622,7 @@ const getFamily: Handler = ({ user }): FamilyOverview => {
     ),
     billing: billing(),
     online: stripeReady(),
+    refunds: refundOffers(user.id),
   };
 };
 
@@ -1783,6 +1785,7 @@ const myBilling: Handler = ({ user }) => {
     paidDays: settings.paidDays,
     online: stripeReady(),
     manualPayNow: settings.manualPayNow,
+    refunds: user.role === "member" ? refundOffers(user.id) : [],
     waiting: user.role === "member" ? (listPayments("p.child_id = ? AND p.status = 'waiting' AND p.method = 'paynow'", user.id)[0] ?? null) : null,
   };
 };
@@ -1805,6 +1808,12 @@ const checkOwnPayment: Handler = async ({ params, user }) => {
   return { status: await checkPayment(row) };
 };
 
+/** The payer asks for a refund on a recent payment (parents for their children, chat members for themselves). */
+const askRefund: Handler = async ({ request, params, user }) => {
+  const input = await body(request).catch(() => ({}) as Record<string, unknown>);
+  return requestRefund(user, params.id, text(input.reason, 500));
+};
+
 /** Stripe's webhook. Public, but every delivery must carry Stripe's signature. */
 const stripeWebhook: Handler = async ({ request }) => handleWebhook(await request.text(), request.headers.get("stripe-signature"));
 
@@ -1818,7 +1827,15 @@ const adminPayments: Handler = () => ({
   // Open Stripe checkouts confirm themselves, so only PayNow transfers wait for the admin.
   waiting: listPayments("p.status = 'waiting' AND p.method = 'paynow'"),
   recent: listPayments("p.status != 'waiting' AND p.created_at >= ?", Date.now() - 90 * 86_400_000).slice(0, 100),
+  refunds: listPayments("p.refund_status IN ('requested', 'processing')"),
 });
+
+const decideAdminRefund: Handler = async ({ request, params, user }) => {
+  const input = await body(request);
+  const action = oneOf(input.action, ["refund", "manual", "decline"] as const, "Pick refund, paid back or decline.");
+  await decideRefund(user, params.id, action, text(input.note, 300));
+  return adminPayments({ request, params, user } as never);
+};
 
 function waitingPayment(id: string) {
   const row = db().prepare("SELECT * FROM payments WHERE id = ? AND status = 'waiting'").get(id) as PaymentRow | undefined;
@@ -1933,6 +1950,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/billing/payments", "student", payForSelf],
   ["DELETE", "/billing/payments/:id", "student", cancelOwnPayment],
   ["POST", "/payments/:id/check", "active", checkOwnPayment],
+  ["POST", "/payments/:id/refund", "active", askRefund],
   ["POST", "/stripe/webhook", "public", stripeWebhook],
 
   ["GET", "/admin/pending", "admin", listPending],
@@ -1944,6 +1962,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/admin/payments", "admin", adminPayments],
   ["POST", "/admin/payments/:id/confirm", "admin", confirmPayment],
   ["POST", "/admin/payments/:id/reject", "admin", rejectPayment],
+  ["POST", "/admin/payments/:id/refund", "admin", decideAdminRefund],
   ["GET", "/admin/billing", "admin", getBilling],
   ["PUT", "/admin/billing", "admin", putBilling],
   ["PATCH", "/admin/students/:id", "admin", patchStudent],

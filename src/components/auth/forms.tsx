@@ -269,6 +269,17 @@ function OpenSignUpForm({ site }: { site: Site }) {
         <Button type="submit" variant="primary" disabled={busy || !human.token}>
           {busy ? "Sending…" : "Sign up"}
         </Button>
+        <p className="text-[13px] text-muted">
+          By signing up you agree to the{" "}
+          <Link href="/terms" className={linkClass}>
+            Terms and Conditions
+          </Link>{" "}
+          and the{" "}
+          <Link href="/refunds" className={linkClass}>
+            Refund policy
+          </Link>
+          .
+        </p>
       </form>
       <p className="text-[14px] text-muted">
         Already have an account?{" "}

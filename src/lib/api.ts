@@ -10,6 +10,7 @@
  */
 import { DEFAULT_PROMPTS } from "./prompts";
 import type {
+  RefundOffer,
   Difficulty,
   BankCoverage,
   BankQuestion,
@@ -235,12 +236,16 @@ export interface MyBilling {
   manualPayNow: boolean;
   /** A PayNow transfer the member has asked to make that an admin hasn't confirmed yet. */
   waiting: Payment | null;
+  /** Recent payments and whether each can still be refunded. */
+  refunds: RefundOffer[];
 }
 
 export const getMyBilling = () => get<MyBilling>("/billing");
 /** Starts a chat member paying for their own plan. */
 export const payForSelf = (planId: string, method: PayMethod) => call<StartedPayment>("POST", "/billing/payments", { planId, method });
 /** After coming back from Stripe Checkout: confirms the payment if Stripe shows it paid. */
+/** Asks for a refund on a recent payment; returns the payer's recent payments again. */
+export const requestRefund = (id: string, reason: string) => call<RefundOffer[]>("POST", `/payments/${id}/refund`, { reason });
 export const checkPayment = (id: string) => call<{ status: string }>("POST", `/payments/${id}/check`, undefined, true);
 export const cancelOwnPayment = (id: string) => call<void>("DELETE", `/billing/payments/${id}`);
 
@@ -438,7 +443,10 @@ export const updateStudent = (id: string, changes: Partial<Pick<Student, "planId
 
 export const listParents = () => get<ParentAccount[]>("/admin/parents");
 
-export const listAdminPayments = () => get<{ waiting: Payment[]; recent: Payment[] }>("/admin/payments");
+export const listAdminPayments = () => get<{ waiting: Payment[]; recent: Payment[]; refunds: Payment[] }>("/admin/payments");
+/** "refund": through Stripe; "manual": the admin paid it back themselves; "decline": turned down. */
+export const decideRefund = (id: string, action: "refund" | "manual" | "decline", note = "") =>
+  call<unknown>("POST", `/admin/payments/${id}/refund`, { action, note });
 export const confirmPayment = (id: string) => call<void>("POST", `/admin/payments/${id}/confirm`);
 export const rejectPayment = (id: string) => call<void>("POST", `/admin/payments/${id}/reject`);
 export const getBillingSettings = () => get<BillingSettings>("/admin/billing");
