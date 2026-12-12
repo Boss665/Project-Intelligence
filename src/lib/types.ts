@@ -125,7 +125,7 @@ export interface AccessInfo {
 
 export type PaymentStatus = "waiting" | "confirmed" | "rejected" | "cancelled";
 
-/** A parent's payment for one child's plan, paid by PayNow and confirmed by an admin. */
+/** A parent's payment for one child's plan: online through Stripe, or a PayNow transfer an admin confirms. */
 export interface Payment {
   id: string;
   /** Short code the parent puts in the PayNow reference, e.g. "NS-7KQ2MX". */
@@ -139,6 +139,8 @@ export interface Payment {
   /** e.g. "S$5", copied from the plan's price when the parent asked. */
   amount: string;
   status: PaymentStatus;
+  /** "stripe": paid online and confirmed automatically; "paynow": a transfer the admin confirms. */
+  method: "stripe" | "paynow";
   createdOn: string;
   decidedOn: string | null;
 }
@@ -171,11 +173,15 @@ export interface BillingSettings {
   payNowNumber: string;
   /** Extra line shown to parents, e.g. "We confirm payments within a day." */
   note: string;
+  /** Whether the manual PayNow transfer (confirmed by an admin) is offered. Online payment is on whenever Stripe is set up. */
+  manualPayNow: boolean;
 }
 
 export interface FamilyOverview {
   children: FamilyChild[];
   billing: BillingSettings;
+  /** Whether paying online through Stripe is set up. */
+  online: boolean;
 }
 
 /** Course within a stage: Standard/Foundation in Primary (P5–P6), G1–G3 in Secondary. Empty if not set. */

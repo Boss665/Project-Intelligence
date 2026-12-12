@@ -27,6 +27,7 @@ export const DEFAULT_BILLING: BillingSettings = {
   payNowName: "",
   payNowNumber: "",
   note: "We confirm payments within one working day.",
+  manualPayNow: true,
 };
 
 export function billing(): BillingSettings {
@@ -131,6 +132,9 @@ export interface PaymentRow {
   /** The promo code taken off this payment, or "". */
   promo_code_id: string;
   status: PaymentStatus;
+  method: string;
+  stripe_session: string;
+  amount_cents: number;
   created_at: number;
   decided_at: number | null;
   decided_by: string;
@@ -158,6 +162,7 @@ function toPayment(row: JoinedPayment): Payment {
     planName: plan?.name ?? row.plan_id,
     amount: row.amount,
     status: row.status,
+    method: row.method === "stripe" ? "stripe" : "paynow",
     createdOn: formatDateTime(row.created_at),
     decidedOn: row.decided_at ? formatDate(row.decided_at) : null,
   };

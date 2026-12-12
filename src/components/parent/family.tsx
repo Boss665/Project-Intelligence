@@ -23,8 +23,8 @@ import { Field, Input, Segmented } from "@/components/ui/form";
 import { LevelPicker } from "@/components/ui/level-picker";
 import { Dialog } from "@/components/ui/overlay";
 import { accessLabel, accessTone, formatDay } from "@/lib/access";
-import { addChild, cancelPayment, getFamily, getMe, getPlans, go, keys, linkChild, requestPayment, signOut } from "@/lib/api";
-import { PaymentsClosedNote } from "@/components/student/plans";
+import { addChild, cancelPayment, getFamily, getMe, getPlans, go, keys, linkChild, requestPayment, signOut, type PayMethod } from "@/lib/api";
+import { PaymentReturnNote, PaymentsClosedNote } from "@/components/student/plans";
 import { paymentsOpen } from "@/lib/config";
 import { planIncludes } from "@/lib/products";
 import { formatReset } from "@/lib/limits";
@@ -83,6 +83,7 @@ export function FamilyScreen() {
       />
 
       <PaymentsClosedNote />
+      <PaymentReturnNote refresh={[keys.family]} />
       {error && <ErrorNote>Couldn&apos;t load your family.</ErrorNote>}
       {isLoading && <LoadingRows count={2} />}
       {data && data.children.length === 0 && (
@@ -101,7 +102,7 @@ export function FamilyScreen() {
         />
       ))}
 
-      {data && paymentsOpen() && <HowPaymentWorks billing={data.billing} />}
+      {data && paymentsOpen() && <HowPaymentWorks billing={data.billing} online={data.online} />}
 
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="quiet" onClick={() => setSecuring(true)} className="text-muted">
@@ -123,6 +124,7 @@ export function FamilyScreen() {
           existing={paying?.payment}
           plans={plans ?? []}
           billing={data.billing}
+          online={data.online}
         />
       )}
     </Page>
@@ -244,10 +246,25 @@ function ChildCard({
   );
 }
 
-function HowPaymentWorks({ billing }: { billing: BillingSettings }) {
+function HowPaymentWorks({ billing, online }: { billing: BillingSettings; online: boolean }) {
+  if (online) {
+    return (
+      <Card>
+        <CardTitle description="Pay online by PayNow or card, through Stripe.">How paying works</CardTitle>
+        <ol className="flex list-decimal flex-col gap-2 pl-5 text-[14px] text-muted marker:text-silver">
+          <li>Tap Choose a plan on a child&apos;s card and pick a plan.</li>
+          <li>Pay on the secure Stripe page: scan the PayNow QR code with your bank app, or pay by card.</li>
+          <li>
+            {billing.paidDays} days are added to your child&apos;s account as soon as the payment goes through. Each payment is one-off: nothing
+            renews by itself.
+          </li>
+        </ol>
+      </Card>
+    );
+  }
   return (
     <Card>
-      <CardTitle description="Payments are by PayNow for now.">How paying works</CardTitle>
+      <CardTitle description="Payments are by PayNow transfer for now.">How paying works</CardTitle>
       <ol className="flex list-decimal flex-col gap-2 pl-5 text-[14px] text-muted marker:text-silver">
         <li>Tap Choose a plan on a child&apos;s card and pick a plan.</li>
         <li>Pay the amount by PayNow and put the reference code in the PayNow reference.</li>
@@ -268,6 +285,7 @@ function PlanDialog({
   existing,
   plans,
   billing,
+  online,
 }: {
   open: boolean;
   onClose: () => void;
@@ -275,11 +293,20 @@ function PlanDialog({
   existing?: Payment;
   plans: Plan[];
   billing: BillingSettings;
+  online: boolean;
 }) {
   return (
     <Dialog open={open} onClose={onClose} title={child ? `Plan for ${child.name}` : "Plan"}>
       {open && child && (
-        <PlanForm key={`${child.id}-${existing?.id ?? "new"}`} child={child} existing={existing} plans={plans} billing={billing} onDone={onClose} />
+        <PlanForm
+          key={`${child.id}-${existing?.id ?? "new"}`}
+          child={child}
+          existing={existing}
+          plans={plans}
+          billing={billing}
+          online={online}
+          onDone={onClose}
+        />
       )}
     </Dialog>
   );
@@ -290,12 +317,14 @@ function PlanForm({
   existing,
   plans,
   billing,
+  online,
   onDone,
 }: {
   child: FamilyChild;
   existing?: Payment;
   plans: Plan[];
   billing: BillingSettings;
+  online: boolean;
   onDone: () => void;
 }) {
   const { mutate } = useSWRConfig();
@@ -305,14 +334,22 @@ function PlanForm({
   const [payment, setPayment] = useState<Payment | null>(existing ?? null);
   const [busy, setBusy] = useState(false);
 
-  async function next() {
+  async function next(method: PayMethod) {
     setBusy(true);
     try {
-      setPayment(await requestPayment(child.id, planId));
+      const started = await requestPayment(child.id, planId, method);
+      if (started.checkoutUrl) {
+        // Off to Stripe; the page comes back to /family?paid=… when done.
+        window.location.assign(started.checkoutUrl);
+        return;
+      }
       await mutate(keys.family);
+      // Fully covered by a promo code: already confirmed, nothing to pay.
+      if (started.status === "confirmed") onDone();
+      else setPayment(started);
+      setBusy(false);
     } catch {
       /* ErrorToast shows the message */
-    } finally {
       setBusy(false);
     }
   }
@@ -382,10 +419,18 @@ function PlanForm({
           })}
         </div>
       )}
-      <div className="flex justify-end">
-        <Button variant="primary" onClick={next} disabled={busy || !planId}>
-          {busy ? "One moment…" : "Get payment details"}
-        </Button>
+      <div className="flex flex-wrap justify-end gap-2">
+        {billing.manualPayNow && (
+          <Button variant={online ? "ghost" : "primary"} onClick={() => next("paynow")} disabled={busy || !planId}>
+            {busy ? "One moment…" : online ? "PayNow transfer instead" : "Get payment details"}
+          </Button>
+        )}
+        {online && (
+          <Button variant="primary" onClick={() => next("stripe")} disabled={busy || !planId}>
+            {busy ? "One moment…" : "Pay online (PayNow or card)"}
+          </Button>
+        )}
+        {!online && !billing.manualPayNow && <p className="text-[14px] text-muted">Payments aren&apos;t set up yet. Please check back soon.</p>}
       </div>
     </>
   );

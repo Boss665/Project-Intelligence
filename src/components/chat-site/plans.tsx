@@ -3,10 +3,10 @@
 import { ArrowUpRight, Check } from "lucide-react";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { PaymentsClosedNote, PromoCard, tierLine, usageLine } from "@/components/student/plans";
+import { PaymentReturnNote, PaymentsClosedNote, PromoCard, tierLine, usageLine } from "@/components/student/plans";
 import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, Tag } from "@/components/ui/core";
 import { accessLabel } from "@/lib/access";
-import { cancelOwnPayment, getMe, getMyBilling, getPlans, getTierSettings, keys, payForSelf, type MyBilling } from "@/lib/api";
+import { cancelOwnPayment, getMe, getMyBilling, getPlans, getTierSettings, keys, payForSelf, type MyBilling, type PayMethod } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { STUDY_URL, paymentsOpen } from "@/lib/config";
 import { openChatsOf } from "@/lib/limits";
@@ -15,8 +15,8 @@ import type { CurrentUser, Payment, Plan } from "@/lib/types";
 
 /**
  * The Chat site's Plans page. Chat members choose and pay for their own plan
- * (PayNow, confirmed by an admin); students see their plan, which a parent
- * pays for on Study.
+ * (online through Stripe, or a PayNow transfer an admin confirms); students
+ * see their plan, which a parent pays for on Study.
  */
 export function ChatPlansScreen() {
   const { data: plans, error } = useSWR(keys.plans, getPlans);
@@ -34,11 +34,18 @@ export function ChatPlansScreen() {
       <PageHeader
         eyebrow="Account"
         title="Plans"
-        description={member ? "Choose a plan and pay by PayNow. We add the time once we see your payment." : "What each plan includes on the Chat site."}
+        description={
+          !member
+            ? "What each plan includes on the Chat site."
+            : billing?.online
+              ? "Choose a plan and pay online by PayNow or card. The time is added as soon as it goes through."
+              : "Choose a plan and pay by PayNow. We add the time once we see your payment."
+        }
       />
 
       {me && <AccessCard me={me} />}
       <PaymentsClosedNote />
+      <PaymentReturnNote refresh={[keys.myBilling, keys.me]} />
       {member && billing?.waiting && <WaitingPayment payment={billing.waiting} billing={billing} />}
 
       {error && <ErrorNote>Couldn&apos;t load plans.</ErrorNote>}
@@ -85,18 +92,24 @@ function PlanCard({
   const { mutate } = useSWRConfig();
   const [busy, setBusy] = useState(false);
 
-  async function choose() {
+  async function choose(method: PayMethod) {
     setBusy(true);
     try {
-      await payForSelf(plan.id);
-      await mutate(keys.myBilling);
+      const started = await payForSelf(plan.id, method);
+      if (started.checkoutUrl) {
+        // Off to Stripe; the page comes back to /plans?paid=… when done.
+        window.location.assign(started.checkoutUrl);
+        return;
+      }
+      await Promise.all([mutate(keys.myBilling), mutate(keys.me)]);
       window.scrollTo({ top: 0, behavior: "smooth" });
+      setBusy(false);
     } catch {
       /* ErrorToast shows the message */
-    } finally {
       setBusy(false);
     }
   }
+  const online = billing?.online ?? false;
 
   return (
     <Card className={cn(!current && "border-line-strong/70")}>
@@ -116,9 +129,24 @@ function PlanCard({
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
         {current && <Tag className="min-h-11 px-3.5">{me?.access.kind === "trial" ? "Your trial plan" : "Your current plan"}</Tag>}
         {billing && !paymentsOpen() && <Tag className="min-h-11 px-3.5">Payments unavailable</Tag>}
-        {billing && paymentsOpen() && (
-          <Button variant={current ? "ghost" : "primary"} onClick={choose} disabled={busy || billing.waiting?.planId === plan.id}>
-            {billing.waiting?.planId === plan.id ? "Waiting for payment" : busy ? "One moment…" : current && me?.access.kind === "paid" ? "Renew" : "Choose"}
+        {billing && paymentsOpen() && (online || billing.manualPayNow) && (
+          <Button
+            variant={current ? "ghost" : "primary"}
+            onClick={() => choose(online ? "stripe" : "paynow")}
+            disabled={busy || (!online && billing.waiting?.planId === plan.id)}
+          >
+            {!online && billing.waiting?.planId === plan.id
+              ? "Waiting for payment"
+              : busy
+                ? "One moment…"
+                : current && me?.access.kind === "paid"
+                  ? "Renew"
+                  : "Choose"}
+          </Button>
+        )}
+        {billing && paymentsOpen() && online && billing.manualPayNow && (
+          <Button variant="quiet" onClick={() => choose("paynow")} disabled={busy || billing.waiting?.planId === plan.id}>
+            {billing.waiting?.planId === plan.id ? "Transfer waiting" : "PayNow transfer"}
           </Button>
         )}
       </div>

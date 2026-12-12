@@ -137,7 +137,7 @@ DEPLOY.md has the Caddy and DNS steps.
 ## How the server works
 
 - **Accounts.** Students and parents sign up and wait; an admin approves them under Users & access. Parents can also make logins for their children, which are ready at once. Students and parents can delete their own account (Settings, or the Family page) after typing their password; the admin account can only be changed on the server. Anyone can turn on two-step sign-in with an authenticator app (`src/server/totp.ts`); the admin can turn it off for someone who lost their phone.
-- **Trials and payments.** Each student gets one free trial (3 days on the Free trial plan by default, with a usage limit that never resets). After it, the AI is locked until a parent pays: the parent pays by PayNow with a reference code and an admin confirms it, which adds 30 days. The rules are in `src/server/billing.ts`. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
+- **Trials and payments.** Each student gets one free trial (3 days on the Free trial plan by default, with a usage limit that never resets). After it, the AI is locked until a parent pays: online through Stripe Checkout (PayNow or card, added automatically), or by a PayNow transfer with a reference code that an admin confirms. Either adds 30 days; nothing renews by itself. Stripe is in `src/server/stripe.ts`. The rules are in `src/server/billing.ts`. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
 - **Every message is checked on the server** before anything is sent to a provider: signed in, approved, plan includes the tier, under the plan's 5-hour, daily and weekly usage limits (tokens x tier multiplier), under the monthly spend limit.
 - **Where requests go.** The gateway first, then each switched-on provider that has a key, in list order. Turning off "Switch providers automatically" uses only the first.
 - **Keys.** Gateway and provider keys are stored encrypted and never sent back to the browser. The encryption secret is `APP_SECRET` if set, otherwise a file in the data folder.
@@ -151,6 +151,7 @@ Settings the server reads:
 | --- | --- |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Creates the admin account, and resets its password on each start |
 | `ADMIN_NAME` | Name shown for the admin (default "Admin") |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Online payments through Stripe Checkout (DEPLOY.md, online payments) |
 | `RESEND_API_KEY`, `MAIL_FROM`, `APP_ORIGIN` | Send password-reset emails through Resend; `APP_ORIGIN` is the address put in the link (DEPLOY.md, password-reset email) |
 | `ADMIN_BACKUP_HASH` | Hash of the admin's backup code, a second way to sign in as the admin if the password or phone is lost (DEPLOY.md step 9) |
 | `DATA_DIR` | Where the database and files are kept |
@@ -169,7 +170,7 @@ The prompt the app ships with is in `src/lib/prompts.ts`. The server fills the d
 
 ### Not built yet
 
-- **Payments.** Plans are switched by the admin; promo codes are recorded but nothing is billed.
+- **Subscriptions and refunds.** Each Stripe payment is one-off for 30 days (Stripe's PayNow can't renew itself); refunds are made in the Stripe dashboard and don't take the time back.
 - **Streaming.** A reply appears when it is complete, not word by word.
 - **Files in chat.** The home chat doesn't take attachments. Study sets do. Syllabus files are emailed in and added by the admin; they must be PDF, `.docx` or text, and scanned PDFs are marked as having no readable text.
 - **Spend alerts by email.** The admin panel shows a warning at the alert level and at the limit, but nothing is emailed.

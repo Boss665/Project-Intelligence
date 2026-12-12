@@ -91,6 +91,7 @@ import * as relax from "./relax";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 import { checkTotp, newTotpSecret, totpUri } from "./totp";
+import { checkPayment, handleWebhook, openCheckout, priceCents, stripeReady } from "./stripe";
 
 interface Ctx {
   request: Request;
@@ -1591,7 +1592,7 @@ function ownChild(parent: UserRow, childId: string) {
 }
 
 const getFamily: Handler = ({ user }): FamilyOverview => {
-  const waiting = listPayments("p.parent_id = ? AND p.status = 'waiting'", user.id);
+  const waiting = listPayments("p.parent_id = ? AND p.status = 'waiting' AND p.method = 'paynow'", user.id);
   return {
     children: childrenOf(user.id).map(
       (c): FamilyChild => ({
@@ -1607,6 +1608,7 @@ const getFamily: Handler = ({ user }): FamilyOverview => {
       })
     ),
     billing: billing(),
+    online: stripeReady(),
   };
 };
 
@@ -1692,25 +1694,57 @@ const linkChild: Handler = async ({ request, user }) => {
   return { ok: true };
 };
 
+/**
+ * Starts a payment for a plan: a waiting payment row, then either a Stripe
+ * Checkout page to send the payer to ("stripe") or the PayNow transfer
+ * details ("paynow"). One waiting payment per account: a new one replaces it.
+ */
+async function startPayment(payer: UserRow, child: Pick<UserRow, "id">, plan: Plan, method: "stripe" | "paynow", returnTo: string) {
+  if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please try again later.");
+  if (method === "stripe" && !stripeReady()) throw new HttpError(400, "Online payment isn't set up yet. Use the PayNow transfer instead.");
+  if (method === "paynow" && !billing().manualPayNow) throw new HttpError(400, "Please pay online.");
+  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(child.id);
+  // A promo code the student entered on their Plans page comes off this payment.
+  const promo = unusedPromo(child.id);
+  const amount = promo ? `${discounted(plan.price, promo.discount_percent)} (${promo.discount_percent}% off with ${promo.code})` : plan.price;
+  const cents = priceCents(plan.price, promo?.discount_percent) ?? 0;
+  const id = newId("pay");
+  const reference = newReference();
+  db()
+    .prepare(
+      "INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, promo_code_id, status, method, amount_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)"
+    )
+    .run(id, payer.id, child.id, plan.id, amount, reference, promo?.id ?? "", method, cents, Date.now());
+  let checkoutUrl: string | null = null;
+  if (method === "stripe") {
+    if (cents === 0) {
+      // Fully covered by a promo code: nothing to pay, so it's confirmed now.
+      db().prepare("UPDATE payments SET status = 'confirmed', decided_at = ?, decided_by = 'Promo code' WHERE id = ?").run(Date.now(), id);
+      addPaidDays(child.id, billing().paidDays, plan.id);
+      if (promo) db().prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(id, promo.id, child.id);
+    } else {
+      try {
+        checkoutUrl = await openCheckout({ id, reference }, plan, cents, returnTo, payer.email);
+      } catch (error) {
+        db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ?").run(id);
+        throw error;
+      }
+    }
+  }
+  return { ...listPayments("p.id = ?", id)[0], checkoutUrl };
+}
+
+function paymentMethod(value: unknown) {
+  return value === "stripe" ? "stripe" : "paynow";
+}
+
 const requestPayment: Handler = async ({ request, user }) => {
   checkPaymentsOpen();
   const input = await body(request);
   const child = ownChild(user, text(input.childId, 60));
   const plan = getSetting<Plan[]>("plans").find((p) => p.id === input.planId);
   if (!plan || isTrialPlan(plan.id) || plan.id === CONTRIBUTOR_PLAN || !planIncludes(plan, "study")) throw new HttpError(400, "Pick a plan.");
-  if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please ask the admin.");
-  // One waiting payment per child: a new choice replaces the old one.
-  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(child.id);
-  // A promo code the child entered on their Plans page comes off this payment.
-  const promo = unusedPromo(child.id);
-  const amount = promo ? `${discounted(plan.price, promo.discount_percent)} (${promo.discount_percent}% off with ${promo.code})` : plan.price;
-  const id = newId("pay");
-  db()
-    .prepare(
-      "INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, promo_code_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?)"
-    )
-    .run(id, user.id, child.id, plan.id, amount, newReference(), promo?.id ?? "", Date.now());
-  return listPayments("p.id = ?", id)[0];
+  return startPayment(user, child, plan, paymentMethod(input.method), `${appOrigin()}/family`);
 };
 
 const cancelPayment: Handler = ({ user, params }) => {
@@ -1731,7 +1765,9 @@ const myBilling: Handler = ({ user }) => {
     payNowNumber: settings.payNowNumber,
     note: settings.note,
     paidDays: settings.paidDays,
-    waiting: user.role === "member" ? (listPayments("p.child_id = ? AND p.status = 'waiting'", user.id)[0] ?? null) : null,
+    online: stripeReady(),
+    manualPayNow: settings.manualPayNow,
+    waiting: user.role === "member" ? (listPayments("p.child_id = ? AND p.status = 'waiting' AND p.method = 'paynow'", user.id)[0] ?? null) : null,
   };
 };
 
@@ -1741,18 +1777,20 @@ const payForSelf: Handler = async ({ request, user }) => {
   const input = await body(request);
   const plan = getSetting<Plan[]>("plans").find((p) => p.id === input.planId);
   if (!plan || isTrialPlan(plan.id) || plan.id === CONTRIBUTOR_PLAN || !planIncludes(plan, "chat")) throw new HttpError(400, "Pick a plan.");
-  if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please try again later.");
-  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(user.id);
-  const promo = unusedPromo(user.id);
-  const amount = promo ? `${discounted(plan.price, promo.discount_percent)} (${promo.discount_percent}% off with ${promo.code})` : plan.price;
-  const id = newId("pay");
-  db()
-    .prepare(
-      "INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, promo_code_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?)"
-    )
-    .run(id, user.id, user.id, plan.id, amount, newReference(), promo?.id ?? "", Date.now());
-  return listPayments("p.id = ?", id)[0];
+  return startPayment(user, user, plan, paymentMethod(input.method), `${chatOrigin()}/plans`);
 };
+
+/** The payer is back from Stripe Checkout: ask Stripe how it went, so the time is added without waiting for the webhook. */
+const checkOwnPayment: Handler = async ({ params, user }) => {
+  const row = db().prepare("SELECT id, status, stripe_session FROM payments WHERE id = ? AND parent_id = ?").get(params.id, user.id) as
+    | { id: string; status: string; stripe_session: string }
+    | undefined;
+  if (!row) throw new HttpError(404, "Payment not found.");
+  return { status: await checkPayment(row) };
+};
+
+/** Stripe's webhook. Public, but every delivery must carry Stripe's signature. */
+const stripeWebhook: Handler = async ({ request }) => handleWebhook(await request.text(), request.headers.get("stripe-signature"));
 
 const cancelOwnPayment: Handler = ({ user, params }) => {
   db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ? AND child_id = ? AND parent_id = ? AND status = 'waiting'").run(params.id, user.id, user.id);
@@ -1761,7 +1799,8 @@ const cancelOwnPayment: Handler = ({ user, params }) => {
 /* ---------- admin: payments and trials ---------- */
 
 const adminPayments: Handler = () => ({
-  waiting: listPayments("p.status = 'waiting'"),
+  // Open Stripe checkouts confirm themselves, so only PayNow transfers wait for the admin.
+  waiting: listPayments("p.status = 'waiting' AND p.method = 'paynow'"),
   recent: listPayments("p.status != 'waiting' AND p.created_at >= ?", Date.now() - 90 * 86_400_000).slice(0, 100),
 });
 
@@ -1801,6 +1840,7 @@ const putBilling: Handler = async ({ request }) => {
     payNowName: text(input.payNowName, 100),
     payNowNumber: text(input.payNowNumber, 40),
     note: text(input.note, 300),
+    manualPayNow: input.manualPayNow !== false,
   };
   setSetting("billing", settings);
   return settings;
@@ -1876,6 +1916,8 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/billing", "student", myBilling],
   ["POST", "/billing/payments", "student", payForSelf],
   ["DELETE", "/billing/payments/:id", "student", cancelOwnPayment],
+  ["POST", "/payments/:id/check", "active", checkOwnPayment],
+  ["POST", "/stripe/webhook", "public", stripeWebhook],
 
   ["GET", "/admin/pending", "admin", listPending],
   ["POST", "/admin/accounts", "admin", addAccount],

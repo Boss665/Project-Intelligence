@@ -436,6 +436,17 @@ function upgrade(conn: DatabaseSync) {
     }
   }
 
+  // Online payments through Stripe Checkout (see ./stripe.ts).
+  const paymentColumns = conn.prepare("PRAGMA table_info(payments)").all() as Array<{ name: string }>;
+  for (const [name, type] of [
+    ["method", "TEXT NOT NULL DEFAULT 'paynow'"],
+    ["stripe_session", "TEXT NOT NULL DEFAULT ''"],
+    ["amount_cents", "INTEGER NOT NULL DEFAULT 0"],
+  ] as const) {
+    if (!paymentColumns.some((c) => c.name === name)) conn.exec(`ALTER TABLE payments ADD COLUMN ${name} ${type}`);
+  }
+  conn.exec("CREATE INDEX IF NOT EXISTS payments_by_stripe_session ON payments (stripe_session)");
+
   // Question uploads keep the page images of scanned papers and photos.
   const uploadColumns = conn.prepare("PRAGMA table_info(question_uploads)").all() as Array<{ name: string }>;
   if (!uploadColumns.some((c) => c.name === "page_files")) {

@@ -17,7 +17,7 @@ import {
   StatusNote,
   Tag,
 } from "@/components/ui/core";
-import { Field, Input, Select } from "@/components/ui/form";
+import { Field, Input, Select, SwitchRow } from "@/components/ui/form";
 import { confirmPayment, getBillingSettings, getPlans, keys, listAdminPayments, rejectPayment, saveBillingSettings } from "@/lib/api";
 import type { BillingSettings, Payment, Plan } from "@/lib/types";
 
@@ -51,7 +51,7 @@ export function PaymentsScreen() {
     <Page wide>
       <PageHeader eyebrow="Admin"
         title="Payments"
-        description="Parents (for a child on Study) and chat members (for themselves, on the Chat site) pay by PayNow with a reference code. Check it arrived in your bank app, then confirm it here to add the paid time."
+        description="Parents (for a child on Study) and chat members (for themselves, on the Chat site) pay online through Stripe, by PayNow or card, and the time is added automatically. If the PayNow transfer is on, they can also transfer with a reference code: check it arrived in your bank app, then confirm it here."
       />
 
       <Section title="Waiting to confirm" count={data?.waiting.length}>
@@ -104,6 +104,7 @@ export function PaymentsScreen() {
                 }
                 meta={`For ${p.childName} · from ${p.parentName} · asked ${p.createdOn}${p.decidedOn ? ` · decided ${p.decidedOn}` : ""}`}
               >
+                <Tag>{p.method === "stripe" ? "Stripe" : "Transfer"}</Tag>
                 <Tag tone={STATUS_TAG[p.status].tone}>{STATUS_TAG[p.status].label}</Tag>
               </ListRow>
             ))}
@@ -139,9 +140,15 @@ function BillingCard({ saved, plans }: { saved: BillingSettings; plans: Plan[] }
 
   return (
     <Card>
-      <CardTitle description="Parents (on Study) and chat members (on the Chat site) see the PayNow details when they choose a plan. Trial changes apply to people approved from now on.">
-        PayNow and free trial
+      <CardTitle description="Online payment through Stripe is on whenever STRIPE_SECRET_KEY is set on the server (see DEPLOY.md). The PayNow transfer below is the manual fallback you confirm yourself. Trial changes apply to people approved from now on.">
+        PayNow transfer and free trial
       </CardTitle>
+      <SwitchRow
+        title="Offer the PayNow transfer"
+        description="People can pay by PayNow transfer with a reference code, and you confirm it above. Turn off to take online payments only."
+        checked={form.manualPayNow}
+        onChange={(on) => set("manualPayNow", on)}
+      />
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="PayNow UEN or mobile number">
           <Input value={form.payNowNumber} maxLength={40} placeholder="e.g. 9123 4567" onChange={(e) => set("payNowNumber", e.target.value)} />

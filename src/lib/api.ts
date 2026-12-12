@@ -211,8 +211,14 @@ export const getFamily = () => get<FamilyOverview>("/family");
 export const addChild = (input: { name: string; email: string; password: string; level: string }) =>
   call<void>("POST", "/family/children", input, true);
 export const linkChild = (code: string) => call<void>("POST", "/family/link", { code }, true);
-/** Records that the parent is paying for a plan; returns the PayNow reference to use. */
-export const requestPayment = (childId: string, planId: string) => call<Payment>("POST", "/family/payments", { childId, planId });
+/** How a plan is paid: online through Stripe Checkout, or a PayNow transfer the admin confirms. */
+export type PayMethod = "stripe" | "paynow";
+/** A payment just started; checkoutUrl is the Stripe page to send the payer to (null for a PayNow transfer). */
+export type StartedPayment = Payment & { checkoutUrl: string | null };
+
+/** Starts paying for a child's plan. */
+export const requestPayment = (childId: string, planId: string, method: PayMethod) =>
+  call<StartedPayment>("POST", "/family/payments", { childId, planId, method });
 export const cancelPayment = (id: string) => call<void>("DELETE", `/family/payments/${id}`);
 
 /* ---------- chat members: paying for themselves ---------- */
@@ -222,13 +228,19 @@ export interface MyBilling {
   payNowNumber: string;
   note: string;
   paidDays: number;
-  /** A payment the member has asked to make that an admin hasn't confirmed yet. */
+  /** Whether paying online through Stripe is set up. */
+  online: boolean;
+  /** Whether the manual PayNow transfer is offered. */
+  manualPayNow: boolean;
+  /** A PayNow transfer the member has asked to make that an admin hasn't confirmed yet. */
   waiting: Payment | null;
 }
 
 export const getMyBilling = () => get<MyBilling>("/billing");
-/** Records that a chat member is paying for a plan; returns the PayNow reference to use. */
-export const payForSelf = (planId: string) => call<Payment>("POST", "/billing/payments", { planId });
+/** Starts a chat member paying for their own plan. */
+export const payForSelf = (planId: string, method: PayMethod) => call<StartedPayment>("POST", "/billing/payments", { planId, method });
+/** After coming back from Stripe Checkout: confirms the payment if Stripe shows it paid. */
+export const checkPayment = (id: string) => call<{ status: string }>("POST", `/payments/${id}/check`, undefined, true);
 export const cancelOwnPayment = (id: string) => call<void>("DELETE", `/billing/payments/${id}`);
 
 /* ---------- student: account ---------- */

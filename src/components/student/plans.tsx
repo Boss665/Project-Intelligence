@@ -1,12 +1,12 @@
 "use client";
 
 import { Check } from "lucide-react";
-import { useState, type FormEvent } from "react";
-import useSWR from "swr";
+import { useEffect, useState, type FormEvent } from "react";
+import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, StatusNote, Tag } from "@/components/ui/core";
 import { Input } from "@/components/ui/form";
 import { accessLabel } from "@/lib/access";
-import { applyPromoCode, getMe, getPlans, getTierSettings, keys } from "@/lib/api";
+import { applyPromoCode, checkPayment, getMe, getPlans, getTierSettings, keys } from "@/lib/api";
 import { ACCESS_EMAIL, CHAT_NAME, comingSoonTiers, paymentsOpen, signupOpen } from "@/lib/config";
 import { planIncludes } from "@/lib/products";
 import { cn } from "@/lib/cn";
@@ -29,6 +29,52 @@ export function PaymentsClosedNote() {
       <CardTitle description={`Plans can't be bought during the test launch. Prices are shown so you know what's coming. Questions? Email ${ACCESS_EMAIL}.`}>
         Payments aren&apos;t available yet
       </CardTitle>
+    </Card>
+  );
+}
+
+/**
+ * Shown when someone comes back from Stripe Checkout (?paid= or ?cancelled=
+ * in the address). Asks the server to check the payment with Stripe, so the
+ * time is added without waiting for the webhook, then refreshes `refresh`.
+ */
+export function PaymentReturnNote({ refresh }: { refresh: string[] }) {
+  const { mutate } = useSWRConfig();
+  const [state, setState] = useState<"none" | "checking" | "paid" | "pending" | "cancelled" | "failed">("none");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const paid = params.get("paid");
+    const cancelled = params.get("cancelled");
+    if (!paid && !cancelled) return;
+    // Take the id out of the address, so a reload doesn't show the note again.
+    window.history.replaceState(null, "", window.location.pathname);
+    void (async () => {
+      if (!paid) return setState("cancelled");
+      setState("checking");
+      try {
+        const { status } = await checkPayment(paid);
+        setState(status === "confirmed" ? "paid" : "pending");
+      } catch {
+        setState("failed");
+      }
+      refresh.forEach((key) => void mutate(key));
+    })();
+    // Runs once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (state === "none") return null;
+  const text = {
+    checking: ["Checking your payment…", "One moment while we confirm it with Stripe."],
+    paid: ["Payment received. Thank you!", "The time has been added to the plan."],
+    pending: ["Payment not confirmed yet", "If you paid, it can take a minute. Refresh this page shortly; nothing more to do."],
+    cancelled: ["Payment cancelled", "Nothing was charged. Choose a plan again whenever you're ready."],
+    failed: ["Couldn't check the payment", "If you paid, it will still be added shortly. Refresh this page in a minute."],
+  }[state];
+  return (
+    <Card className={cn(state === "paid" ? "border-accent/40" : "border-line")}>
+      <CardTitle description={text[1]}>{text[0]}</CardTitle>
     </Card>
   );
 }

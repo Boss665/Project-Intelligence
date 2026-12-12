@@ -186,10 +186,11 @@ Students see "Code applied: 10% off your next bill". The next time their parent 
 
 **Screen: Payments.**
 
-1. **Fill in PayNow and free trial:** your PayNow UEN or mobile number, the name parents will see in their bank app, the trial length (3 days by default, 0 turns it off), the plan used during the trial (Free trial), how many days each payment adds (30) and a short note for parents. Press **Save**.
-2. **How a trial starts:** when you approve a student, or straight away when a parent makes a login for their child. Each student gets one trial. When it ends, the study tools are locked and the student is told to ask a parent.
-3. **How a parent pays:** on their **Family** page they press **Choose a plan**, pick one and get your PayNow details, the amount and a reference such as `NS-7KQ2MX`. They pay with that reference.
-4. **You confirm:** check the payment arrived in your bank app with that reference, then press **Confirm** under **Waiting to confirm**. The child moves to that plan and gets 30 more days, counted from when their trial or current paid time ends. **Reject** if no money came in.
+1. **Turn on online payments:** add your Stripe keys on the server ([DEPLOY.md, online payments](DEPLOY.md#online-payments-stripe)). Parents and chat members then pay online by PayNow or card, and the time is added automatically.
+2. **Fill in PayNow transfer and free trial:** the trial length (3 days by default, 0 turns it off), the plan used during the trial (Free trial), how many days each payment adds (30) and, if you keep **Offer the PayNow transfer** on, your PayNow UEN or mobile number, the name people see in their bank app and a short note. Press **Save**.
+3. **How a trial starts:** when you approve a student, or straight away when a parent makes a login for their child. Each student gets one trial. When it ends, the study tools are locked and the student is told to ask a parent.
+4. **How a parent pays:** on their **Family** page they press **Choose a plan**, pick one and press **Pay online (PayNow or card)**. Stripe's page shows a PayNow QR code or takes a card; when it goes through, the child moves to that plan with 30 more days, counted from when their trial or current paid time ends. It shows under **Last 90 days** as *Stripe*. Nothing renews by itself: they pay again next month.
+   - **PayNow transfer (if on):** they press **PayNow transfer instead** and get your PayNow details, the amount and a reference such as `NS-7KQ2MX`. Check it arrived in your bank app, then press **Confirm** under **Waiting to confirm**. **Reject** if no money came in.
 5. **Extra time by hand:** on **Users & access**, **Add 30 days** under a student's **Access** gives them 30 paid days without a payment (for pilot students or to fix a mistake).
 
 Students who were already approved before this update got a 7-day trial from the moment you upgraded, so nobody was locked out.

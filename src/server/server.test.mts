@@ -6,6 +6,7 @@
  * Each run uses a fresh database in a temp folder.
  */
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -606,6 +607,138 @@ test("a chat member pays for themselves; the admin's confirmation adds the time"
 
   // A student's plan is paid by a parent, not by the student.
   assert.equal((await api("POST", "billing/payments", { cookie: cookieFor(addTrialStudent()), json: { planId: "pro" } })).status, 403);
+});
+
+/** A stand-in Stripe that opens Checkout sessions and reports whatever `sessions` holds. */
+async function fakeStripe() {
+  const sessions = new Map<string, Record<string, unknown>>();
+  const opened: URLSearchParams[] = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      res.setHeader("content-type", "application/json");
+      if (req.method === "POST" && req.url === "/v1/checkout/sessions") {
+        const form = new URLSearchParams(raw);
+        opened.push(form);
+        const session = {
+          id: `cs_test_${opened.length}`,
+          url: `https://checkout.test/${opened.length}`,
+          status: "open",
+          payment_status: "unpaid",
+          amount_total: Number(form.get("line_items[0][price_data][unit_amount]")),
+          currency: "sgd",
+          client_reference_id: form.get("client_reference_id"),
+        };
+        sessions.set(session.id, session);
+        return res.end(JSON.stringify(session));
+      }
+      const session = sessions.get(decodeURIComponent(req.url?.split("/").pop() ?? ""));
+      res.statusCode = session ? 200 : 404;
+      res.end(JSON.stringify(session ?? { error: { message: "No such session" } }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  process.env.STRIPE_API_BASE = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  process.env.STRIPE_SECRET_KEY = "sk_test_x";
+  process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
+  return {
+    sessions,
+    opened,
+    close() {
+      server.close();
+      delete process.env.STRIPE_API_BASE;
+      delete process.env.STRIPE_SECRET_KEY;
+      delete process.env.STRIPE_WEBHOOK_SECRET;
+    },
+  };
+}
+
+/** Sends a webhook to the app, signed the way Stripe signs them (or with the wrong secret). */
+function webhook(event: unknown, secret = "whsec_test") {
+  const raw = JSON.stringify(event);
+  const t = Math.floor(Date.now() / 1000);
+  const v1 = createHmac("sha256", secret).update(`${t}.${raw}`).digest("hex");
+  return handle(
+    new Request("http://app.test/api/stripe/webhook", { method: "POST", headers: { "stripe-signature": `t=${t},v1=${v1}` }, body: raw }),
+    ["stripe", "webhook"]
+  );
+}
+
+test("paying online through Stripe: only a signed, full payment adds the time, and only once", async () => {
+  const stripe = await fakeStripe();
+  try {
+    const id = newId("u");
+    db()
+      .prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Kai', ?, 'x', 'member', 'active', ?)")
+      .run(id, `${id}@chat.test`, Date.now());
+    const cookie = cookieFor(id);
+    const started = (await (await api("POST", "billing/payments", { cookie, json: { planId: "chatpro", method: "stripe" } })).json()) as {
+      id: string;
+      checkoutUrl: string;
+      method: string;
+    };
+    assert.equal(started.checkoutUrl, "https://checkout.test/1");
+    assert.equal(started.method, "stripe");
+    const form = stripe.opened[0];
+    assert.equal(form.get("line_items[0][price_data][currency]"), "sgd");
+    assert.equal(form.get("payment_method_types[0]"), "paynow");
+    assert.match(form.get("success_url") ?? "", new RegExp(`/plans\\?paid=${started.id}$`));
+    // An open Stripe checkout doesn't wait for the admin.
+    const mine = (await (await api("GET", "billing", { cookie })).json()) as { waiting: unknown; online: boolean };
+    assert.equal(mine.waiting, null);
+    assert.equal(mine.online, true);
+
+    const session = stripe.sessions.get("cs_test_1")!;
+    const paidUntil = () => (db().prepare("SELECT paid_until FROM users WHERE id = ?").get(id) as { paid_until: number }).paid_until;
+    const status = () => (db().prepare("SELECT status FROM payments WHERE id = ?").get(started.id) as { status: string }).status;
+
+    // Not signed by Stripe: refused.
+    const forged = { type: "checkout.session.completed", data: { object: { ...session, payment_status: "paid" } } };
+    assert.equal((await webhook(forged, "whsec_wrong")).status, 400);
+    assert.equal(status(), "waiting");
+    // Signed, but for less than the price: ignored.
+    assert.equal((await webhook({ type: "checkout.session.completed", data: { object: { ...session, payment_status: "paid", amount_total: 100 } } })).status, 200);
+    assert.equal(status(), "waiting");
+    // Coming back before the payment went through: still waiting.
+    assert.equal(((await (await api("POST", `payments/${started.id}/check`, { cookie })).json()) as { status: string }).status, "waiting");
+
+    // Paid in full: the return check confirms it from Stripe, then the webhook arriving late changes nothing.
+    session.status = "complete";
+    session.payment_status = "paid";
+    assert.equal(((await (await api("POST", `payments/${started.id}/check`, { cookie })).json()) as { status: string }).status, "confirmed");
+    const until = paidUntil();
+    assert.ok(until > Date.now() + 29 * DAY);
+    assert.equal((await webhook({ type: "checkout.session.completed", data: { object: session } })).status, 200);
+    assert.equal(paidUntil(), until, "the days are added once");
+
+    // Someone else can't check this payment.
+    assert.equal((await api("POST", `payments/${started.id}/check`, { cookie: cookieFor(addTrialStudent()) })).status, 404);
+
+    // A checkout left to expire is cancelled.
+    const second = (await (await api("POST", "billing/payments", { cookie, json: { planId: "chat", method: "stripe" } })).json()) as { id: string };
+    await webhook({ type: "checkout.session.expired", data: { object: { ...stripe.sessions.get("cs_test_2")!, status: "expired" } } });
+    assert.equal((db().prepare("SELECT status FROM payments WHERE id = ?").get(second.id) as { status: string }).status, "cancelled");
+  } finally {
+    stripe.close();
+  }
+});
+
+test("without Stripe set up, online payment is refused and the PayNow transfer still works", async () => {
+  const id = newId("u");
+  db()
+    .prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Kai', ?, 'x', 'member', 'active', ?)")
+    .run(id, `${id}@chat.test`, Date.now());
+  const cookie = cookieFor(id);
+  assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "chat", method: "stripe" } })).status, 400);
+  assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "chat" } })).status, 200);
+  const billingBefore = getSetting<Record<string, unknown> | undefined>("billing") ?? {};
+  try {
+    setSetting("billing", { ...billingBefore, manualPayNow: false });
+    assert.equal((await api("POST", "billing/payments", { cookie, json: { planId: "chat" } })).status, 400, "transfer switched off");
+  } finally {
+    setSetting("billing", billingBefore);
+  }
 });
 
 test("the admin can add a Chat-only plan and remove it, but not a built-in plan or one in use", async () => {
