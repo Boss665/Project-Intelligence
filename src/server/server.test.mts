@@ -1744,3 +1744,18 @@ test("the plans keep their promises: Standard has 3x Study Lite's usage and Plus
   assert.ok(weekly("plus") >= 6 * weekly("studylite"));
   assert.deepEqual(["studylite", "standard", "plus"].map((id) => plans.find((p) => p.id === id)?.price), ["S$5.50", "S$10.50", "S$20.50"]);
 });
+
+test("every token counts: input, cached input and output, however the gateway reports them", async () => {
+  const { countTokens } = await import("./ai");
+  // OpenAI-style: prompt_tokens already includes the cached ones.
+  assert.deepEqual(countTokens({ prompt_tokens: 1000, completion_tokens: 200, prompt_tokens_details: { cached_tokens: 800 } }), { tokensIn: 1000, tokensOut: 200 });
+  // DeepSeek-style: hits and misses make up prompt_tokens.
+  assert.deepEqual(countTokens({ prompt_tokens: 1000, completion_tokens: 200, prompt_cache_hit_tokens: 700, prompt_cache_miss_tokens: 300 }), { tokensIn: 1000, tokensOut: 200 });
+  // A gateway that leaves the cached part out of prompt_tokens.
+  assert.deepEqual(countTokens({ prompt_tokens: 200, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 800 } }), { tokensIn: 1000, tokensOut: 50 });
+  // Anthropic-style: cache reads and writes are separate from input_tokens.
+  assert.deepEqual(countTokens({ input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 900, cache_creation_input_tokens: 200 }), { tokensIn: 1200, tokensOut: 50 });
+  // A total higher than the parts counts in full.
+  assert.deepEqual(countTokens({ prompt_tokens: 100, completion_tokens: 50, total_tokens: 400 }), { tokensIn: 350, tokensOut: 50 });
+  assert.deepEqual(countTokens(undefined), { tokensIn: 0, tokensOut: 0 });
+});

@@ -153,7 +153,7 @@ There are also two plans nobody buys. **Free trial** is what new students and ch
 | --- | --- |
 | **Plan name** | Shown to students. |
 | **Price per month** | Shown on the **Plans** pages and charged at checkout. Leave it empty on Free trial and Contributor. This is the full amount parents pay; no GST is added. |
-| **Usage limits, in tokens** | Four limits: **Every 5 hours** (a rolling window over the last 5 hours), **Per day** (resets at midnight), **Per week** (resets Monday at midnight), Singapore time, and **In total** (never resets; used by the Free trial). Every token a message uses, sent and received, counts once on Lite, 3 times on Standard and 6 times on Pro (the multipliers in **AI tiers**). Leave a limit empty for no limit. |
+| **Usage limits, in tokens** | Four limits: **Every 5 hours** (a rolling window over the last 5 hours), **Per day** (resets at midnight), **Per week** (resets Monday at midnight), Singapore time, and **In total** (never resets; used by the Free trial). Every token a message uses (input, cached input and output) counts once on Lite, 3 times on Standard and 6 times on Pro (the multipliers in **AI tiers**). Leave a limit empty for no limit. |
 | **AI tiers included** | Which tiers the plan can use. A student can see other tiers in the menu, marked with the plan that unlocks them, but can't use them. |
 | **Tools: Tutoring** | Whether the plan includes Tutoring. Off on the Free trial and Study Lite. |
 | **Question bank practice** | Whether the plan includes topic drills from the question bank. Off on Study Lite. |

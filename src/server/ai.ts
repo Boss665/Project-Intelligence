@@ -78,6 +78,43 @@ interface Completion {
   tokensOut: number;
 }
 
+/** Token counts as gateways report them: OpenAI-style, Anthropic-style or DeepSeek-style. */
+export interface ReportedUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+  prompt_cache_hit_tokens?: number;
+  prompt_cache_miss_tokens?: number;
+}
+
+/**
+ * Every token counts: input (cached or not) and output. OpenAI-style and
+ * DeepSeek-style prompt_tokens already include cached tokens; Anthropic-style
+ * input_tokens leave out cache reads and writes, so they are added. If a
+ * provider's total is higher still, the difference counts as input too.
+ */
+export function countTokens(usage: ReportedUsage | undefined) {
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+  if (!usage) return { tokensIn: 0, tokensOut: 0 };
+  const tokensOut = n(usage.completion_tokens) || n(usage.output_tokens);
+  let tokensIn: number;
+  if (usage.prompt_tokens !== undefined) {
+    const cached = n(usage.prompt_tokens_details?.cached_tokens) || n(usage.prompt_cache_hit_tokens);
+    const parts = cached + n(usage.prompt_cache_miss_tokens);
+    // Some gateways report prompt_tokens without the cached part.
+    tokensIn = n(usage.prompt_tokens) >= parts ? n(usage.prompt_tokens) : n(usage.prompt_tokens) + cached;
+  } else {
+    tokensIn = n(usage.input_tokens) + n(usage.cache_read_input_tokens) + n(usage.cache_creation_input_tokens);
+  }
+  tokensIn += Math.max(0, n(usage.total_tokens) - tokensIn - tokensOut);
+  return { tokensIn, tokensOut };
+}
+
 async function complete(endpoint: Endpoint, model: string, messages: WireMessage[], maxTokens?: number): Promise<Completion> {
   const response = await fetch(`${endpoint.baseUrl}/chat/completions`, {
     method: "POST",
@@ -91,12 +128,12 @@ async function complete(endpoint: Endpoint, model: string, messages: WireMessage
   }
   const data = (await response.json()) as {
     choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
-    usage?: { prompt_tokens?: number; completion_tokens?: number };
+    usage?: ReportedUsage;
   };
   const content = data.choices?.[0]?.message?.content;
   const text = (Array.isArray(content) ? content.map((part) => part.text ?? "").join("") : (content ?? "")).trim();
   if (!text) throw new Error("Empty reply");
-  return { text, tokensIn: data.usage?.prompt_tokens ?? 0, tokensOut: data.usage?.completion_tokens ?? 0 };
+  return { text, ...countTokens(data.usage) };
 }
 
 /** A quick check that an address and key work, for the admin "Test" buttons. */
