@@ -3,7 +3,7 @@
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, ErrorNote, LoadingRows, Page, PageHeader, StatusNote } from "@/components/ui/core";
-import { COST_CURRENCY } from "@/lib/config";
+import { COST_CURRENCY, DEFAULT_REPLY_TOKENS } from "@/lib/config";
 import { Field, Input, Segmented, Switch, SwitchRow } from "@/components/ui/form";
 import { getPlans, getTierSettings, keys, savePlans, saveTierSettings } from "@/lib/api";
 import type { Plan, Tier, TierId, TierSettings } from "@/lib/types";
@@ -91,12 +91,12 @@ function TiersForm({ initial, initialPlans }: { initial: TierSettings; initialPl
             <Field label="Model ID" hint="As named in the gateway">
               <Input value={tier.modelId} onChange={(e) => updateTier(tier.id, { modelId: e.target.value })} placeholder="model-id" />
             </Field>
-            <Field label="Longest reply" hint="In tokens">
+            <Field label="Longest reply" hint={`In tokens. Blank uses ${DEFAULT_REPLY_TOKENS[tier.id]}`}>
               <Input
                 inputMode="numeric"
                 value={tier.maxReplyTokens}
                 onChange={(e) => updateTier(tier.id, { maxReplyTokens: e.target.value })}
-                placeholder="e.g. 1000"
+                placeholder={String(DEFAULT_REPLY_TOKENS[tier.id])}
               />
             </Field>
             <Field label="Input price per 1M tokens" hint={`In ${COST_CURRENCY}, from your provider. Used to estimate cost`}>

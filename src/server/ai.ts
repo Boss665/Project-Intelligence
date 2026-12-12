@@ -3,7 +3,7 @@
  * the access, tier and limit checks (see ./limits.ts), the system prompt, the call to the
  * gateway (or a provider), and the usage record.
  */
-import { MAX_SYLLABUS_PROMPT_CHARS, comingSoonTiers } from "@/lib/config";
+import { DEFAULT_REPLY_TOKENS, MAX_SYLLABUS_PROMPT_CHARS, comingSoonTiers } from "@/lib/config";
 import { multiplierOf } from "@/lib/limits";
 import { CONTRIBUTOR_PLAN, planIncludes, productName, productOfMode } from "@/lib/products";
 import { buildSystemPrompt, levelBlockFor, stageBlockFor } from "@/lib/prompts";
@@ -286,7 +286,8 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
     ...recentMessages(input.messages),
   ];
   const messages = images ? withImages(plain, images) : plain;
-  const maxTokens = input.maxReplyTokens ?? Number.parseInt(tier.maxReplyTokens, 10);
+  const tierTokens = Number.parseInt(tier.maxReplyTokens, 10);
+  const maxTokens = input.maxReplyTokens ?? (tierTokens > 0 ? tierTokens : DEFAULT_REPLY_TOKENS[tier.id]);
   const record = db().prepare(
     "INSERT INTO usage (user_id, mode, tier, model, provider, tokens_in, tokens_out, cost, units, ok, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
@@ -294,7 +295,7 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
 
   for (const endpoint of chain) {
     try {
-      const reply = await complete(endpoint, model, messages, maxTokens > 0 ? maxTokens : undefined);
+      const reply = await complete(endpoint, model, messages, maxTokens);
       const cost =
         (reply.tokensIn * (Number(tier.inputPricePerM) || 0) + reply.tokensOut * (Number(tier.outputPricePerM) || 0)) / 1_000_000;
       // Some providers don't report tokens; estimate about 4 characters a token so usage still counts.

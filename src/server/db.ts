@@ -294,7 +294,7 @@ export const DEFAULT_PLANS: Plan[] = [
   { id: "contributor", name: "Contributor", price: "", limits: windows(2_100_000), tiers: ALL_TIERS, tutoring: true, openChats: 10, products: BOTH },
 ];
 
-/** SHA-256 of the earlier, longer default prompts, so untouched ones can be swapped for the shorter text. */
+/** SHA-256 of earlier default prompts, so untouched ones are swapped for the current text. */
 const OLD_DEFAULT_PROMPT_HASHES = new Set([
   "3e2007437e2d16c89fd4313408fb77683c29a8539eab6511e9653214fb0c7610",
   "afa867e194360bcb1822238c05ead8f2adcd32e41106264cfcf9d234196ac989",
@@ -313,6 +313,16 @@ const OLD_DEFAULT_PROMPT_HASHES = new Set([
   "457e915640d25c6c99c1de55651326d9644ee8e2369977b41e9fef9bfe554a9b",
   "353274913fdfbcd0eb2d07ea01f90c14cf35049a047b2e0e20908e3373a49365",
   "691912b3d0a35e91406c63e8236a2daf44771e7ce1858796826bb52224939cf1",
+  // The defaults before the replies were made longer and more detailed (Dec 2026).
+  "1721c15e793408c2cb900730e23f5d94e208df07417156af85a1d7499f6030d8",
+  "2da8f14ff4b20484a33cb9d9eaab1dadba8722f6240931b16a71dca6a51d20fe",
+  "85c258679d8f4544a335d9ad95885be3459eaa5179db9e2348b12e8c39cd9a50",
+  "c2543ceeef81443620013e7a6e29f6003576fd74684ad4acc09d9cfb5bdb909e",
+  "3ec73811b702e3eec0d1017d1bc7392a484478a20a509321130a03a83a79082b",
+  "210920c7cbc7d2bef8841c4b59c1da260bec035965614c027a69907aa6426297",
+  "ee52e808d9349c821678e378e931cfbf42ca57bfe9f1ef8797aec98dd911dbde",
+  "1057f0f008b79c314497e063ce8443ad52c1840eacdc2c472601d7f680912151",
+  "63923d76c4da7f5e35776f64ae77674b7d22724f7b3fb0971b351a024b7751b3",
 ]);
 
 const DEFAULT_SPEND: SpendSettings = { monthlyLimit: "", alertPercent: "80", blockAtLimit: true };
@@ -400,7 +410,7 @@ function upgrade(conn: DatabaseSync) {
     }
   }
 
-  // Swap the earlier, longer default prompts for the shorter ones, if nobody has edited them.
+  // Swap earlier default prompts for the current ones, if nobody has edited them.
   for (const block of PROMPT_BLOCKS) {
     const current = conn
       .prepare("SELECT text, saved_by FROM prompt_versions WHERE block = ? AND current = 1 ORDER BY saved_at DESC LIMIT 1")
