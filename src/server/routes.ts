@@ -1715,7 +1715,11 @@ async function startPayment(payer: UserRow, child: Pick<UserRow, "id">, plan: Pl
   if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please try again later.");
   if (method === "stripe" && !stripeReady()) throw new HttpError(400, "Online payment isn't set up yet. Use the PayNow transfer instead.");
   if (method === "paynow" && !billing().manualPayNow) throw new HttpError(400, "Please pay online.");
-  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(child.id);
+  // A new choice replaces the waiting one. Paying online leaves a PayNow transfer waiting, as
+  // the parent may already have sent it; the admin confirms or rejects that one as usual.
+  db()
+    .prepare(`UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting' ${method === "stripe" ? "AND method = 'stripe'" : ""}`)
+    .run(child.id);
   // A promo code the student entered on their Plans page comes off this payment.
   const promo = unusedPromo(child.id);
   const amount = promo ? `${discounted(plan.price, promo.discount_percent)} (${promo.discount_percent}% off with ${promo.code})` : plan.price;

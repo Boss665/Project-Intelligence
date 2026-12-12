@@ -592,7 +592,7 @@ function upgrade(conn: DatabaseSync) {
     const list = removed.map((id) => `'${id}'`).join(", ");
     conn.exec(`
       UPDATE users SET plan_id = ${move} WHERE plan_id IN (${list});
-      UPDATE payments SET plan_id = ${move} WHERE plan_id IN (${list});
+      UPDATE payments SET plan_id = ${move} WHERE plan_id IN (${list}) AND status = 'waiting';
     `);
     const billingRow = conn.prepare("SELECT value FROM settings WHERE key = 'billing'").get() as { value: string } | undefined;
     if (billingRow) {

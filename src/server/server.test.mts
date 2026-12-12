@@ -719,6 +719,20 @@ test("paying online through Stripe: only a signed, full payment adds the time, a
     const second = (await (await api("POST", "billing/payments", { cookie, json: { planId: "standard", method: "stripe" } })).json()) as { id: string };
     await webhook({ type: "checkout.session.expired", data: { object: { ...stripe.sessions.get("cs_test_2")!, status: "expired" } } });
     assert.equal((db().prepare("SELECT status FROM payments WHERE id = ?").get(second.id) as { status: string }).status, "cancelled");
+
+    // A PayNow transfer stays waiting when the payer also tries online.
+    const transfer = (await (await api("POST", "billing/payments", { cookie, json: { planId: "standard" } })).json()) as { id: string };
+    const third = (await (await api("POST", "billing/payments", { cookie, json: { planId: "plus", method: "stripe" } })).json()) as { id: string };
+    const statusOf = (paymentId: string) => (db().prepare("SELECT status FROM payments WHERE id = ?").get(paymentId) as { status: string }).status;
+    assert.equal(statusOf(transfer.id), "waiting");
+    // A checkout replaced by a newer one, then paid anyway in its old tab, still adds the time.
+    await api("POST", "billing/payments", { cookie, json: { planId: "plus", method: "stripe" } });
+    assert.equal(statusOf(third.id), "cancelled");
+    const before = paidUntil();
+    const old = { ...stripe.sessions.get("cs_test_3")!, status: "complete" as const, payment_status: "paid" as const };
+    assert.equal((await webhook({ type: "checkout.session.completed", data: { object: old } })).status, 200);
+    assert.equal(statusOf(third.id), "confirmed");
+    assert.ok(paidUntil() > before + 29 * DAY);
   } finally {
     stripe.close();
   }
@@ -1755,8 +1769,8 @@ test("every token counts: input, cached input and output, however the gateway re
   assert.deepEqual(countTokens({ prompt_tokens: 200, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 800 } }), { tokensIn: 1000, tokensOut: 50 });
   // Anthropic-style: cache reads and writes are separate from input_tokens.
   assert.deepEqual(countTokens({ input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 900, cache_creation_input_tokens: 200 }), { tokensIn: 1200, tokensOut: 50 });
-  // A total higher than the parts counts in full.
-  assert.deepEqual(countTokens({ prompt_tokens: 100, completion_tokens: 50, total_tokens: 400 }), { tokensIn: 350, tokensOut: 50 });
+  // A total higher than the parts counts in full, as output (usually unreported reasoning).
+  assert.deepEqual(countTokens({ prompt_tokens: 100, completion_tokens: 50, total_tokens: 400 }), { tokensIn: 100, tokensOut: 300 });
   assert.deepEqual(countTokens(undefined), { tokensIn: 0, tokensOut: 0 });
 });
 

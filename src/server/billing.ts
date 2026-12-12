@@ -148,6 +148,17 @@ const PAYMENT_SELECT = `
 
 type JoinedPayment = PaymentRow & { child_name: string | null; parent_name: string | null; parent_email: string | null };
 
+/** Names of plans that were replaced (Dec 2026), for payments made on them. */
+const RETIRED_PLANS: Record<string, string> = {
+  basic: "Study Basic",
+  pro: "Study Pro",
+  max: "Study Max",
+  max5: "Max (x5)",
+  chat: "Chat",
+  chatpro: "Chat Pro",
+  unified: "Unified",
+};
+
 function toPayment(row: JoinedPayment): Payment {
   const plan = getSetting<Plan[]>("plans").find((p) => p.id === row.plan_id);
   return {
@@ -159,7 +170,7 @@ function toPayment(row: JoinedPayment): Payment {
     parentName: row.parent_id === row.child_id ? "themselves" : (row.parent_name ?? "Removed parent"),
     parentEmail: row.parent_email ?? "",
     planId: row.plan_id,
-    planName: plan?.name ?? row.plan_id,
+    planName: plan?.name ?? RETIRED_PLANS[row.plan_id] ?? row.plan_id,
     amount: row.amount,
     status: row.status,
     method: row.method === "stripe" ? "stripe" : "paynow",

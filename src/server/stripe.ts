@@ -30,8 +30,9 @@ export function stripeReady() {
 }
 
 function apiBase() {
-  // Tests point this at a stand-in server.
-  return (process.env.STRIPE_API_BASE ?? "https://api.stripe.com").replace(/\/+$/, "");
+  // Tests point this at a stand-in server; never in production, so the key only goes to Stripe.
+  const base = process.env.NODE_ENV === "production" ? undefined : process.env.STRIPE_API_BASE;
+  return (base ?? "https://api.stripe.com").replace(/\/+$/, "");
 }
 
 /** Stripe takes form-encoded bodies, with nested keys like line_items[0][price_data][currency]. */
@@ -99,15 +100,18 @@ export async function openCheckout(payment: Pick<PaymentRow, "id" | "reference">
 }
 
 /**
- * Confirms a waiting Stripe payment if the session shows it paid in full.
- * Safe to call more than once: only a payment still waiting changes.
+ * Confirms a Stripe payment if the session shows it paid in full.
+ * Safe to call more than once: only a payment still open changes.
+ * A payment cancelled here (a newer choice, or the payer pressed Cancel)
+ * is still confirmed if its checkout gets paid: the money was taken.
  * Returns the payment's status afterwards.
  */
 export function fulfil(session: CheckoutSession): string {
   const row = db().prepare("SELECT * FROM payments WHERE stripe_session = ?").get(session.id) as (PaymentRow & { amount_cents: number }) | undefined;
   if (!row) return "unknown";
-  if (row.status !== "waiting") return row.status;
+  if (row.status !== "waiting" && row.status !== "cancelled") return row.status;
   if (session.status === "expired") {
+    if (row.status === "cancelled") return "cancelled";
     db().prepare("UPDATE payments SET status = 'cancelled', decided_at = ?, decided_by = 'Stripe' WHERE id = ? AND status = 'waiting'").run(Date.now(), row.id);
     return "cancelled";
   }
@@ -116,22 +120,33 @@ export function fulfil(session: CheckoutSession): string {
     session.client_reference_id === row.id &&
     session.currency === "sgd" &&
     session.amount_total === row.amount_cents;
-  if (!paidInFull) return "waiting";
+  if (!paidInFull) return row.status;
   // The update is the lock: if the webhook and the return check arrive together, only one adds the days.
-  const claimed = db()
-    .prepare("UPDATE payments SET status = 'confirmed', decided_at = ?, decided_by = 'Stripe' WHERE id = ? AND status = 'waiting'")
-    .run(Date.now(), row.id);
-  if (claimed.changes === 0) return "confirmed";
-  addPaidDays(row.child_id, billing().paidDays, row.plan_id);
-  if (row.promo_code_id) {
-    db().prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(row.id, row.promo_code_id, row.child_id);
+  // It and the days go in one transaction, so a failure leaves the payment open for Stripe's retry.
+  const conn = db();
+  conn.exec("BEGIN IMMEDIATE");
+  try {
+    const claimed = conn
+      .prepare("UPDATE payments SET status = 'confirmed', decided_at = ?, decided_by = 'Stripe' WHERE id = ? AND status IN ('waiting', 'cancelled')")
+      .run(Date.now(), row.id);
+    if (claimed.changes > 0) {
+      addPaidDays(row.child_id, billing().paidDays, row.plan_id);
+      if (row.promo_code_id) {
+        conn.prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(row.id, row.promo_code_id, row.child_id);
+      }
+    }
+    conn.exec("COMMIT");
+  } catch (error) {
+    conn.exec("ROLLBACK");
+    console.error(`[stripe] payment ${row.id} was paid but couldn't be confirmed:`, error instanceof Error ? error.message : error);
+    throw error;
   }
   return "confirmed";
 }
 
 /** Asks Stripe how a payment's Checkout went, and confirms it if paid. */
 export async function checkPayment(row: { id: string; status: string; stripe_session: string }) {
-  if (row.status !== "waiting" || !row.stripe_session) return row.status;
+  if ((row.status !== "waiting" && row.status !== "cancelled") || !row.stripe_session) return row.status;
   const session = await stripe<CheckoutSession>("GET", `/checkout/sessions/${encodeURIComponent(row.stripe_session)}`);
   return fulfil(session);
 }

@@ -97,7 +97,8 @@ export interface ReportedUsage {
  * Every token counts: input (cached or not) and output. OpenAI-style and
  * DeepSeek-style prompt_tokens already include cached tokens; Anthropic-style
  * input_tokens leave out cache reads and writes, so they are added. If a
- * provider's total is higher still, the difference counts as input too.
+ * provider's total is higher still (usually reasoning left out of the
+ * completion count), the difference counts as output.
  */
 export function countTokens(usage: ReportedUsage | undefined) {
   const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
@@ -112,8 +113,7 @@ export function countTokens(usage: ReportedUsage | undefined) {
   } else {
     tokensIn = n(usage.input_tokens) + n(usage.cache_read_input_tokens) + n(usage.cache_creation_input_tokens);
   }
-  tokensIn += Math.max(0, n(usage.total_tokens) - tokensIn - tokensOut);
-  return { tokensIn, tokensOut };
+  return { tokensIn, tokensOut: tokensOut + Math.max(0, n(usage.total_tokens) - tokensIn - tokensOut) };
 }
 
 async function complete(endpoint: Endpoint, model: string, messages: WireMessage[], maxTokens?: number): Promise<Completion> {

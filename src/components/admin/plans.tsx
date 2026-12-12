@@ -175,8 +175,9 @@ function PlansForm({ initial, tierSettings }: { initial: Plan[]; tierSettings: T
                 min={1}
                 max={5}
                 step={0.1}
-                value={plan.peakMultiplier ?? 1}
-                onChange={(e) => update(plan.id, { peakMultiplier: Number(e.target.value) || 1 })}
+                value={plan.peakMultiplier ?? ""}
+                placeholder="1"
+                onChange={(e) => update(plan.id, { peakMultiplier: e.target.value === "" ? undefined : Number(e.target.value) })}
               />
             </Field>
             <div className="flex flex-col gap-1.5">
