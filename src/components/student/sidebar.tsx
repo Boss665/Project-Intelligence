@@ -67,7 +67,7 @@ export function StudentSidebar({ site = "study" }: { site?: Site }) {
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(true);
   const { tutoring } = useMyPlan();
-  // Tutoring isn't on every plan (not on Lite).
+  // Tutoring isn't on every plan (not on Light).
   const mainNav = MAIN_NAV.filter((item) => tutoring || item.href !== "/tutoring");
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);

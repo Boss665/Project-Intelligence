@@ -81,7 +81,7 @@ export function PaymentReturnNote({ refresh }: { refresh: string[] }) {
   );
 }
 
-/** "3x the usage of Lite", compared on the weekly limit with the cheapest plan. */
+/** "3x the usage of Light", compared on the weekly limit with the cheapest plan. */
 export function usageLine(plan: Plan, previous?: Plan) {
   const mine = plan.limits.weekly;
   const theirs = previous?.limits.weekly ?? 0;

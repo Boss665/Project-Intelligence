@@ -140,11 +140,11 @@ A simple starting point that fits your plan: a fast, cheap model for Lite, a Son
 
 ### Plans
 
-The app ships with three plans for sale. Each price includes S$0.50 towards card and PayNow fees:
+The app ships with three plans for sale. Each price includes about S$0.60 towards card, PayNow and subscription fees:
 
-- **Lite** (S$5.50): Study only, the Lite AI tier, the L1 (easiest) test papers, no Tutoring and no question bank drills.
-- **Standard** (S$10.50): Study and the Chat site, the Lite and Standard tiers, Tutoring, question bank drills and every test paper. 3x the usage of Lite.
-- **Plus** (S$20.50): everything in Standard, every AI tier and no peak-hour rate. 8x the usage of Lite.
+- **Light** (S$5.60): Study only, the Lite AI tier, the L1 (easiest) test papers, no Tutoring and no question bank drills.
+- **Standard** (S$10.60): Study and the Chat site, the Lite and Standard tiers, Tutoring, question bank drills and every test paper. 3x the usage of Light.
+- **Plus** (S$20.70): everything in Standard, every AI tier and no peak-hour rate. 8x the usage of Light.
 
 Parents see the plans that cover Study; chat members see the plans that cover the Chat site (Standard and Plus).
 
@@ -156,10 +156,10 @@ There are also two plans nobody buys. **Free trial** is what new students and ch
 | **Price per month** | Shown on the **Plans** pages and charged at checkout. Leave it empty on Free trial and Contributor. This is the full amount parents pay; no GST is added. |
 | **Usage limits, in tokens** | Four limits: **Every 5 hours** (a rolling window over the last 5 hours), **Per day** (resets at midnight), **Per week** (resets Monday at midnight), Singapore time, and **In total** (never resets; used by the Free trial). Every token a message uses (input, cached input and output) counts once on Lite, 3 times on Standard and 6 times on Pro (the multipliers in **AI tiers**). Leave a limit empty for no limit. |
 | **AI tiers included** | Which tiers the plan can use. A student can see other tiers in the menu, marked with the plan that unlocks them, but can't use them. |
-| **Tools: Tutoring** | Whether the plan includes Tutoring. Off on the Free trial and Lite. |
-| **Question bank practice** | Whether the plan includes topic drills from the question bank. Off on Lite. |
-| **Peak-hour multiplier** | On weekdays from 5pm to 9pm, Singapore time, usage counts this many times over, on top of the tier multiplier. 1.5 on the Free trial, Lite and Standard; 1 (none) on Plus and Contributor. |
-| **All test papers** | Off means the plan only sees L1 papers. You set a paper's level (L1, L2 or L3) on **Test papers**; papers made before levels existed are L2. Off on Lite. |
+| **Tools: Tutoring** | Whether the plan includes Tutoring. Off on the Free trial and Light. |
+| **Question bank practice** | Whether the plan includes topic drills from the question bank. Off on Light. |
+| **Peak-hour multiplier** | On weekdays from 5pm to 9pm, Singapore time, usage counts this many times over, on top of the tier multiplier. 1.5 on the Free trial, Light and Standard; 1 (none) on Plus and Contributor. |
+| **All test papers** | Off means the plan only sees L1 papers. You set a paper's level (L1, L2 or L3) on **Test papers**; papers made before levels existed are L2. Off on Light. |
 
 Press **Save plans**.
 
@@ -168,18 +168,18 @@ The starting limits are:
 | Plan | Every 5 hours | Per day | Per week | In total |
 | --- | --- | --- | --- | --- |
 | Free trial | – | – | – | 150,000 |
-| Lite | 125,000 | 200,000 | 500,000 | – |
+| Light | 125,000 | 200,000 | 500,000 | – |
 | Standard | 375,000 | 600,000 | 1,500,000 | – |
 | Plus | 1,000,000 | 1,600,000 | 4,000,000 | – |
 | Contributor | 1,000,000 | 1,600,000 | 4,000,000 | – |
 
-The daily limit is 40% of the week and the 5-hour limit 25%, so a long homework sitting isn't cut short. On Lite and Standard, usage on weekdays from 5pm to 9pm counts 1.5x; Plus has no peak rate.
+The daily limit is 40% of the week and the 5-hour limit 25%, so a long homework sitting isn't cut short. On Light and Standard, usage on weekdays from 5pm to 9pm counts 1.5x; Plus has no peak rate.
 
 A typical message uses roughly 1,500 to 3,000 tokens, including the system prompt and the chat so far. Check the limits against your provider's prices before launch: a student who uses a full weekly limit on Pro every week can cost more than their plan brings in.
 
-**Parents pay online by PayNow or card through Stripe, or by PayNow transfer that you confirm.** See [Free trials and parent payments](#free-trials-and-parent-payments) below. You can still change a student's plan by hand in the **Plan** column on **Users & access**.
+**Parents subscribe by card or pay online by PayNow or card through Stripe, or by PayNow transfer that you confirm.** See [Free trials and parent payments](#free-trials-and-parent-payments) below. You can still change a student's plan by hand in the **Plan** column on **Users & access**.
 
-When this version first starts, anyone on an earlier plan moves to the closest new one: Study Basic to Lite; Study Pro and Chat to Standard; Study Max, Chat Pro and Unified to Plus. Plans you added yourself stay as they are.
+When this version first starts, anyone on an earlier plan moves to the closest new one: Study Basic to Light; Study Pro and Chat to Standard; Study Max, Chat Pro and Unified to Plus. Plans you added yourself stay as they are.
 
 ### Promo codes
 
@@ -191,10 +191,13 @@ Students see "Code applied: 10% off your next bill". The next time their parent 
 
 **Screen: Payments.**
 
-1. **Turn on online payments:** add your Stripe keys on the server ([DEPLOY.md, online payments](DEPLOY.md#online-payments-stripe)). Parents and chat members then pay online by PayNow or card, and the time is added automatically.
+1. **Turn on online payments:** add your Stripe keys on the server ([DEPLOY.md, online payments](DEPLOY.md#online-payments-stripe)). Parents and chat members can then subscribe by card (renews every 30 days) or pay once by PayNow or card, and the time is added automatically.
 2. **Fill in PayNow transfer and free trial:** the trial length (3 days by default, 0 turns it off), the plan used during the trial (Free trial), how many days each payment adds (30) and, if you keep **Offer the PayNow transfer** on, your PayNow UEN or mobile number, the name people see in their bank app and a short note. Press **Save**.
 3. **How a trial starts:** when you approve a student, or straight away when a parent makes a login for their child. Each student gets one trial. When it ends, the study tools are locked and the student is told to ask a parent.
-4. **How a parent pays:** on their **Family** page they press **Choose a plan**, pick one and press **Pay online (PayNow or card)**. Stripe's page shows a PayNow QR code or takes a card; when it goes through, the child moves to that plan with 30 more days, counted from when their trial or current paid time ends. It shows under **Last 90 days** as *Stripe*. Nothing renews by itself: they pay again next month.
+4. **How a parent pays:** on their **Family** page they press **Choose a plan** and pick one, then:
+   - **Subscribe (card):** Stripe takes a card and charges it again every 30 days until they turn renewal off (**Turn off renewal** under **Subscriptions**; the paid time already bought stays). **Change card** opens Stripe's page for updating it. Each renewal adds 30 days and shows under **Last 90 days** as *Stripe · Subscription*. A subscription keeps the price it started at; a promo code only comes off the first payment.
+   - **Pay for 30 days:** a one-off payment by PayNow QR code or card that never renews.
+   Either way, when it goes through the child moves to that plan with 30 more days, counted from when their trial or current paid time ends.
    - **PayNow transfer (if on):** they press **PayNow transfer instead** and get your PayNow details, the amount and a reference such as `NS-7KQ2MX`. Check it arrived in your bank app, then press **Confirm** under **Waiting to confirm**. **Reject** if no money came in.
 5. **Extra time by hand:** on **Users & access**, **Add 30 days** under a student's **Access** gives them 30 paid days without a payment (for pilot students or to fix a mistake).
 
@@ -207,7 +210,7 @@ The **Terms and Conditions** (`/terms`) and **Refund policy** (`/refunds`) are o
 The refund policy: a payer can ask within **48 hours** of a payment going through, if no more than **10%** of the usage it paid for has been used (the plan's weekly limit over the days it added), and gets the amount back less a **S$2 administrative fee**. Only the latest payment for an account can be refunded, once.
 
 - Parents ask on the **Family** page and chat members on the **Plans** page, under **Recent payments**. The page checks the rules and refuses straight away if they don't apply.
-- Requests show under **Refund requests** on **Payments**. For a Stripe payment, press **Refund via Stripe**: it goes back to the card or PayNow account it came from. If Stripe can't refund it, pay it back yourself and press **I paid it back myself**. For a PayNow transfer, pay it back by PayNow, then press **Paid back by PayNow**. Or **Decline**.
+- Requests show under **Refund requests** on **Payments**. For a Stripe payment, press **Refund via Stripe**: it goes back to the card or PayNow account it came from. If Stripe can't refund it, pay it back yourself and press **I paid it back myself**. For a PayNow transfer, pay it back by PayNow, then press **Paid back by PayNow**. Or **Decline**. Refunding a subscription payment also ends the subscription.
 - Once refunded, the days that payment added are taken off the account.
 
 ## 6. Set a monthly spend limit
@@ -293,7 +296,6 @@ New students start on the **Free trial** plan: 3 days, with one usage limit that
 ## Not built yet
 
 - **Password reset:** students can't reset a forgotten password; see [part 9](#9-look-after-students).
-- **Card payments and automatic renewal:** parents pay by PayNow and you confirm each payment by hand; nothing renews by itself, so parents pay again when the time runs out.
 - **Emails:** the app doesn't email parents when a trial is ending or a payment is confirmed.
 - **Emails:** nobody is emailed when they sign up or are approved, so tell students when you've approved them.
 - **Subjects:** the subject list (`SUBJECTS` in `src/lib/config.ts`) still has a placeholder, `[Your subject]`.

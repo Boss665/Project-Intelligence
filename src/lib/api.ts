@@ -11,6 +11,7 @@
 import { DEFAULT_PROMPTS } from "./prompts";
 import type {
   RefundOffer,
+  Subscription,
   Difficulty,
   BankCoverage,
   BankQuestion,
@@ -213,8 +214,11 @@ export const getFamily = () => get<FamilyOverview>("/family");
 export const addChild = (input: { name: string; email: string; password: string; level: string }) =>
   call<void>("POST", "/family/children", input, true);
 export const linkChild = (code: string) => call<void>("POST", "/family/link", { code }, true);
-/** How a plan is paid: online through Stripe Checkout, or a PayNow transfer the admin confirms. */
-export type PayMethod = "stripe" | "paynow";
+/**
+ * How a plan is paid: "subscription" renews by card through Stripe; "stripe"
+ * is one period, online by PayNow or card; "paynow" is a transfer the admin confirms.
+ */
+export type PayMethod = "subscription" | "stripe" | "paynow";
 /** A payment just started; checkoutUrl is the Stripe page to send the payer to (null for a PayNow transfer). */
 export type StartedPayment = Payment & { checkoutUrl: string | null };
 
@@ -238,7 +242,14 @@ export interface MyBilling {
   waiting: Payment | null;
   /** Recent payments and whether each can still be refunded. */
   refunds: RefundOffer[];
+  /** The member's card subscription, if any. */
+  subscriptions: Subscription[];
 }
+
+/** Turns automatic renewal off (the plan runs to the end of the paid period) or back on. */
+export const setRenewal = (id: string, on: boolean) => call<Subscription[]>("PUT", `/subscriptions/${id}/renewal`, { on });
+/** A Stripe page to change the card a subscription uses. */
+export const cardPortalUrl = (id: string) => call<{ url: string }>("POST", `/subscriptions/${id}/card`);
 
 export const getMyBilling = () => get<MyBilling>("/billing");
 /** Starts a chat member paying for their own plan. */

@@ -146,6 +146,11 @@ export interface PaymentRow {
   refund_note: string;
   refund_requested_at: number | null;
   refund_decided_at: number | null;
+  /** "once" or "subscription". */
+  kind: string;
+  stripe_subscription: string;
+  stripe_invoice: string;
+  stripe_payment_intent: string;
 }
 
 const PAYMENT_SELECT = `
@@ -182,6 +187,7 @@ function toPayment(row: JoinedPayment): Payment {
     amount: row.amount,
     status: row.status,
     method: row.method === "stripe" ? "stripe" : "paynow",
+    subscription: row.kind === "subscription",
     createdOn: formatDateTime(row.created_at),
     decidedOn: row.decided_at ? formatDate(row.decided_at) : null,
     refund: row.refund_status

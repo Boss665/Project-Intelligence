@@ -13,6 +13,7 @@ import { cleanProfile } from "@/lib/profile";
 import { cleanQuestion, normaliseWorksheet } from "@/lib/worksheet";
 import type {
   BillingSettings,
+  Subscription,
   Card,
   ChatList,
   ChatMessage,
@@ -91,7 +92,8 @@ import * as relax from "./relax";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 import { checkTotp, newTotpSecret, totpUri } from "./totp";
-import { checkPayment, handleWebhook, openCheckout, priceCents, stripeReady } from "./stripe";
+import { cardPortal, checkPayment, handleWebhook, openCheckout, priceCents, setRenewal, stripeReady, type SubscriptionRow } from "./stripe";
+import { sgd } from "@/lib/refunds";
 import { decideRefund, refundOffers, requestRefund } from "./refunds";
 
 interface Ctx {
@@ -713,7 +715,7 @@ function tutorInstructions(session: TutoringSession) {
   );
 }
 
-/** Tutoring isn't on every plan (not on Lite). */
+/** Tutoring isn't on every plan (not on Light). */
 function checkTutoring(user: UserRow) {
   if (planOf(user).tutoring === false) {
     throw new HttpError(403, "Tutoring isn't included in your plan. A parent can upgrade it on their Family page.", "no-tutoring");
@@ -1623,6 +1625,7 @@ const getFamily: Handler = ({ user }): FamilyOverview => {
     billing: billing(),
     online: stripeReady(),
     refunds: refundOffers(user.id),
+    subscriptions: subscriptionsOf(user.id),
   };
 };
 
@@ -1710,13 +1713,18 @@ const linkChild: Handler = async ({ request, user }) => {
 
 /**
  * Starts a payment for a plan: a waiting payment row, then either a Stripe
- * Checkout page to send the payer to ("stripe") or the PayNow transfer
- * details ("paynow"). One waiting payment per account: a new one replaces it.
+ * Checkout page to send the payer to ("stripe" for one period by PayNow or
+ * card, "subscription" to renew by card) or the PayNow transfer details
+ * ("paynow"). One waiting payment per account: a new one replaces it.
  */
-async function startPayment(payer: UserRow, child: Pick<UserRow, "id">, plan: Plan, method: "stripe" | "paynow", returnTo: string) {
+async function startPayment(payer: UserRow, child: Pick<UserRow, "id">, plan: Plan, choice: PayChoice, returnTo: string) {
+  const method = choice === "paynow" ? "paynow" : "stripe";
   if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please try again later.");
   if (method === "stripe" && !stripeReady()) throw new HttpError(400, "Online payment isn't set up yet. Use the PayNow transfer instead.");
   if (method === "paynow" && !billing().manualPayNow) throw new HttpError(400, "Please pay online.");
+  if (choice === "subscription" && renewingSubscription(child.id)) {
+    throw new HttpError(400, "This account already renews automatically. Turn off renewal first to switch plans.", "already-subscribed");
+  }
   // A new choice replaces the waiting one. Paying online leaves a PayNow transfer waiting, as
   // the parent may already have sent it; the admin confirms or rejects that one as usual.
   db()
@@ -1742,7 +1750,8 @@ async function startPayment(payer: UserRow, child: Pick<UserRow, "id">, plan: Pl
       if (promo) db().prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(id, promo.id, child.id);
     } else {
       try {
-        checkoutUrl = await openCheckout({ id, reference }, plan, cents, returnTo, payer.email);
+        const subscription = choice === "subscription" ? { fullCents: priceCents(plan.price) ?? cents, discountPercent: promo?.discount_percent ?? 0 } : undefined;
+        checkoutUrl = await openCheckout({ id, reference, child_id: child.id }, plan, cents, returnTo, payer.email, subscription);
       } catch (error) {
         db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ?").run(id);
         throw error;
@@ -1752,9 +1761,58 @@ async function startPayment(payer: UserRow, child: Pick<UserRow, "id">, plan: Pl
   return { ...listPayments("p.id = ?", id)[0], checkoutUrl };
 }
 
-function paymentMethod(value: unknown) {
-  return value === "stripe" ? "stripe" : "paynow";
+type PayChoice = "stripe" | "subscription" | "paynow";
+
+function paymentMethod(value: unknown): PayChoice {
+  return value === "stripe" || value === "subscription" ? value : "paynow";
 }
+
+/** A subscription that will charge again: active (or retrying a card) and not set to end. */
+function renewingSubscription(childId: string) {
+  return db()
+    .prepare("SELECT * FROM subscriptions WHERE child_id = ? AND status IN ('active', 'trialing', 'past_due') AND cancel_at_period_end = 0")
+    .get(childId) as SubscriptionRow | undefined;
+}
+
+/** The payer's subscriptions that haven't ended, for the Family and Plans pages. */
+function subscriptionsOf(payerId: string): Subscription[] {
+  const rows = db()
+    .prepare("SELECT s.*, u.name AS child_name FROM subscriptions s LEFT JOIN users u ON u.id = s.child_id WHERE s.payer_id = ? AND s.status IN ('active', 'trialing', 'past_due', 'unpaid') ORDER BY s.created_at DESC")
+    .all(payerId) as unknown as Array<SubscriptionRow & { child_name: string | null }>;
+  const plans = getSetting<Plan[]>("plans");
+  return rows.map((s) => ({
+    id: s.id,
+    childId: s.child_id,
+    childName: s.child_name ?? "Removed account",
+    planName: plans.find((p) => p.id === s.plan_id)?.name ?? s.plan_id,
+    amount: sgd(s.cents),
+    status: s.status === "past_due" || s.status === "unpaid" ? "card-problem" : "active",
+    renews: !s.cancel_at_period_end,
+    periodEnd: formatDate(s.current_period_end),
+  }));
+}
+
+function ownSubscription(user: UserRow, id: string) {
+  const sub = db().prepare("SELECT * FROM subscriptions WHERE id = ? AND payer_id = ?").get(id, user.id) as SubscriptionRow | undefined;
+  if (!sub) throw new HttpError(404, "Subscription not found.");
+  return sub;
+}
+
+/** Turns a subscription's automatic renewal off (it runs to the end of the paid period) or back on. */
+const putRenewal: Handler = async ({ request, params, user }) => {
+  const sub = ownSubscription(user, params.id);
+  const input = await body(request);
+  if (input.on === true && renewingSubscription(sub.child_id)) throw new HttpError(400, "Another plan already renews for this account.");
+  await setRenewal(sub.id, input.on === true);
+  return subscriptionsOf(user.id);
+};
+
+/** A Stripe page to change the card a subscription uses. */
+const openCardPortal: Handler = async ({ params, user }) => {
+  const sub = ownSubscription(user, params.id);
+  if (!sub.customer) throw new HttpError(400, "Stripe hasn't linked a card to this subscription yet.");
+  return { url: await cardPortal(sub.customer, user.role === "member" ? `${chatOrigin()}/plans` : `${appOrigin()}/family`) };
+};
 
 const requestPayment: Handler = async ({ request, user }) => {
   checkPaymentsOpen();
@@ -1786,6 +1844,7 @@ const myBilling: Handler = ({ user }) => {
     online: stripeReady(),
     manualPayNow: settings.manualPayNow,
     refunds: user.role === "member" ? refundOffers(user.id) : [],
+    subscriptions: user.role === "member" ? subscriptionsOf(user.id) : [],
     waiting: user.role === "member" ? (listPayments("p.child_id = ? AND p.status = 'waiting' AND p.method = 'paynow'", user.id)[0] ?? null) : null,
   };
 };
@@ -1951,6 +2010,8 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["DELETE", "/billing/payments/:id", "student", cancelOwnPayment],
   ["POST", "/payments/:id/check", "active", checkOwnPayment],
   ["POST", "/payments/:id/refund", "active", askRefund],
+  ["PUT", "/subscriptions/:id/renewal", "active", putRenewal],
+  ["POST", "/subscriptions/:id/card", "active", openCardPortal],
   ["POST", "/stripe/webhook", "public", stripeWebhook],
 
   ["GET", "/admin/pending", "admin", listPending],

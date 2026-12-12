@@ -153,6 +153,8 @@ export interface Payment {
   status: PaymentStatus;
   /** "stripe": paid online and confirmed automatically; "paynow": a transfer the admin confirms. */
   method: "stripe" | "paynow";
+  /** Part of a card subscription (its first payment or a renewal). */
+  subscription: boolean;
   createdOn: string;
   decidedOn: string | null;
   /** A refund asked for on this payment, if any. */
@@ -171,6 +173,22 @@ export interface PaymentRefund {
   note: string;
   requestedOn: string | null;
   decidedOn: string | null;
+}
+
+/** A card subscription that renews a plan automatically, on the payer's Family or Plans page. */
+export interface Subscription {
+  id: string;
+  childId: string;
+  childName: string;
+  planName: string;
+  /** What each renewal charges, e.g. "S$10.60". */
+  amount: string;
+  /** "card-problem": the last renewal failed and Stripe is retrying the card. */
+  status: "active" | "card-problem";
+  /** False once renewal is turned off: it ends on periodEnd. */
+  renews: boolean;
+  /** When the paid period ends (and the next renewal is charged, if it renews). */
+  periodEnd: string;
 }
 
 /** A recent payment on the payer's Family or Plans page, and whether it can be refunded. */
@@ -225,6 +243,8 @@ export interface FamilyOverview {
   online: boolean;
   /** Recent payments and whether each can still be refunded. */
   refunds: RefundOffer[];
+  /** Card subscriptions that renew children's plans. */
+  subscriptions: Subscription[];
 }
 
 /** Course within a stage: Standard/Foundation in Primary (P5–P6), G1–G3 in Secondary. Empty if not set. */

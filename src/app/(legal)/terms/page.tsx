@@ -41,9 +41,19 @@ export default function Page() {
             amount you pay. We are not GST-registered, so no GST is added.
           </li>
           <li>
-            Each payment buys one period of the plan (shown when you pay). Plans <strong>do not renew automatically</strong>: we never charge
-            you again without you choosing to pay.
+            Each payment buys one period of the plan (shown when you pay). You choose how to pay:
+            <ul className="mt-1.5">
+              <li>
+                <strong>Subscription (card):</strong> renews automatically, charging the same card at the start of each new period, until you
+                turn renewal off on the Family or Plans page. Turning it off stops future charges; you keep the plan until the end of the
+                period already paid for. If a renewal fails, we may try the card again, and access pauses when the paid period ends.
+              </li>
+              <li>
+                <strong>One-off (PayNow or card):</strong> pays for one period and never renews.
+              </li>
+            </ul>
           </li>
+          <li>A subscription keeps the price it started at for as long as it renews. A promo code applies to the first payment only.</li>
           <li>
             Online payments by card or PayNow are handled by Stripe; we never see your card details. You can also pay by PayNow transfer with
             the reference code we give you, which we confirm by hand.

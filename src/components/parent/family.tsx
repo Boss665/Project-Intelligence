@@ -2,6 +2,7 @@
 
 import { PolicyLinks } from "@/components/billing/policy-links";
 import { RefundsCard } from "@/components/billing/refunds";
+import { SubscriptionsCard } from "@/components/billing/subscriptions";
 import { LogOut, Plus } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import useSWR, { useSWRConfig } from "swr";
@@ -104,6 +105,7 @@ export function FamilyScreen() {
         />
       ))}
 
+      {data && <SubscriptionsCard subscriptions={data.subscriptions} onChanged={() => void refreshFamily()} />}
       {data && <RefundsCard offers={data.refunds} onChanged={() => void refreshFamily()} />}
       {data && paymentsOpen() && <HowPaymentWorks billing={data.billing} online={data.online} />}
 
@@ -256,10 +258,13 @@ function HowPaymentWorks({ billing, online }: { billing: BillingSettings; online
         <CardTitle description="Pay online by PayNow or card, through Stripe.">How paying works</CardTitle>
         <ol className="flex list-decimal flex-col gap-2 pl-5 text-[14px] text-muted marker:text-silver">
           <li>Tap Choose a plan on a child&apos;s card and pick a plan.</li>
-          <li>Pay on the secure Stripe page: scan the PayNow QR code with your bank app, or pay by card.</li>
           <li>
-            {billing.paidDays} days are added to your child&apos;s account as soon as the payment goes through. Each payment is one-off: nothing
-            renews by itself.
+            Subscribe to renew by card every {billing.paidDays} days, or pay for {billing.paidDays} days at a time by PayNow (scan the QR code
+            with your bank app) or card. Both are on the secure Stripe page.
+          </li>
+          <li>
+            {billing.paidDays} days are added to your child&apos;s account as soon as the payment goes through. A subscription renews until you
+            turn it off under Subscriptions; a one-off payment never renews.
           </li>
         </ol>
         <PolicyLinks />
@@ -424,15 +429,26 @@ function PlanForm({
           })}
         </div>
       )}
+      {online && (
+        <p className="text-[13px] text-muted">
+          Subscribe to renew by card every {billing.paidDays} days until you turn it off, or pay for {billing.paidDays} days at a time by PayNow
+          or card.
+        </p>
+      )}
       <div className="flex flex-wrap justify-end gap-2">
         {billing.manualPayNow && (
-          <Button variant={online ? "ghost" : "primary"} onClick={() => next("paynow")} disabled={busy || !planId}>
+          <Button variant="quiet" onClick={() => next("paynow")} disabled={busy || !planId}>
             {busy ? "One moment…" : online ? "PayNow transfer instead" : "Get payment details"}
           </Button>
         )}
         {online && (
-          <Button variant="primary" onClick={() => next("stripe")} disabled={busy || !planId}>
-            {busy ? "One moment…" : "Pay online (PayNow or card)"}
+          <Button onClick={() => next("stripe")} disabled={busy || !planId}>
+            {busy ? "One moment…" : `Pay for ${billing.paidDays} days`}
+          </Button>
+        )}
+        {online && (
+          <Button variant="primary" onClick={() => next("subscription")} disabled={busy || !planId}>
+            {busy ? "One moment…" : "Subscribe (card)"}
           </Button>
         )}
         {!online && !billing.manualPayNow && <p className="text-[14px] text-muted">Payments aren&apos;t set up yet. Please check back soon.</p>}

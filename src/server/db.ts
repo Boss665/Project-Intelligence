@@ -49,6 +49,20 @@ CREATE TABLE IF NOT EXISTS payments (
   decided_by TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS payments_by_status ON payments (status, created_at);
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id TEXT PRIMARY KEY,
+  payer_id TEXT NOT NULL,
+  child_id TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  customer TEXT NOT NULL DEFAULT '',
+  cents INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+  current_period_end INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS subscriptions_by_child ON subscriptions (child_id, status);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -274,7 +288,7 @@ const DEFAULT_TIERS: TierSettings = {
  * src/lib/limits.ts). With Standard at 3x and Pro at 6x, a unit costs about
  * the same on either tier. Per day is 40% of the week and every 5 hours 25%,
  * so a long homework sitting isn't cut short; the weekly limit is what keeps
- * the cost down. On weekday evenings (PEAK_HOURS), usage on Lite and
+ * the cost down. On weekday evenings (PEAK_HOURS), usage on Light and
  * Standard counts 1.5x; Plus has no peak rate.
  */
 const windows = (weekly: number) => ({ fiveHour: weekly / 4, daily: (weekly * 2) / 5, weekly, total: 0 });
@@ -283,14 +297,14 @@ const STUDY: Plan["products"] = ["study"];
 const BOTH: Plan["products"] = ["study", "chat"];
 const ALL_TIERS: Plan["tiers"] = ["lite", "standard", "pro"];
 /**
- * Three plans (Dec 2026), each priced with S$0.50 to cover card and PayNow
- * fees. Standard has 3x Lite's usage and Plus 8x.
+ * Three plans (Dec 2026), each priced with about S$0.60 to cover card,
+ * PayNow and Stripe Billing fees. Standard has 3x Light's usage and Plus 8x.
  */
 export const DEFAULT_PLANS: Plan[] = [
   { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 150_000 }, tiers: ["lite", "standard"], tutoring: false, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 2, products: BOTH },
-  { id: "studylite", name: "Lite", price: "S$5.50", limits: windows(500_000), tiers: ["lite"], tutoring: false, practice: false, allPapers: false, peakMultiplier: PEAK, openChats: 3, products: STUDY },
-  { id: "standard", name: "Standard", price: "S$10.50", limits: windows(1_500_000), tiers: ["lite", "standard"], tutoring: true, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 6, products: BOTH },
-  { id: "plus", name: "Plus", price: "S$20.50", limits: windows(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
+  { id: "studylite", name: "Light", price: "S$5.60", limits: windows(500_000), tiers: ["lite"], tutoring: false, practice: false, allPapers: false, peakMultiplier: PEAK, openChats: 3, products: STUDY },
+  { id: "standard", name: "Standard", price: "S$10.60", limits: windows(1_500_000), tiers: ["lite", "standard"], tutoring: true, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 6, products: BOTH },
+  { id: "plus", name: "Plus", price: "S$20.70", limits: windows(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
   // Not sold: the admin's plan, which the admin can also give testers.
   { id: "contributor", name: "Contributor", price: "", limits: windows(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
 ];
@@ -452,10 +466,17 @@ function upgrade(conn: DatabaseSync) {
     ["refund_ref", "TEXT NOT NULL DEFAULT ''"],
     ["refund_requested_at", "INTEGER"],
     ["refund_decided_at", "INTEGER"],
+    // Subscriptions (see ./stripe.ts): 'once' or 'subscription', and the Stripe ids of a renewal.
+    ["kind", "TEXT NOT NULL DEFAULT 'once'"],
+    ["stripe_subscription", "TEXT NOT NULL DEFAULT ''"],
+    ["stripe_invoice", "TEXT NOT NULL DEFAULT ''"],
+    ["stripe_payment_intent", "TEXT NOT NULL DEFAULT ''"],
   ] as const) {
     if (!paymentColumns.some((c) => c.name === name)) conn.exec(`ALTER TABLE payments ADD COLUMN ${name} ${type}`);
   }
   conn.exec("CREATE INDEX IF NOT EXISTS payments_by_stripe_session ON payments (stripe_session)");
+  // Each Stripe invoice is one payment, so a webhook sent twice can't add the days twice.
+  conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS payments_by_stripe_invoice ON payments (stripe_invoice) WHERE stripe_invoice != ''");
 
   // Question uploads keep the page images of scanned papers and photos.
   const uploadColumns = conn.prepare("PRAGMA table_info(question_uploads)").all() as Array<{ name: string }>;
@@ -630,15 +651,27 @@ function upgrade(conn: DatabaseSync) {
     conn.prepare("INSERT INTO settings (key, value) VALUES ('peak_rate', '1')").run();
   }
 
-  // Study Lite is now called Lite (Dec 2026); a name the admin changed stays.
-  const renameRow = conn.prepare("SELECT value FROM settings WHERE key = 'plans'").get() as { value: string } | undefined;
-  if (renameRow) {
-    const plans = JSON.parse(renameRow.value) as Plan[];
-    const lite = plans.find((p) => p.id === "studylite" && p.name === "Study Lite");
-    if (lite) {
-      lite.name = "Lite";
+  // Subscriptions (Dec 2026): Study Lite is now Light, and prices rise to cover Stripe
+  // Billing's fee on renewals. Names and prices the admin changed stay.
+  if (!conn.prepare("SELECT 1 FROM settings WHERE key = 'pricing_v5'").get()) {
+    const row = conn.prepare("SELECT value FROM settings WHERE key = 'plans'").get() as { value: string } | undefined;
+    if (row) {
+      const plans = JSON.parse(row.value) as Plan[];
+      const old: Record<string, { names: string[]; price: string }> = {
+        studylite: { names: ["Study Lite", "Lite"], price: "S$5.50" },
+        standard: { names: ["Standard"], price: "S$10.50" },
+        plus: { names: ["Plus"], price: "S$20.50" },
+      };
+      for (const plan of plans) {
+        const was = old[plan.id];
+        const now = DEFAULT_PLANS.find((d) => d.id === plan.id);
+        if (!was || !now) continue;
+        if (was.names.includes(plan.name)) plan.name = now.name;
+        if (plan.price === was.price) plan.price = now.price;
+      }
       conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify(plans));
     }
+    conn.prepare("INSERT INTO settings (key, value) VALUES ('pricing_v5', '1')").run();
   }
 }
 

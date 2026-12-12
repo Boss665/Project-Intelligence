@@ -5,14 +5,15 @@
  *
  * The payer asks; the admin approves (Stripe payments are refunded through
  * Stripe, PayNow transfers by the admin) or declines. A refund takes back
- * the days that payment added.
+ * the days that payment added, and ends the subscription it belongs to, if
+ * any, so it isn't charged again.
  */
 import { REFUND_POLICY, sgd } from "@/lib/refunds";
 import type { Plan, RefundOffer } from "@/lib/types";
 import { HttpError, type UserRow } from "./auth";
 import { billing, listPayments, type PaymentRow } from "./billing";
 import { db, getSetting } from "./db";
-import { refundCheckout } from "./stripe";
+import { endSubscription, refundStripePayment } from "./stripe";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -119,7 +120,7 @@ export async function decideRefund(admin: UserRow, paymentId: string, action: "r
       .run(note, now, row.id);
     return;
   }
-  if (action === "refund" && (row.method !== "stripe" || !row.stripe_session)) {
+  if (action === "refund" && (row.method !== "stripe" || (!row.stripe_session && !row.stripe_payment_intent))) {
     throw new HttpError(400, `This was a PayNow transfer. Pay back ${sgd(row.refund_cents)} yourself, then mark it as paid back.`);
   }
   // Claimed first, so two clicks can't refund twice.
@@ -128,7 +129,7 @@ export async function decideRefund(admin: UserRow, paymentId: string, action: "r
   let refundRef = `Paid back by ${admin.name}`;
   if (action === "refund") {
     try {
-      refundRef = await refundCheckout(row.stripe_session, row.refund_cents, row.id);
+      refundRef = await refundStripePayment(row, row.refund_cents);
     } catch (error) {
       db().prepare("UPDATE payments SET refund_status = 'requested' WHERE id = ?").run(row.id);
       throw error;
@@ -141,5 +142,13 @@ export async function decideRefund(admin: UserRow, paymentId: string, action: "r
   const user = db().prepare("SELECT paid_until FROM users WHERE id = ?").get(row.child_id) as { paid_until: number } | undefined;
   if (user) {
     db().prepare("UPDATE users SET paid_until = ? WHERE id = ?").run(Math.max(now, user.paid_until - billing().paidDays * DAY_MS), row.child_id);
+  }
+  // A refunded subscription ends now, so it isn't charged again.
+  if (row.stripe_subscription) {
+    try {
+      await endSubscription(row.stripe_subscription);
+    } catch {
+      throw new HttpError(502, `Refunded, but Stripe didn't end the subscription. Cancel ${row.stripe_subscription} in the Stripe Dashboard so it isn't charged again.`);
+    }
   }
 }

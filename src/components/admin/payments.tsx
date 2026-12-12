@@ -155,7 +155,7 @@ export function PaymentsScreen() {
                 }
                 meta={`For ${p.childName} · from ${p.parentName} · asked ${p.createdOn}${p.decidedOn ? ` · decided ${p.decidedOn}` : ""}`}
               >
-                <Tag>{p.method === "stripe" ? "Stripe" : "Transfer"}</Tag>
+                <Tag>{p.subscription ? "Subscription" : p.method === "stripe" ? "Stripe" : "Transfer"}</Tag>
                 <Tag tone={STATUS_TAG[p.status].tone}>{STATUS_TAG[p.status].label}</Tag>
                 {p.refund?.status === "refunded" && <Tag tone="warn">Refunded {p.refund.amount}</Tag>}
                 {p.refund?.status === "declined" && <Tag>Refund declined</Tag>}

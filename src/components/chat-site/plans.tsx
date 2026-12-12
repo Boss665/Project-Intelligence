@@ -2,6 +2,7 @@
 
 import { PolicyLinks } from "@/components/billing/policy-links";
 import { RefundsCard } from "@/components/billing/refunds";
+import { SubscriptionsCard } from "@/components/billing/subscriptions";
 import { ArrowUpRight, Check } from "lucide-react";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
@@ -40,7 +41,7 @@ export function ChatPlansScreen() {
           !member
             ? "What each plan includes on the Chat site."
             : billing?.online
-              ? "Choose a plan and pay online by PayNow or card. The time is added as soon as it goes through."
+              ? "Subscribe to renew by card, or pay for one period at a time by PayNow or card. The time is added as soon as it goes through."
               : "Choose a plan and pay by PayNow. We add the time once we see your payment."
         }
       />
@@ -73,6 +74,7 @@ export function ChatPlansScreen() {
         </div>
       )}
 
+      {member && billing && <SubscriptionsCard subscriptions={billing.subscriptions} onChanged={() => void refreshBilling()} />}
       {member && billing && <RefundsCard offers={billing.refunds} onChanged={() => void refreshBilling()} />}
       {me && me.role !== "admin" && <PromoCard />}
       <PolicyLinks />
@@ -133,9 +135,14 @@ function PlanCard({
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
         {current && <Tag className="min-h-11 px-3.5">{me?.access.kind === "trial" ? "Your trial plan" : "Your current plan"}</Tag>}
         {billing && !paymentsOpen() && <Tag className="min-h-11 px-3.5">Payments unavailable</Tag>}
+        {billing && paymentsOpen() && online && (
+          <Button variant={current ? "ghost" : "primary"} onClick={() => choose("subscription")} disabled={busy}>
+            {busy ? "One moment…" : "Subscribe (card)"}
+          </Button>
+        )}
         {billing && paymentsOpen() && (online || billing.manualPayNow) && (
           <Button
-            variant={current ? "ghost" : "primary"}
+            variant={online || current ? "ghost" : "primary"}
             onClick={() => choose(online ? "stripe" : "paynow")}
             disabled={busy || (!online && billing.waiting?.planId === plan.id)}
           >
@@ -143,9 +150,11 @@ function PlanCard({
               ? "Waiting for payment"
               : busy
                 ? "One moment…"
-                : current && me?.access.kind === "paid"
-                  ? "Renew"
-                  : "Choose"}
+                : online
+                  ? `Pay for ${billing.paidDays} days`
+                  : current && me?.access.kind === "paid"
+                    ? "Renew"
+                    : "Choose"}
           </Button>
         )}
         {billing && paymentsOpen() && online && billing.manualPayNow && (

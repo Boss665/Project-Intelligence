@@ -352,13 +352,14 @@ The admin account is not emailed (its password is `ADMIN_PASSWORD`, and the back
 
 #### Online payments (Stripe)
 
-Parents and chat members pay online through Stripe Checkout, by PayNow (QR code in their bank app) or card. Each payment adds 30 days; nothing renews by itself. The time is added as soon as the payment goes through, with no admin step. Without these settings only the manual PayNow transfer is offered.
+Parents and chat members pay online through Stripe Checkout: a card subscription that renews every 30 days until they turn it off, or a one-off payment by PayNow (QR code in their bank app) or card. Each payment adds 30 days. You don't need to make products or prices in Stripe: the app sends the plan and price with each checkout. The time is added as soon as the payment goes through, with no admin step. Without these settings only the manual PayNow transfer is offered.
 
 Use a Stripe account you control yourself, not one made by another platform (an account that says it's "controlled by" another company can't be used this way). PayNow must be switched on under **Settings → Payment methods**.
 
 1. **Developers → API keys:** copy the **Secret key** (`sk_live_…`; use `sk_test_…` first to try it with Stripe's test cards and test PayNow).
-2. **Developers → Webhooks → Add endpoint:** endpoint URL `https://app.nightfall-lightspeedai.xyz/api/stripe/webhook`, events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`. After saving, copy its **Signing secret** (`whsec_…`).
-3. Add both to `web.env` and apply them (the keys are never shown on screen):
+2. **Developers → Webhooks → Add endpoint:** endpoint URL `https://app.nightfall-lightspeedai.xyz/api/stripe/webhook`, events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `invoice.paid`, `customer.subscription.updated` and `customer.subscription.deleted`. After saving, copy its **Signing secret** (`whsec_…`).
+3. **Settings → Billing → Customer portal:** press **Save** (or **Activate**) once, with **Update payment methods** on. The **Change card** button opens this page.
+4. Add both to `web.env` and apply them (the keys are never shown on screen):
 
 ```bash
 read -s -p "Stripe secret key: " SK; echo
@@ -367,9 +368,9 @@ printf "STRIPE_SECRET_KEY=%s\nSTRIPE_WEBHOOK_SECRET=%s\n" "$SK" "$WS" >> /opt/ro
 cd /opt/routing-stack && docker compose up -d web
 ```
 
-4. Make a test payment from a parent account. It should show under **Payments → Last 90 days** as *Stripe · Confirmed*, and in the Stripe dashboard under **Payments**.
+5. Make a test payment from a parent account (test card `4242 4242 4242 4242`, any future date and CVC), once as **Subscribe (card)** and once as **Pay for 30 days**. It should show under **Payments → Last 90 days** as *Stripe · Confirmed*, and in the Stripe dashboard under **Payments**.
 
-Leave Stripe's **Managed Payments** (merchant of record) off: the app opens ordinary Checkout pages, which pay Stripe's normal fees (PayNow 1.3%, Singapore cards 3.4% + S$0.50). The manual PayNow transfer stays available as a fallback; switch it off under **Payments → Offer the PayNow transfer**.
+Leave Stripe's **Managed Payments** (merchant of record) off: the app opens ordinary Checkout pages, which pay Stripe's normal fees (PayNow 1.3%, Singapore cards 3.4% + S$0.50, plus Stripe Billing's 0.7% on subscription payments). The manual PayNow transfer stays available as a fallback; switch it off under **Payments → Offer the PayNow transfer**.
 
 ### 10. Only accept traffic from Cloudflare (Authenticated Origin Pulls)
 

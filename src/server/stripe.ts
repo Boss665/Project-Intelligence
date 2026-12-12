@@ -1,6 +1,8 @@
 /**
- * Online payments through Stripe Checkout: PayNow and cards, one 30-day
- * payment at a time (no subscriptions; Stripe's PayNow can't renew itself).
+ * Online payments through Stripe Checkout, two ways:
+ *   - one-off: PayNow or card, for one period (billing().paidDays);
+ *   - subscription: card only, renewing every period until cancelled.
+ *     Stripe's PayNow can't charge by itself, so it can't renew.
  *
  * Settings, in web.env:
  *   STRIPE_SECRET_KEY      the secret key (sk_live_… or sk_test_…)
@@ -11,13 +13,23 @@
  *
  * A payment is confirmed by whichever comes first: Stripe's webhook, or the
  * check the page makes when the payer comes back from Checkout. Both go
- * through fulfil(), which only acts on a payment still waiting.
+ * through fulfil(), which only acts on a payment still waiting. Renewals
+ * arrive as invoice.paid webhooks and become payments of their own.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Plan } from "@/lib/types";
 import { HttpError } from "./auth";
-import { addPaidDays, billing, type PaymentRow } from "./billing";
-import { db } from "./db";
+import { addPaidDays, billing, newReference, type PaymentRow } from "./billing";
+import { newId } from "./crypto";
+import { db, getSetting } from "./db";
+import { sgd } from "@/lib/refunds";
+
+/**
+ * The Stripe API version these calls are written for. Pinned, so a newer
+ * default on the account can't move fields (an invoice's payment_intent and
+ * subscription, a subscription's current_period_end) from under us.
+ */
+const STRIPE_VERSION = "2024-06-20";
 
 /** Stripe's smallest SGD charge, in cents. */
 const MIN_CENTS = 50;
@@ -36,13 +48,14 @@ function apiBase() {
 }
 
 /** Stripe takes form-encoded bodies, with nested keys like line_items[0][price_data][currency]. */
-async function stripe<T>(method: "GET" | "POST", path: string, params?: Record<string, string>, idempotencyKey?: string): Promise<T> {
+async function stripe<T>(method: "GET" | "POST" | "DELETE", path: string, params?: Record<string, string>, idempotencyKey?: string): Promise<T> {
   const key = process.env.STRIPE_SECRET_KEY?.trim();
   if (!key) throw new HttpError(503, "Online payment isn't set up yet.");
   const response = await fetch(`${apiBase()}/v1${path}`, {
     method,
     headers: {
       authorization: `Bearer ${key}`,
+      "stripe-version": STRIPE_VERSION,
       ...(params ? { "content-type": "application/x-www-form-urlencoded" } : {}),
       // Stripe does a repeated request with the same key only once.
       ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
@@ -69,6 +82,12 @@ export function priceCents(price: string, discountPercent = 0) {
 export interface CheckoutSession {
   id: string;
   url: string | null;
+  mode?: "payment" | "subscription";
+  /** Subscription mode: the subscription, its customer and its first invoice. */
+  subscription?: string | null;
+  customer?: string | null;
+  invoice?: string | null;
+  payment_intent?: string | null;
   status: "open" | "complete" | "expired";
   payment_status: "paid" | "unpaid" | "no_payment_required";
   amount_total: number | null;
@@ -80,25 +99,67 @@ export interface CheckoutSession {
  * Opens a Stripe Checkout page for a waiting payment and saves its id.
  * `returnTo` is the page the payer comes back to; ?paid= or ?cancelled= is added.
  */
-export async function openCheckout(payment: Pick<PaymentRow, "id" | "reference">, plan: Plan, cents: number, returnTo: string, email: string) {
+export async function openCheckout(
+  payment: Pick<PaymentRow, "id" | "reference" | "child_id">,
+  plan: Plan,
+  cents: number,
+  returnTo: string,
+  email: string,
+  subscription?: { fullCents: number; discountPercent: number }
+) {
   if (cents < MIN_CENTS) throw new HttpError(400, "That amount is too small to pay online. Use the PayNow transfer instead.");
   const join = returnTo.includes("?") ? "&" : "?";
-  const session = await stripe<CheckoutSession>("POST", "/checkout/sessions", {
-    mode: "payment",
-    "payment_method_types[0]": "paynow",
-    "payment_method_types[1]": "card",
+  const days = billing().paidDays;
+  const shared = {
     "line_items[0][quantity]": "1",
     "line_items[0][price_data][currency]": "sgd",
-    "line_items[0][price_data][unit_amount]": String(cents),
-    "line_items[0][price_data][product_data][name]": `${plan.name}, ${billing().paidDays} days`,
     client_reference_id: payment.id,
     "metadata[payment_id]": payment.id,
     "metadata[reference]": payment.reference,
-    "payment_intent_data[description]": `${plan.name} (${payment.reference})`,
     ...(email ? { customer_email: email } : {}),
     success_url: `${returnTo}${join}paid=${payment.id}`,
     cancel_url: `${returnTo}${join}cancelled=${payment.id}`,
-  });
+  };
+  let params: Record<string, string>;
+  if (subscription) {
+    // Renews every `days` days at the full price, by card. A promo code only comes off the first payment.
+    let coupon = "";
+    if (subscription.discountPercent > 0) {
+      coupon = (
+        await stripe<{ id: string }>("POST", "/coupons", {
+          percent_off: String(subscription.discountPercent),
+          duration: "once",
+          max_redemptions: "1",
+          name: `${subscription.discountPercent}% off the first payment`,
+        })
+      ).id;
+    }
+    params = {
+      ...shared,
+      mode: "subscription",
+      "payment_method_types[0]": "card",
+      "line_items[0][price_data][unit_amount]": String(subscription.fullCents),
+      "line_items[0][price_data][recurring][interval]": "day",
+      "line_items[0][price_data][recurring][interval_count]": String(days),
+      "line_items[0][price_data][product_data][name]": `${plan.name}, renews every ${days} days`,
+      "subscription_data[metadata][payment_id]": payment.id,
+      "subscription_data[metadata][child_id]": payment.child_id,
+      "subscription_data[metadata][plan_id]": plan.id,
+      "subscription_data[description]": `${plan.name} (${payment.reference})`,
+      ...(coupon ? { "discounts[0][coupon]": coupon } : {}),
+    };
+  } else {
+    params = {
+      ...shared,
+      mode: "payment",
+      "payment_method_types[0]": "paynow",
+      "payment_method_types[1]": "card",
+      "line_items[0][price_data][unit_amount]": String(cents),
+      "line_items[0][price_data][product_data][name]": `${plan.name}, ${days} days`,
+      "payment_intent_data[description]": `${plan.name} (${payment.reference})`,
+    };
+  }
+  const session = await stripe<CheckoutSession>("POST", "/checkout/sessions", params);
   if (!session.url) throw new HttpError(502, "Couldn't open the payment page. Please try again.");
   db().prepare("UPDATE payments SET stripe_session = ? WHERE id = ?").run(session.id, payment.id);
   return session.url;
@@ -138,6 +199,7 @@ export function fulfil(session: CheckoutSession): string {
       .run(Date.now(), row.id);
     if (claimed.changes > 0) {
       addPaidDays(row.child_id, billing().paidDays, row.plan_id);
+      if (session.subscription) startSubscription(row, session);
       if (row.promo_code_id) {
         conn.prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(row.id, row.promo_code_id, row.child_id);
       }
@@ -149,6 +211,119 @@ export function fulfil(session: CheckoutSession): string {
     throw error;
   }
   return "confirmed";
+}
+
+/* ---------- subscriptions ---------- */
+
+export interface SubscriptionRow {
+  id: string;
+  payer_id: string;
+  child_id: string;
+  plan_id: string;
+  customer: string;
+  cents: number;
+  status: string;
+  cancel_at_period_end: number;
+  current_period_end: number;
+  created_at: number;
+  updated_at: number;
+}
+
+/** The first payment of a subscription went through: remember the subscription, so renewals can find it. */
+function startSubscription(row: PaymentRow, session: CheckoutSession) {
+  const now = Date.now();
+  const until = (db().prepare("SELECT paid_until FROM users WHERE id = ?").get(row.child_id) as { paid_until: number } | undefined)?.paid_until ?? now;
+  // What each renewal charges: the full price, without a first-payment promo.
+  const plan = getSetting<Plan[]>("plans").find((p) => p.id === row.plan_id);
+  const full = priceCents(plan?.price ?? "") ?? row.amount_cents;
+  db()
+    .prepare(
+      `INSERT INTO subscriptions (id, payer_id, child_id, plan_id, customer, cents, status, cancel_at_period_end, current_period_end, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?) ON CONFLICT (id) DO NOTHING`
+    )
+    .run(session.subscription!, row.parent_id, row.child_id, row.plan_id, session.customer ?? "", full, until, now, now);
+  db()
+    .prepare("UPDATE payments SET stripe_subscription = ?, stripe_invoice = ?, kind = 'subscription' WHERE id = ?")
+    .run(session.subscription!, session.invoice ?? "", row.id);
+}
+
+interface StripeInvoice {
+  id: string;
+  subscription: string | null;
+  billing_reason: string | null;
+  amount_paid: number;
+  currency: string;
+  payment_intent: string | null;
+  subscription_details?: { metadata?: Record<string, string> } | null;
+}
+
+/**
+ * A renewal was paid: record it as a payment of its own and add the days.
+ * The first payment is handled by its Checkout, so only renewals count here,
+ * and each invoice only once.
+ */
+export function renewalPaid(invoice: StripeInvoice) {
+  if (invoice.billing_reason !== "subscription_cycle" || !invoice.subscription || invoice.currency !== "sgd") return "ignored";
+  let sub = db().prepare("SELECT * FROM subscriptions WHERE id = ?").get(invoice.subscription) as SubscriptionRow | undefined;
+  if (!sub) {
+    // The first payment's webhook hasn't arrived yet: find it through the subscription's metadata.
+    const first = db()
+      .prepare("SELECT * FROM payments WHERE id = ?")
+      .get(invoice.subscription_details?.metadata?.payment_id ?? "") as PaymentRow | undefined;
+    if (!first) return "unknown";
+    sub = { id: invoice.subscription, payer_id: first.parent_id, child_id: first.child_id, plan_id: first.plan_id } as SubscriptionRow;
+  }
+  const conn = db();
+  conn.exec("BEGIN IMMEDIATE");
+  try {
+    const now = Date.now();
+    const added = conn
+      .prepare(
+        `INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, status, method, kind, amount_cents, stripe_subscription, stripe_invoice, stripe_payment_intent, created_at, decided_at, decided_by)
+         VALUES (?, ?, ?, ?, ?, ?, 'confirmed', 'stripe', 'subscription', ?, ?, ?, ?, ?, ?, 'Stripe renewal') ON CONFLICT DO NOTHING`
+      )
+      .run(newId("pay"), sub.payer_id, sub.child_id, sub.plan_id, `${sgd(invoice.amount_paid)} (renewal)`, newReference(), invoice.amount_paid, invoice.subscription, invoice.id, invoice.payment_intent ?? "", now, now);
+    if (added.changes > 0) addPaidDays(sub.child_id, billing().paidDays, sub.plan_id);
+    conn.exec("COMMIT");
+    return added.changes > 0 ? "renewed" : "already";
+  } catch (error) {
+    conn.exec("ROLLBACK");
+    console.error(`[stripe] renewal ${invoice.id} was paid but couldn't be recorded:`, error instanceof Error ? error.message : error);
+    throw error;
+  }
+}
+
+interface StripeSubscription {
+  id: string;
+  status: string;
+  cancel_at_period_end: boolean;
+  current_period_end: number;
+  customer: string;
+}
+
+/** Keeps our copy of a subscription in step with Stripe. */
+export function subscriptionChanged(sub: StripeSubscription) {
+  db()
+    .prepare("UPDATE subscriptions SET status = ?, cancel_at_period_end = ?, current_period_end = ?, updated_at = ? WHERE id = ?")
+    .run(sub.status, sub.cancel_at_period_end ? 1 : 0, sub.current_period_end * 1000, Date.now(), sub.id);
+}
+
+/** Turns automatic renewal off (it ends after the period already paid for) or back on. */
+export async function setRenewal(subscriptionId: string, on: boolean) {
+  const sub = await stripe<StripeSubscription>("POST", `/subscriptions/${encodeURIComponent(subscriptionId)}`, { cancel_at_period_end: on ? "false" : "true" });
+  subscriptionChanged(sub);
+}
+
+/** Ends a subscription now, with no more payments (after a refund). */
+export async function endSubscription(subscriptionId: string) {
+  const sub = await stripe<StripeSubscription>("DELETE", `/subscriptions/${encodeURIComponent(subscriptionId)}`);
+  subscriptionChanged(sub);
+}
+
+/** A Stripe page where the payer can change their card or see their invoices. */
+export async function cardPortal(customer: string, returnTo: string) {
+  const portal = await stripe<{ url: string }>("POST", "/billing_portal/sessions", { customer, return_url: returnTo });
+  return portal.url;
 }
 
 /** Asks Stripe how a payment's Checkout went, and confirms it if paid. */
@@ -163,14 +338,22 @@ export async function checkPayment(row: { id: string; status: string; stripe_ses
  * Stripe's refund id. Stripe answers with an error if the payment method
  * can't be refunded this way; the admin then pays it back themselves.
  */
-export async function refundCheckout(sessionId: string, cents: number, paymentId: string) {
-  const session = await stripe<{ payment_intent: string | null }>("GET", `/checkout/sessions/${encodeURIComponent(sessionId)}`);
-  if (!session.payment_intent) throw new HttpError(400, "Stripe has no payment for this checkout to refund.");
+export async function refundStripePayment(row: Pick<PaymentRow, "id" | "stripe_session" | "stripe_payment_intent">, cents: number) {
+  let intent = row.stripe_payment_intent;
+  if (!intent && row.stripe_session) {
+    const session = await stripe<CheckoutSession>("GET", `/checkout/sessions/${encodeURIComponent(row.stripe_session)}`);
+    intent = session.payment_intent ?? "";
+    // A subscription's first payment is paid through its first invoice.
+    if (!intent && session.invoice) {
+      intent = (await stripe<StripeInvoice>("GET", `/invoices/${encodeURIComponent(session.invoice)}`)).payment_intent ?? "";
+    }
+  }
+  if (!intent) throw new HttpError(400, "Stripe has no payment for this to refund.");
   const refund = await stripe<{ id: string }>(
     "POST",
     "/refunds",
-    { payment_intent: session.payment_intent, amount: String(cents), "metadata[payment_id]": paymentId },
-    `refund-${paymentId}`
+    { payment_intent: intent, amount: String(cents), "metadata[payment_id]": row.id },
+    `refund-${row.id}`
   );
   return refund.id;
 }
@@ -191,6 +374,8 @@ export function verifySignature(rawBody: string, header: string | null, now = Da
     });
 }
 
+const SUBSCRIPTION_EVENTS = new Set(["customer.subscription.updated", "customer.subscription.deleted"]);
+
 const CHECKOUT_EVENTS = new Set([
   "checkout.session.completed",
   "checkout.session.async_payment_succeeded",
@@ -202,6 +387,14 @@ const CHECKOUT_EVENTS = new Set([
 export function handleWebhook(rawBody: string, signature: string | null) {
   if (!verifySignature(rawBody, signature)) throw new HttpError(400, "Bad signature.");
   const event = JSON.parse(rawBody) as { type?: string; data?: { object?: CheckoutSession } };
+  if (event.type === "invoice.paid") {
+    renewalPaid(event.data?.object as unknown as StripeInvoice);
+    return { received: true };
+  }
+  if (event.type && SUBSCRIPTION_EVENTS.has(event.type)) {
+    subscriptionChanged(event.data?.object as unknown as StripeSubscription);
+    return { received: true };
+  }
   const session = event.data?.object;
   if (!event.type || !CHECKOUT_EVENTS.has(event.type) || !session?.id) return { received: true };
   // A failed bank payment ends that Checkout; the payer can start a new one.

@@ -76,10 +76,10 @@ One admin panel covers Study and the Chat site, at `home.nightfall-lightspeedai.
 | --- | --- |
 | `/login`, `/signup`, `/forgot`, `/reset`, `/pending` | Sign in, or ask for an account |
 | `/` | Everyday chat, with a history of recent chats (kept 7 days; how many depends on the plan) |
-| `/plans` | Chat members choose a plan and pay by PayNow; students see the plan a parent pays for |
+| `/plans` | Chat members choose a plan and subscribe or pay; students see the plan a parent pays for |
 
 - **Accounts.** One account works on both sites, with a separate sign-in on each. People who sign up on the Chat site are **chat members** (no school level; they pay for themselves). Students and parents still sign up on Study. Every sign-up waits for the admin under Users & access.
-- **Plans.** Each plan covers Study, the Chat site or both (`products` on the plan; set on Plans & limits). The app ships with three plans: **Lite** (Study only, the Lite tier, L1 test papers, no drills or Tutoring), **Standard** (Study and Chat, Lite and Standard tiers, everything in Practice) and **Plus** (every tier, no peak-hour rate), with one set of limits shared across the two sites. On Lite and Standard, usage on weekdays from 5pm to 9pm (Singapore time) counts 1.5x. Parents see the plans that cover Study; chat members see the ones that cover Chat. The **Contributor** plan isn't sold: the admin is always on it, and the admin can give it to testers, who then keep access without paying. Chat members start on the **chat trial plan** (Payments screen); students on the student trial plan.
+- **Plans.** Each plan covers Study, the Chat site or both (`products` on the plan; set on Plans & limits). The app ships with three plans: **Light** (S$5.60; Study only, the Lite tier, L1 test papers, no drills or Tutoring), **Standard** (S$10.60; Study and Chat, Lite and Standard tiers, everything in Practice) and **Plus** (S$20.70; every tier, no peak-hour rate), with one set of limits shared across the two sites. On Light and Standard, usage on weekdays from 5pm to 9pm (Singapore time) counts 1.5x. Parents see the plans that cover Study; chat members see the ones that cover Chat. The **Contributor** plan isn't sold: the admin is always on it, and the admin can give it to testers, who then keep access without paying. Chat members start on the **chat trial plan** (Payments screen); students on the student trial plan.
 - **Prompts.** The Chat site starts with its own rules (`chat_shared`, "Chat site · Rules" on System prompts) instead of Study's shared rules, then the everyday-chat block.
 - **Study's Chat page** (`/chat`) now redirects to the Chat site. Chats saved there show up in the Chat site's history. The study-help chat on Study's home screen stays.
 
@@ -137,7 +137,7 @@ DEPLOY.md has the Caddy and DNS steps.
 ## How the server works
 
 - **Accounts.** Students and parents sign up and wait; an admin approves them under Users & access. Parents can also make logins for their children, which are ready at once. Students and parents can delete their own account (Settings, or the Family page) after typing their password; the admin account can only be changed on the server. Anyone can turn on two-step sign-in with an authenticator app (`src/server/totp.ts`); the admin can turn it off for someone who lost their phone.
-- **Trials and payments.** Each student gets one free trial (3 days on the Free trial plan by default, with a usage limit that never resets). After it, the AI is locked until a parent pays: online through Stripe Checkout (PayNow or card, added automatically), or by a PayNow transfer with a reference code that an admin confirms. Either adds 30 days; nothing renews by itself. Stripe is in `src/server/stripe.ts`. The rules are in `src/server/billing.ts`. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
+- **Trials and payments.** Each student gets one free trial (3 days on the Free trial plan by default, with a usage limit that never resets). After it, the AI is locked until a parent pays: by a card subscription through Stripe that renews every 30 days until turned off, by a one-off Stripe Checkout payment (PayNow or card), or by a PayNow transfer with a reference code that an admin confirms. Each payment adds 30 days. Refunds follow the policy at `/refunds` (48 hours, under 10% of usage, S$2 fee); the admin approves them on Payments, and a refund takes the time back and ends any subscription. Stripe is in `src/server/stripe.ts`. The rules are in `src/server/billing.ts`. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
 - **Every message is checked on the server** before anything is sent to a provider: signed in, approved, plan includes the tier, under the plan's 5-hour, daily and weekly usage limits (tokens x tier multiplier), under the monthly spend limit.
 - **Where requests go.** The gateway first, then each switched-on provider that has a key, in list order. Turning off "Switch providers automatically" uses only the first.
 - **Keys.** Gateway and provider keys are stored encrypted and never sent back to the browser. The encryption secret is `APP_SECRET` if set, otherwise a file in the data folder.
@@ -170,7 +170,7 @@ The prompt the app ships with is in `src/lib/prompts.ts`. The server fills the d
 
 ### Not built yet
 
-- **Subscriptions and refunds.** Each Stripe payment is one-off for 30 days (Stripe's PayNow can't renew itself); refunds are made in the Stripe dashboard and don't take the time back.
+- **PayNow subscriptions.** Subscriptions are card only; PayNow payments are one-off.
 - **Streaming.** A reply appears when it is complete, not word by word.
 - **Files in chat.** The home chat doesn't take attachments. Study sets do. Syllabus files are emailed in and added by the admin; they must be PDF, `.docx` or text, and scanned PDFs are marked as having no readable text.
 - **Spend alerts by email.** The admin panel shows a warning at the alert level and at the limit, but nothing is emailed.

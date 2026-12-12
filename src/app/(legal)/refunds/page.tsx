@@ -36,13 +36,16 @@ export default function Page() {
             limit over the days the payment added, counted the same way as the limits on your Plans page.
           </li>
         </ul>
-        <p>Only the latest payment for an account can be refunded, and each payment only once.</p>
+        <p>
+          This applies to a subscription&apos;s first payment and to each renewal, counted from when that payment went through. Only the latest
+          payment for an account can be refunded, and each payment only once.
+        </p>
       </PolicySection>
 
       <PolicySection n={2} title="Administrative fee">
         <p>
-          A <strong>{FEE} administrative fee</strong> is kept from every refund to cover payment processing. For example, if you paid S$10.50,
-          you get back S$8.50. If you used a promo code, the refund is based on what you actually paid. A payment of {FEE} or less can&apos;t be
+          A <strong>{FEE} administrative fee</strong> is kept from every refund to cover payment processing. For example, if you paid S$10.60,
+          you get back S$8.60. If you used a promo code, the refund is based on what you actually paid. A payment of {FEE} or less can&apos;t be
           refunded.
         </p>
       </PolicySection>
@@ -71,6 +74,7 @@ export default function Page() {
           </li>
           <li>PayNow transfers are paid back by PayNow to the account they came from.</li>
           <li>Once a payment is refunded, the days it added are taken off the account.</li>
+          <li>Refunding a subscription payment also ends the subscription, so the card isn&apos;t charged again.</li>
         </ul>
       </PolicySection>
 
@@ -81,8 +85,8 @@ export default function Page() {
           <li>Accounts suspended for breaking the Terms and Conditions.</li>
         </ul>
         <p>
-          Plans don&apos;t renew by themselves, so there is nothing to cancel: if you don&apos;t want another period, just don&apos;t pay for
-          one.
+          To stop a subscription without a refund, turn off renewal on the Family or Plans page at any time before the renewal date. You keep the
+          plan until the end of the period already paid for, and you won&apos;t be charged again. One-off payments never renew.
         </p>
       </PolicySection>
 
