@@ -13,6 +13,7 @@ import { cleanProfile } from "@/lib/profile";
 import { cleanQuestion, normaliseWorksheet } from "@/lib/worksheet";
 import type {
   BillingSettings,
+  Subscription,
   Card,
   ChatList,
   ChatMessage,
@@ -91,6 +92,9 @@ import * as relax from "./relax";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 import { checkTotp, newTotpSecret, totpUri } from "./totp";
+import { cardPortal, checkPayment, handleWebhook, openCheckout, priceCents, setRenewal, stripeReady, type SubscriptionRow } from "./stripe";
+import { sgd } from "@/lib/refunds";
+import { decideRefund, refundOffers, requestRefund } from "./refunds";
 
 interface Ctx {
   request: Request;
@@ -236,7 +240,7 @@ const signUp: Handler = async ({ request }) => {
   const id = newId("u");
   db()
     .prepare(
-      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, 'waiting', 'basic', ?, ?, ?)"
+      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, 'waiting', 'studylite', ?, ?, ?)"
     )
     .run(id, name, email, hashPassword(password), role, REGIONS[0], level, Date.now());
   return withCookie({ role, status: "waiting" }, startSession(id));
@@ -477,8 +481,10 @@ const getTiers: Handler = ({ user }) => {
   // Students don't need to see model IDs or prices.
   return {
     ...settings,
-    tiers: settings.tiers.map((t) => ({ ...t, modelId: "", maxReplyTokens: "", inputPricePerM: "", outputPricePerM: "" })),
+    tiers: settings.tiers.map((t) => ({ ...t, modelId: "", maxReplyTokens: "", inputPricePerM: "", outputPricePerM: "", creditMultiplier: "" })),
     visionModelId: "",
+    pricing: undefined,
+    creditPricePerM: "",
   };
 };
 
@@ -709,7 +715,7 @@ function tutorInstructions(session: TutoringSession) {
   );
 }
 
-/** Tutoring isn't on every plan (not on Basic). */
+/** Tutoring isn't on every plan (not on Light). */
 function checkTutoring(user: UserRow) {
   if (planOf(user).tutoring === false) {
     throw new HttpError(403, "Tutoring isn't included in your plan. A parent can upgrade it on their Family page.", "no-tutoring");
@@ -960,6 +966,9 @@ const practiceOverview: Handler = ({ user, url }) => practice.overview(user, tex
 const startDrill: Handler = async ({ request, user }) => {
   const input = await body(request);
   const topics = (Array.isArray(input.topics) ? input.topics : []).map((t) => text(t, 100)).filter(Boolean).slice(0, 5);
+  if (user.role !== "admin" && planOf(user).practice === false) {
+    throw new HttpError(403, "Question bank practice isn't included in your plan. A parent can upgrade it on their Family page.", "no-practice");
+  }
   return practice.startDrill(user, text(input.subject, 60), topics);
 };
 
@@ -993,6 +1002,7 @@ function studentPapers(user: UserRow, ids: string[]) {
   return ids.map((id) => {
     const paper = papers.getPublishedPaper(id);
     if (!paper || paper.level !== user.level) throw new HttpError(404, "Paper not found.");
+    if (!practice.paperInPlan(user, paper)) throw practice.paperNotInPlan();
     if (practice.isLocked(user, paper)) throw new HttpError(403, `Unlock "${paper.title}" with points first.`);
     return paper;
   });
@@ -1332,6 +1342,7 @@ const putTiers: Handler = async ({ request }) => {
       maxReplyTokens: text(next.maxReplyTokens, 12),
       inputPricePerM: text(next.inputPricePerM, 12),
       outputPricePerM: text(next.outputPricePerM, 12),
+      creditMultiplier: text(next.creditMultiplier, 12),
       usageMultiplier: multiplier(next.usageMultiplier, old.usageMultiplier),
     };
   });
@@ -1339,6 +1350,8 @@ const putTiers: Handler = async ({ request }) => {
     tiers,
     defaultTier: oneOf(input.defaultTier, TIER_IDS, "Unknown default tier."),
     visionModelId: text(input.visionModelId, 200),
+    pricing: input.pricing === "credits" ? "credits" : "split",
+    creditPricePerM: text(input.creditPricePerM, 12),
   };
   setSetting("tiers", settings);
   return settings;
@@ -1414,6 +1427,9 @@ const putPlans: Handler = async ({ request }) => {
       },
       tiers: TIER_IDS.filter((id) => Array.isArray(next.tiers) && next.tiers.includes(id)),
       tutoring: typeof next.tutoring === "boolean" ? next.tutoring : (old?.tutoring ?? true),
+      practice: typeof next.practice === "boolean" ? next.practice : (old?.practice ?? true),
+      allPapers: typeof next.allPapers === "boolean" ? next.allPapers : (old?.allPapers ?? true),
+      peakMultiplier: Math.min(5, Math.max(1, Math.round((Number(next.peakMultiplier) || 1) * 100) / 100)),
       openChats: Math.min(50, Math.max(1, Math.floor(Number(next.openChats)) || openChatsOf(old))),
       products,
     };
@@ -1591,7 +1607,7 @@ function ownChild(parent: UserRow, childId: string) {
 }
 
 const getFamily: Handler = ({ user }): FamilyOverview => {
-  const waiting = listPayments("p.parent_id = ? AND p.status = 'waiting'", user.id);
+  const waiting = listPayments("p.parent_id = ? AND p.status = 'waiting' AND p.method = 'paynow'", user.id);
   return {
     children: childrenOf(user.id).map(
       (c): FamilyChild => ({
@@ -1607,6 +1623,9 @@ const getFamily: Handler = ({ user }): FamilyOverview => {
       })
     ),
     billing: billing(),
+    online: stripeReady(),
+    refunds: refundOffers(user.id),
+    subscriptions: subscriptionsOf(user.id),
   };
 };
 
@@ -1636,7 +1655,7 @@ const addChild: Handler = async ({ request, user }) => {
   const id = newId("u");
   db()
     .prepare(
-      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, parent_id, created_at) VALUES (?, ?, ?, ?, 'student', 'active', 'basic', ?, ?, ?, ?)"
+      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, parent_id, created_at) VALUES (?, ?, ?, ?, 'student', 'active', 'studylite', ?, ?, ?, ?)"
     )
     .run(id, name, email, hashPassword(password), REGIONS[0], level, user.id, Date.now());
   startTrial(id);
@@ -1663,7 +1682,7 @@ const addAccount: Handler = async ({ request }) => {
   const id = newId("u");
   db()
     .prepare(
-      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, 'active', 'basic', ?, ?, ?)"
+      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, 'active', 'studylite', ?, ?, ?)"
     )
     .run(id, name, email, hashPassword(password), role, REGIONS[0], level, Date.now());
   startTrial(id);
@@ -1692,25 +1711,116 @@ const linkChild: Handler = async ({ request, user }) => {
   return { ok: true };
 };
 
+/**
+ * Starts a payment for a plan: a waiting payment row, then either a Stripe
+ * Checkout page to send the payer to ("stripe" for one period by PayNow or
+ * card, "subscription" to renew by card) or the PayNow transfer details
+ * ("paynow"). One waiting payment per account: a new one replaces it.
+ */
+async function startPayment(payer: UserRow, child: Pick<UserRow, "id">, plan: Plan, choice: PayChoice, returnTo: string) {
+  const method = choice === "paynow" ? "paynow" : "stripe";
+  if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please try again later.");
+  if (method === "stripe" && !stripeReady()) throw new HttpError(400, "Online payment isn't set up yet. Use the PayNow transfer instead.");
+  if (method === "paynow" && !billing().manualPayNow) throw new HttpError(400, "Please pay online.");
+  if (choice === "subscription" && renewingSubscription(child.id)) {
+    throw new HttpError(400, "This account already renews automatically. Turn off renewal first to switch plans.", "already-subscribed");
+  }
+  // A new choice replaces the waiting one. Paying online leaves a PayNow transfer waiting, as
+  // the parent may already have sent it; the admin confirms or rejects that one as usual.
+  db()
+    .prepare(`UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting' ${method === "stripe" ? "AND method = 'stripe'" : ""}`)
+    .run(child.id);
+  // A promo code the student entered on their Plans page comes off this payment.
+  const promo = unusedPromo(child.id);
+  const amount = promo ? `${discounted(plan.price, promo.discount_percent)} (${promo.discount_percent}% off with ${promo.code})` : plan.price;
+  const cents = priceCents(plan.price, promo?.discount_percent) ?? 0;
+  const id = newId("pay");
+  const reference = newReference();
+  db()
+    .prepare(
+      "INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, promo_code_id, status, method, amount_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)"
+    )
+    .run(id, payer.id, child.id, plan.id, amount, reference, promo?.id ?? "", method, cents, Date.now());
+  let checkoutUrl: string | null = null;
+  if (method === "stripe") {
+    if (cents === 0) {
+      // Fully covered by a promo code: nothing to pay, so it's confirmed now.
+      db().prepare("UPDATE payments SET status = 'confirmed', decided_at = ?, decided_by = 'Promo code' WHERE id = ?").run(Date.now(), id);
+      addPaidDays(child.id, billing().paidDays, plan.id);
+      if (promo) db().prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(id, promo.id, child.id);
+    } else {
+      try {
+        const subscription = choice === "subscription" ? { fullCents: priceCents(plan.price) ?? cents, discountPercent: promo?.discount_percent ?? 0 } : undefined;
+        checkoutUrl = await openCheckout({ id, reference, child_id: child.id }, plan, cents, returnTo, payer.email, subscription);
+      } catch (error) {
+        db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ?").run(id);
+        throw error;
+      }
+    }
+  }
+  return { ...listPayments("p.id = ?", id)[0], checkoutUrl };
+}
+
+type PayChoice = "stripe" | "subscription" | "paynow";
+
+function paymentMethod(value: unknown): PayChoice {
+  return value === "stripe" || value === "subscription" ? value : "paynow";
+}
+
+/** A subscription that will charge again: active (or retrying a card) and not set to end. */
+function renewingSubscription(childId: string) {
+  return db()
+    .prepare("SELECT * FROM subscriptions WHERE child_id = ? AND status IN ('active', 'trialing', 'past_due') AND cancel_at_period_end = 0")
+    .get(childId) as SubscriptionRow | undefined;
+}
+
+/** The payer's subscriptions that haven't ended, for the Family and Plans pages. */
+function subscriptionsOf(payerId: string): Subscription[] {
+  const rows = db()
+    .prepare("SELECT s.*, u.name AS child_name FROM subscriptions s LEFT JOIN users u ON u.id = s.child_id WHERE s.payer_id = ? AND s.status IN ('active', 'trialing', 'past_due', 'unpaid') ORDER BY s.created_at DESC")
+    .all(payerId) as unknown as Array<SubscriptionRow & { child_name: string | null }>;
+  const plans = getSetting<Plan[]>("plans");
+  return rows.map((s) => ({
+    id: s.id,
+    childId: s.child_id,
+    childName: s.child_name ?? "Removed account",
+    planName: plans.find((p) => p.id === s.plan_id)?.name ?? s.plan_id,
+    amount: sgd(s.cents),
+    status: s.status === "past_due" || s.status === "unpaid" ? "card-problem" : "active",
+    renews: !s.cancel_at_period_end,
+    periodEnd: formatDate(s.current_period_end),
+  }));
+}
+
+function ownSubscription(user: UserRow, id: string) {
+  const sub = db().prepare("SELECT * FROM subscriptions WHERE id = ? AND payer_id = ?").get(id, user.id) as SubscriptionRow | undefined;
+  if (!sub) throw new HttpError(404, "Subscription not found.");
+  return sub;
+}
+
+/** Turns a subscription's automatic renewal off (it runs to the end of the paid period) or back on. */
+const putRenewal: Handler = async ({ request, params, user }) => {
+  const sub = ownSubscription(user, params.id);
+  const input = await body(request);
+  if (input.on === true && renewingSubscription(sub.child_id)) throw new HttpError(400, "Another plan already renews for this account.");
+  await setRenewal(sub.id, input.on === true);
+  return subscriptionsOf(user.id);
+};
+
+/** A Stripe page to change the card a subscription uses. */
+const openCardPortal: Handler = async ({ params, user }) => {
+  const sub = ownSubscription(user, params.id);
+  if (!sub.customer) throw new HttpError(400, "Stripe hasn't linked a card to this subscription yet.");
+  return { url: await cardPortal(sub.customer, user.role === "member" ? `${chatOrigin()}/plans` : `${appOrigin()}/family`) };
+};
+
 const requestPayment: Handler = async ({ request, user }) => {
   checkPaymentsOpen();
   const input = await body(request);
   const child = ownChild(user, text(input.childId, 60));
   const plan = getSetting<Plan[]>("plans").find((p) => p.id === input.planId);
   if (!plan || isTrialPlan(plan.id) || plan.id === CONTRIBUTOR_PLAN || !planIncludes(plan, "study")) throw new HttpError(400, "Pick a plan.");
-  if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please ask the admin.");
-  // One waiting payment per child: a new choice replaces the old one.
-  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(child.id);
-  // A promo code the child entered on their Plans page comes off this payment.
-  const promo = unusedPromo(child.id);
-  const amount = promo ? `${discounted(plan.price, promo.discount_percent)} (${promo.discount_percent}% off with ${promo.code})` : plan.price;
-  const id = newId("pay");
-  db()
-    .prepare(
-      "INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, promo_code_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?)"
-    )
-    .run(id, user.id, child.id, plan.id, amount, newReference(), promo?.id ?? "", Date.now());
-  return listPayments("p.id = ?", id)[0];
+  return startPayment(user, child, plan, paymentMethod(input.method), `${appOrigin()}/family`);
 };
 
 const cancelPayment: Handler = ({ user, params }) => {
@@ -1731,7 +1841,11 @@ const myBilling: Handler = ({ user }) => {
     payNowNumber: settings.payNowNumber,
     note: settings.note,
     paidDays: settings.paidDays,
-    waiting: user.role === "member" ? (listPayments("p.child_id = ? AND p.status = 'waiting'", user.id)[0] ?? null) : null,
+    online: stripeReady(),
+    manualPayNow: settings.manualPayNow,
+    refunds: user.role === "member" ? refundOffers(user.id) : [],
+    subscriptions: user.role === "member" ? subscriptionsOf(user.id) : [],
+    waiting: user.role === "member" ? (listPayments("p.child_id = ? AND p.status = 'waiting' AND p.method = 'paynow'", user.id)[0] ?? null) : null,
   };
 };
 
@@ -1741,18 +1855,26 @@ const payForSelf: Handler = async ({ request, user }) => {
   const input = await body(request);
   const plan = getSetting<Plan[]>("plans").find((p) => p.id === input.planId);
   if (!plan || isTrialPlan(plan.id) || plan.id === CONTRIBUTOR_PLAN || !planIncludes(plan, "chat")) throw new HttpError(400, "Pick a plan.");
-  if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please try again later.");
-  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(user.id);
-  const promo = unusedPromo(user.id);
-  const amount = promo ? `${discounted(plan.price, promo.discount_percent)} (${promo.discount_percent}% off with ${promo.code})` : plan.price;
-  const id = newId("pay");
-  db()
-    .prepare(
-      "INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, promo_code_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?)"
-    )
-    .run(id, user.id, user.id, plan.id, amount, newReference(), promo?.id ?? "", Date.now());
-  return listPayments("p.id = ?", id)[0];
+  return startPayment(user, user, plan, paymentMethod(input.method), `${chatOrigin()}/plans`);
 };
+
+/** The payer is back from Stripe Checkout: ask Stripe how it went, so the time is added without waiting for the webhook. */
+const checkOwnPayment: Handler = async ({ params, user }) => {
+  const row = db().prepare("SELECT id, status, stripe_session FROM payments WHERE id = ? AND parent_id = ?").get(params.id, user.id) as
+    | { id: string; status: string; stripe_session: string }
+    | undefined;
+  if (!row) throw new HttpError(404, "Payment not found.");
+  return { status: await checkPayment(row) };
+};
+
+/** The payer asks for a refund on a recent payment (parents for their children, chat members for themselves). */
+const askRefund: Handler = async ({ request, params, user }) => {
+  const input = await body(request).catch(() => ({}) as Record<string, unknown>);
+  return requestRefund(user, params.id, text(input.reason, 500));
+};
+
+/** Stripe's webhook. Public, but every delivery must carry Stripe's signature. */
+const stripeWebhook: Handler = async ({ request }) => handleWebhook(await request.text(), request.headers.get("stripe-signature"));
 
 const cancelOwnPayment: Handler = ({ user, params }) => {
   db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ? AND child_id = ? AND parent_id = ? AND status = 'waiting'").run(params.id, user.id, user.id);
@@ -1761,9 +1883,18 @@ const cancelOwnPayment: Handler = ({ user, params }) => {
 /* ---------- admin: payments and trials ---------- */
 
 const adminPayments: Handler = () => ({
-  waiting: listPayments("p.status = 'waiting'"),
+  // Open Stripe checkouts confirm themselves, so only PayNow transfers wait for the admin.
+  waiting: listPayments("p.status = 'waiting' AND p.method = 'paynow'"),
   recent: listPayments("p.status != 'waiting' AND p.created_at >= ?", Date.now() - 90 * 86_400_000).slice(0, 100),
+  refunds: listPayments("p.refund_status IN ('requested', 'processing')"),
 });
+
+const decideAdminRefund: Handler = async ({ request, params, user }) => {
+  const input = await body(request);
+  const action = oneOf(input.action, ["refund", "manual", "decline"] as const, "Pick refund, paid back or decline.");
+  await decideRefund(user, params.id, action, text(input.note, 300));
+  return adminPayments({ request, params, user } as never);
+};
 
 function waitingPayment(id: string) {
   const row = db().prepare("SELECT * FROM payments WHERE id = ? AND status = 'waiting'").get(id) as PaymentRow | undefined;
@@ -1801,6 +1932,7 @@ const putBilling: Handler = async ({ request }) => {
     payNowName: text(input.payNowName, 100),
     payNowNumber: text(input.payNowNumber, 40),
     note: text(input.note, 300),
+    manualPayNow: input.manualPayNow !== false,
   };
   setSetting("billing", settings);
   return settings;
@@ -1876,6 +2008,11 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/billing", "student", myBilling],
   ["POST", "/billing/payments", "student", payForSelf],
   ["DELETE", "/billing/payments/:id", "student", cancelOwnPayment],
+  ["POST", "/payments/:id/check", "active", checkOwnPayment],
+  ["POST", "/payments/:id/refund", "active", askRefund],
+  ["PUT", "/subscriptions/:id/renewal", "active", putRenewal],
+  ["POST", "/subscriptions/:id/card", "active", openCardPortal],
+  ["POST", "/stripe/webhook", "public", stripeWebhook],
 
   ["GET", "/admin/pending", "admin", listPending],
   ["POST", "/admin/accounts", "admin", addAccount],
@@ -1886,6 +2023,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/admin/payments", "admin", adminPayments],
   ["POST", "/admin/payments/:id/confirm", "admin", confirmPayment],
   ["POST", "/admin/payments/:id/reject", "admin", rejectPayment],
+  ["POST", "/admin/payments/:id/refund", "admin", decideAdminRefund],
   ["GET", "/admin/billing", "admin", getBilling],
   ["PUT", "/admin/billing", "admin", putBilling],
   ["PATCH", "/admin/students/:id", "admin", patchStudent],

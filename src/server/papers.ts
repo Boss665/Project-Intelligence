@@ -25,12 +25,19 @@ interface PaperRow {
   level: string;
   duration_min: number;
   unlock_cost: number;
+  difficulty: number;
   status: string;
   sections: string;
   shortfalls: string;
   created_by: string;
   created_at: number;
   updated_at: number;
+}
+
+/** A paper's overall difficulty, L1 to L3; anything else is L2. */
+function paperDifficulty(value: unknown): Difficulty {
+  const n = Number(value);
+  return n === 1 || n === 3 ? n : 2;
 }
 
 function str(value: unknown, max: number) {
@@ -48,6 +55,7 @@ function toPaper(row: PaperRow): Paper {
     level: row.level,
     durationMin: row.duration_min,
     unlockCost: row.unlock_cost ?? 0,
+    difficulty: paperDifficulty(row.difficulty),
     status: row.status === "published" ? "published" : "draft",
     sections,
     shortfalls: JSON.parse(row.shortfalls) as Shortfall[],
@@ -157,9 +165,9 @@ export function createPaper(user: UserRow, input: Record<string, unknown>) {
   const title = str(input.title, 120) || `${subject} ${level} paper`;
   db()
     .prepare(
-      "INSERT INTO papers (id, title, subject, level, duration_min, status, sections, shortfalls, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)"
+      "INSERT INTO papers (id, title, subject, level, duration_min, difficulty, status, sections, shortfalls, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)"
     )
-    .run(id, title, subject, level, duration(input.durationMin), JSON.stringify(sections), JSON.stringify(shortfalls), user.id, now, now);
+    .run(id, title, subject, level, duration(input.durationMin), paperDifficulty(input.difficulty), JSON.stringify(sections), JSON.stringify(shortfalls), user.id, now, now);
   return getPaper(id);
 }
 
@@ -167,14 +175,18 @@ function duration(value: unknown) {
   return Math.max(0, Math.min(300, Math.round(Number(value) || 0)));
 }
 
-function save(id: string, changes: { title?: string; durationMin?: number; unlockCost?: number; status?: PaperStatus; sections?: PaperSection[]; shortfalls?: Shortfall[] }) {
+function save(
+  id: string,
+  changes: { title?: string; durationMin?: number; unlockCost?: number; difficulty?: Difficulty; status?: PaperStatus; sections?: PaperSection[]; shortfalls?: Shortfall[] }
+) {
   const current = getPaper(id);
   db()
-    .prepare("UPDATE papers SET title = ?, duration_min = ?, unlock_cost = ?, status = ?, sections = ?, shortfalls = ?, updated_at = ? WHERE id = ?")
+    .prepare("UPDATE papers SET title = ?, duration_min = ?, unlock_cost = ?, difficulty = ?, status = ?, sections = ?, shortfalls = ?, updated_at = ? WHERE id = ?")
     .run(
       changes.title ?? current.title,
       changes.durationMin ?? current.durationMin,
       changes.unlockCost ?? current.unlockCost,
+      changes.difficulty ?? current.difficulty,
       changes.status ?? current.status,
       JSON.stringify(changes.sections ?? current.sections),
       JSON.stringify(changes.shortfalls ?? current.shortfalls),
@@ -210,6 +222,7 @@ export function editPaper(id: string, input: Record<string, unknown>) {
     durationMin: input.durationMin === undefined ? undefined : duration(input.durationMin),
     // Points a student spends to unlock the paper; 0 means free.
     unlockCost: input.unlockCost === undefined ? undefined : Math.max(0, Math.min(5000, Math.round(Number(input.unlockCost) || 0))),
+    difficulty: input.difficulty === undefined ? undefined : paperDifficulty(input.difficulty),
     status,
     sections,
     // Shortfalls for sections that were removed no longer apply.
@@ -266,9 +279,9 @@ export function duplicatePaper(user: UserRow, id: string) {
   const now = Date.now();
   db()
     .prepare(
-      "INSERT INTO papers (id, title, subject, level, duration_min, unlock_cost, status, sections, shortfalls, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)"
+      "INSERT INTO papers (id, title, subject, level, duration_min, unlock_cost, difficulty, status, sections, shortfalls, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)"
     )
-    .run(copy, `${paper.title} (copy)`.slice(0, 120), paper.subject, paper.level, paper.durationMin, paper.unlockCost, JSON.stringify(paper.sections), JSON.stringify(paper.shortfalls), user.id, now, now);
+    .run(copy, `${paper.title} (copy)`.slice(0, 120), paper.subject, paper.level, paper.durationMin, paper.unlockCost, paper.difficulty, JSON.stringify(paper.sections), JSON.stringify(paper.shortfalls), user.id, now, now);
   return getPaper(copy);
 }
 

@@ -9,6 +9,9 @@
  *   - daily: since midnight in the app's time zone
  *   - weekly: since Monday 00:00 in the app's time zone
  *   - total: everything ever used; never resets (the free trial's limit)
+ *
+ * During peak hours (weekday evenings), usage on plans with a peak multiplier
+ * counts that many times over, on top of the tier multiplier.
  */
 import type { LimitWindow, TierId } from "./types";
 
@@ -18,6 +21,15 @@ export const LIMIT_WINDOWS: ReadonlyArray<{ id: LimitWindow; label: string; ever
   { id: "weekly", label: "This week", every: "per week" },
   { id: "total", label: "Trial total", every: "in total (never resets)" },
 ];
+
+/** Busy hours, in the app's time zone: weekdays from 5pm to 9pm, when most homework happens. */
+export const PEAK_HOURS = { start: 17, end: 21, label: "weekdays 5pm to 9pm" } as const;
+
+/** A plan's peak-hour multiplier: 1 (none) unless set above 1. */
+export function peakMultiplierOf(plan: { peakMultiplier?: number } | undefined) {
+  const n = Number(plan?.peakMultiplier);
+  return Number.isFinite(n) && n > 1 ? n : 1;
+}
 
 /** Length of the rolling window, in milliseconds. */
 export const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;

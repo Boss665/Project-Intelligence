@@ -350,6 +350,28 @@ The admin account is not emailed (its password is `ADMIN_PASSWORD`, and the back
 
 **Two-step sign-in (2FA).** Anyone can turn on two-step sign-in with an authenticator app: students under Settings, parents at the bottom of the Family page, the admin in the admin sidebar. Then signing in needs the password and the 6-digit code from the app. If a student or parent loses their phone, turn it off for them under **Users & access** (**Turn off 2FA**). If the admin loses theirs, sign in with the backup code and turn it off, or set it up again, in the admin sidebar.
 
+#### Online payments (Stripe)
+
+Parents and chat members pay online through Stripe Checkout: a card subscription that renews every 30 days until they turn it off, or a one-off payment by PayNow (QR code in their bank app) or card. Each payment adds 30 days. You don't need to make products or prices in Stripe: the app sends the plan and price with each checkout. The time is added as soon as the payment goes through, with no admin step. Without these settings only the manual PayNow transfer is offered.
+
+Use a Stripe account you control yourself, not one made by another platform (an account that says it's "controlled by" another company can't be used this way). PayNow must be switched on under **Settings → Payment methods**.
+
+1. **Developers → API keys:** copy the **Secret key** (`sk_live_…`; use `sk_test_…` first to try it with Stripe's test cards and test PayNow).
+2. **Developers → Webhooks → Add endpoint:** endpoint URL `https://app.nightfall-lightspeedai.xyz/api/stripe/webhook`, events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `invoice.paid`, `customer.subscription.updated` and `customer.subscription.deleted`. After saving, copy its **Signing secret** (`whsec_…`).
+3. **Settings → Billing → Customer portal:** press **Save** (or **Activate**) once, with **Update payment methods** on. The **Change card** button opens this page.
+4. Add both to `web.env` and apply them (the keys are never shown on screen):
+
+```bash
+read -s -p "Stripe secret key: " SK; echo
+read -s -p "Stripe webhook signing secret: " WS; echo
+printf "STRIPE_SECRET_KEY=%s\nSTRIPE_WEBHOOK_SECRET=%s\n" "$SK" "$WS" >> /opt/routing-stack/web.env; unset SK WS
+cd /opt/routing-stack && docker compose up -d web
+```
+
+5. Make a test payment from a parent account (test card `4242 4242 4242 4242`, any future date and CVC), once as **Subscribe (card)** and once as **Pay for 30 days**. It should show under **Payments → Last 90 days** as *Stripe · Confirmed*, and in the Stripe dashboard under **Payments**.
+
+Leave Stripe's **Managed Payments** (merchant of record) off: the app opens ordinary Checkout pages, which pay Stripe's normal fees (PayNow 1.3%, Singapore cards 3.4% + S$0.50, plus Stripe Billing's 0.7% on subscription payments). The manual PayNow transfer stays available as a fallback; switch it off under **Payments → Offer the PayNow transfer**.
+
 ### 10. Only accept traffic from Cloudflare (Authenticated Origin Pulls)
 
 Use this procedure on fresh installs and on existing Caddyfiles that already have client authentication on some hosts. It covers the apex, `www.`, `app.`, `chat.` and `home.` hostnames.
@@ -445,6 +467,8 @@ cd /opt/routing-stack && docker compose up -d web
 | `ADMIN_HOSTS` | Optional. Hosts that show the admin panel, comma-separated. Defaults to `home.nightfall-lightspeedai.xyz,home.localhost`. Set it empty (`ADMIN_HOSTS=`) to serve the admin panel on every host, as before (see [step 6c](#6c-put-the-admin-panel-on-home)). |
 | `ADMIN_ORIGIN` | Optional. Where `/admin` on the other sites is sent. Defaults to `https://home.nightfall-lightspeedai.xyz`. |
 | `APP_SECRET` | Optional. The secret that encrypts saved API keys. Leave it out and the app makes one and keeps it in the data volume, which is the simplest choice. |
+| `STRIPE_SECRET_KEY` | The Stripe secret key (`sk_live_…`), for online payments by PayNow or card (see [online payments](#online-payments-stripe)). Without it only the manual PayNow transfer is offered. |
+| `STRIPE_WEBHOOK_SECRET` | The signing secret (`whsec_…`) of the Stripe webhook that tells the app a payment went through. |
 | `TURNSTILE_SECRET_KEY` | The Cloudflare Turnstile **secret** key, which checks that sign-ins and sign-ups come from a person, not a bot (see [Turnstile](#turnstile-bot-check-on-sign-in-and-sign-up)). Without it the check is skipped. |
 | `CLIENT_IP_HEADER` | Optional. Where to read a visitor's real address for rate limits. Leave it out behind Caddy alone. For Cloudflare, use `x-nightfall-client-ip` only after the trusted Caddy configuration is live (see [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls)). |
 | `APP_TIMEZONE` | Optional. The time zone for "today" and the daily message cap. Defaults to `Asia/Singapore`. |

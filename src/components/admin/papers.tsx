@@ -70,7 +70,7 @@ export function PapersScreen() {
       {data && data.length > 0 && (
         <List>
           {data.map((p) => (
-            <ListRow key={p.id} title={p.title} meta={`${p.subject} · ${p.level} · ${p.questionCount} questions · ${p.totalMarks} marks${p.durationMin ? ` · ${p.durationMin} min` : ""}${p.unlockCost ? ` · ${p.unlockCost} points to unlock` : ""}`}>
+            <ListRow key={p.id} title={p.title} meta={`L${p.difficulty} · ${p.subject} · ${p.level} · ${p.questionCount} questions · ${p.totalMarks} marks${p.durationMin ? ` · ${p.durationMin} min` : ""}${p.unlockCost ? ` · ${p.unlockCost} points to unlock` : ""}`}>
               {p.shortfalls.length > 0 && <Tag tone="warn">Gaps</Tag>}
               <Tag tone={p.status === "published" ? "good" : "neutral"}>{p.status === "published" ? "Published" : "Draft"}</Tag>
               <Button size="sm" onClick={() => setOpenId(p.id)}>
@@ -86,12 +86,17 @@ export function PapersScreen() {
 
 /* ---------- setting out a new paper ---------- */
 
+/** Paper difficulty: L1 papers are the easiest, and the only ones on plans without all papers. */
+const PAPER_LEVELS = ["L1", "L2", "L3"] as const;
+const levelOf = (label: string) => (Number(label.slice(1)) || 2) as Difficulty;
+
 function NewPaper({ onCancel, onCreated }: { onCancel: () => void; onCreated: (id: string) => void }) {
   const { mutate } = useSWRConfig();
   const [title, setTitle] = useState("");
   const [subject, setSubject] = useState(SUBJECTS[0]);
   const [level, setLevel] = useState("Primary 5");
   const [duration, setDuration] = useState("60");
+  const [difficulty, setDifficulty] = useState("L2");
   const [sections, setSections] = useState<DraftSection[]>([newSection(0)]);
   const [busy, setBusy] = useState(false);
   const { data: cover } = useSWR(keys.coverage(subject, level), () => bankCoverage(subject, level));
@@ -104,7 +109,7 @@ function NewPaper({ onCancel, onCreated }: { onCancel: () => void; onCreated: (i
     event.preventDefault();
     setBusy(true);
     try {
-      const paper = await createPaper({ title, subject, level, durationMin: Number(duration) || 0, sections });
+      const paper = await createPaper({ title, subject, level, durationMin: Number(duration) || 0, difficulty: levelOf(difficulty), sections });
       await mutate(keys.papers);
       onCreated(paper.id);
     } catch {
@@ -116,7 +121,7 @@ function NewPaper({ onCancel, onCreated }: { onCancel: () => void; onCreated: (i
     <Card>
       <CardTitle description="Each section picks its questions from approved bank questions that match. You can change any question afterwards.">New paper</CardTitle>
       <form onSubmit={submit} className="flex flex-col gap-5">
-        <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,110px)]">
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,110px)_minmax(0,90px)]">
           <Field label="Title">
             <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={`${subject} ${level} paper`} />
           </Field>
@@ -125,6 +130,9 @@ function NewPaper({ onCancel, onCreated }: { onCancel: () => void; onCreated: (i
           </Field>
           <Field label="Minutes" hint="0 for no limit">
             <Input type="number" min={0} max={300} value={duration} onChange={(e) => setDuration(e.target.value)} />
+          </Field>
+          <Field label="Paper" hint="L1 is easiest">
+            <Select options={PAPER_LEVELS} value={difficulty} onChange={(e) => setDifficulty(e.target.value)} />
           </Field>
         </div>
         <LevelPicker all value={level} onChange={setLevel} />
@@ -282,7 +290,7 @@ function PaperEditor({ id, onClose, onOpen }: { id: string; onClose: () => void;
           />
 
           <Card>
-            <PaperDetails key={`${paper.title}|${paper.durationMin}|${paper.unlockCost}`} paper={paper} busy={busy !== null} onSave={(changes) => run("details", () => editPaper(id, changes))} />
+            <PaperDetails key={`${paper.title}|${paper.durationMin}|${paper.unlockCost}|${paper.difficulty}`} paper={paper} busy={busy !== null} onSave={(changes) => run("details", () => editPaper(id, changes))} />
             <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
               <Button
                 variant="primary"
@@ -424,17 +432,19 @@ function PaperEditor({ id, onClose, onOpen }: { id: string; onClose: () => void;
   );
 }
 
-function PaperDetails({ paper, busy, onSave }: { paper: PaperDetail; busy: boolean; onSave: (changes: { title: string; durationMin: number; unlockCost: number }) => void }) {
+function PaperDetails({ paper, busy, onSave }: { paper: PaperDetail; busy: boolean; onSave: (changes: { title: string; durationMin: number; unlockCost: number; difficulty: Difficulty }) => void }) {
   const [title, setTitle] = useState(paper.title);
   const [duration, setDuration] = useState(String(paper.durationMin));
   const [cost, setCost] = useState(String(paper.unlockCost));
-  const dirty = title !== paper.title || Number(duration) !== paper.durationMin || Number(cost) !== paper.unlockCost;
+  const [difficulty, setDifficulty] = useState(`L${paper.difficulty}`);
+  const dirty =
+    title !== paper.title || Number(duration) !== paper.durationMin || Number(cost) !== paper.unlockCost || levelOf(difficulty) !== paper.difficulty;
   return (
     <form
       className="flex flex-wrap items-end gap-3"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave({ title, durationMin: Number(duration) || 0, unlockCost: Number(cost) || 0 });
+        onSave({ title, durationMin: Number(duration) || 0, unlockCost: Number(cost) || 0, difficulty: levelOf(difficulty) });
       }}
     >
       <Field label="Title" className="min-w-0 flex-[1_1_260px]">
@@ -445,6 +455,9 @@ function PaperDetails({ paper, busy, onSave }: { paper: PaperDetail; busy: boole
       </Field>
       <Field label="Unlock cost" hint="Points; 0 is free" className="w-32">
         <Input type="number" min={0} max={5000} value={cost} onChange={(e) => setCost(e.target.value)} />
+      </Field>
+      <Field label="Paper" hint="L1 is easiest" className="w-24">
+        <Select options={PAPER_LEVELS} value={difficulty} onChange={(e) => setDifficulty(e.target.value)} />
       </Field>
       <Button type="submit" disabled={busy || !dirty} className="mb-5">
         Save

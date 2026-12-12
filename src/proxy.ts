@@ -39,6 +39,9 @@ const CHAT_ORIGIN = (process.env.CHAT_ORIGIN ?? `https://chat.${MAIN_DOMAIN}`).r
 /** Pages anyone can open without signing in. */
 const OPEN_PATHS = ["/login", "/login/recovery", "/signup", "/forgot", "/reset", "/site"];
 
+/** The Terms and the Refund policy: served on every host, signed in or not. */
+const LEGAL_PATHS = ["/terms", "/refunds"];
+
 /** Where the Chat site's pages live in src/app. */
 const CHAT_DIR = "/chat-app";
 
@@ -66,6 +69,8 @@ export function proxy(request: NextRequest) {
   const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? request.nextUrl.host;
   const hostname = host.split(":")[0].toLowerCase();
   const scheme = request.headers.get("x-forwarded-proto") ?? request.nextUrl.protocol.replace(":", "");
+
+  if (LEGAL_PATHS.includes(path)) return NextResponse.next();
 
   if (SITE_HOSTS.includes(hostname)) {
     if (path === "/") return NextResponse.rewrite(new URL("/site", request.url));

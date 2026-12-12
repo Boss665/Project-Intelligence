@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'student',
   status TEXT NOT NULL DEFAULT 'waiting',
-  plan_id TEXT NOT NULL DEFAULT 'basic',
+  plan_id TEXT NOT NULL DEFAULT 'studylite',
   region TEXT NOT NULL DEFAULT 'Singapore',
   level TEXT NOT NULL DEFAULT '',
   profile TEXT NOT NULL DEFAULT '{}',
@@ -49,6 +49,20 @@ CREATE TABLE IF NOT EXISTS payments (
   decided_by TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS payments_by_status ON payments (status, created_at);
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id TEXT PRIMARY KEY,
+  payer_id TEXT NOT NULL,
+  child_id TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  customer TEXT NOT NULL DEFAULT '',
+  cents INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+  current_period_end INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS subscriptions_by_child ON subscriptions (child_id, status);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -165,6 +179,7 @@ CREATE TABLE IF NOT EXISTS papers (
   level TEXT NOT NULL,
   duration_min INTEGER NOT NULL DEFAULT 0,
   unlock_cost INTEGER NOT NULL DEFAULT 0,
+  difficulty INTEGER NOT NULL DEFAULT 2,
   status TEXT NOT NULL,
   sections TEXT NOT NULL,
   shortfalls TEXT NOT NULL DEFAULT '[]',
@@ -271,30 +286,30 @@ const DEFAULT_TIERS: TierSettings = {
 /**
  * Usage limits are in usage units (tokens x tier multiplier, see
  * src/lib/limits.ts). With Standard at 3x and Pro at 6x, a unit costs about
- * the same on either tier, so each plan is sized so that using all of it
- * costs no more than about 60% of its price. Per day is 40% of the week and
- * every 5 hours 25%, so a long homework sitting isn't cut short; the weekly
- * limit is what keeps the cost down.
+ * the same on either tier. Per day is 40% of the week and every 5 hours 25%,
+ * so a long homework sitting isn't cut short; the weekly limit is what keeps
+ * the cost down. On weekday evenings (PEAK_HOURS), usage on Light and
+ * Standard counts 1.5x; Plus has no peak rate.
  */
 const windows = (weekly: number) => ({ fiveHour: weekly / 4, daily: (weekly * 2) / 5, weekly, total: 0 });
+const PEAK = 1.5;
 const STUDY: Plan["products"] = ["study"];
-const CHAT: Plan["products"] = ["chat"];
 const BOTH: Plan["products"] = ["study", "chat"];
 const ALL_TIERS: Plan["tiers"] = ["lite", "standard", "pro"];
-/** Study plans, Chat plans and one Unified plan for both; the free trial covers both. */
+/**
+ * Three plans (Dec 2026), each priced with about S$0.60 to cover card,
+ * PayNow and Stripe Billing fees. Standard has 3x Light's usage and Plus 8x.
+ */
 export const DEFAULT_PLANS: Plan[] = [
-  { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 150_000 }, tiers: ["lite", "standard"], tutoring: false, openChats: 2, products: BOTH },
-  { id: "basic", name: "Study Basic", price: "S$5", limits: windows(360_000), tiers: ["lite", "standard"], tutoring: false, openChats: 3, products: STUDY },
-  { id: "pro", name: "Study Pro", price: "S$12", limits: windows(880_000), tiers: ALL_TIERS, tutoring: true, openChats: 5, products: STUDY },
-  { id: "max", name: "Study Max", price: "S$29", limits: windows(2_100_000), tiers: ALL_TIERS, tutoring: true, openChats: 8, products: STUDY },
-  { id: "chat", name: "Chat", price: "S$7", limits: windows(500_000), tiers: ["lite", "standard"], tutoring: false, openChats: 5, products: CHAT },
-  { id: "chatpro", name: "Chat Pro", price: "S$18", limits: windows(1_300_000), tiers: ALL_TIERS, tutoring: false, openChats: 10, products: CHAT },
-  { id: "unified", name: "Unified", price: "S$24", limits: windows(1_760_000), tiers: ALL_TIERS, tutoring: true, openChats: 10, products: BOTH },
+  { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 150_000 }, tiers: ["lite", "standard"], tutoring: false, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 2, products: BOTH },
+  { id: "studylite", name: "Light", price: "S$6", limits: windows(500_000), tiers: ["lite"], tutoring: false, practice: false, allPapers: false, peakMultiplier: PEAK, openChats: 3, products: STUDY },
+  { id: "standard", name: "Standard", price: "S$11", limits: windows(1_500_000), tiers: ["lite", "standard"], tutoring: true, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 6, products: BOTH },
+  { id: "plus", name: "Plus", price: "S$22", limits: windows(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
   // Not sold: the admin's plan, which the admin can also give testers.
-  { id: "contributor", name: "Contributor", price: "", limits: windows(2_100_000), tiers: ALL_TIERS, tutoring: true, openChats: 10, products: BOTH },
+  { id: "contributor", name: "Contributor", price: "", limits: windows(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
 ];
 
-/** SHA-256 of the earlier, longer default prompts, so untouched ones can be swapped for the shorter text. */
+/** SHA-256 of earlier default prompts, so untouched ones are swapped for the current text. */
 const OLD_DEFAULT_PROMPT_HASHES = new Set([
   "3e2007437e2d16c89fd4313408fb77683c29a8539eab6511e9653214fb0c7610",
   "afa867e194360bcb1822238c05ead8f2adcd32e41106264cfcf9d234196ac989",
@@ -313,6 +328,16 @@ const OLD_DEFAULT_PROMPT_HASHES = new Set([
   "457e915640d25c6c99c1de55651326d9644ee8e2369977b41e9fef9bfe554a9b",
   "353274913fdfbcd0eb2d07ea01f90c14cf35049a047b2e0e20908e3373a49365",
   "691912b3d0a35e91406c63e8236a2daf44771e7ce1858796826bb52224939cf1",
+  // The defaults before the replies were made longer and more detailed (Dec 2026).
+  "1721c15e793408c2cb900730e23f5d94e208df07417156af85a1d7499f6030d8",
+  "2da8f14ff4b20484a33cb9d9eaab1dadba8722f6240931b16a71dca6a51d20fe",
+  "85c258679d8f4544a335d9ad95885be3459eaa5179db9e2348b12e8c39cd9a50",
+  "c2543ceeef81443620013e7a6e29f6003576fd74684ad4acc09d9cfb5bdb909e",
+  "3ec73811b702e3eec0d1017d1bc7392a484478a20a509321130a03a83a79082b",
+  "210920c7cbc7d2bef8841c4b59c1da260bec035965614c027a69907aa6426297",
+  "ee52e808d9349c821678e378e931cfbf42ca57bfe9f1ef8797aec98dd911dbde",
+  "1057f0f008b79c314497e063ce8443ad52c1840eacdc2c472601d7f680912151",
+  "63923d76c4da7f5e35776f64ae77674b7d22724f7b3fb0971b351a024b7751b3",
 ]);
 
 const DEFAULT_SPEND: SpendSettings = { monthlyLimit: "", alertPercent: "80", blockAtLimit: true };
@@ -400,7 +425,7 @@ function upgrade(conn: DatabaseSync) {
     }
   }
 
-  // Swap the earlier, longer default prompts for the shorter ones, if nobody has edited them.
+  // Swap earlier default prompts for the current ones, if nobody has edited them.
   for (const block of PROMPT_BLOCKS) {
     const current = conn
       .prepare("SELECT text, saved_by FROM prompt_versions WHERE block = ? AND current = 1 ORDER BY saved_at DESC LIMIT 1")
@@ -426,6 +451,33 @@ function upgrade(conn: DatabaseSync) {
     }
   }
 
+  // Online payments through Stripe Checkout (see ./stripe.ts).
+  const paymentColumns = conn.prepare("PRAGMA table_info(payments)").all() as Array<{ name: string }>;
+  for (const [name, type] of [
+    ["method", "TEXT NOT NULL DEFAULT 'paynow'"],
+    ["stripe_session", "TEXT NOT NULL DEFAULT ''"],
+    ["amount_cents", "INTEGER NOT NULL DEFAULT 0"],
+    // Refunds (see ./refunds.ts): '' none, 'requested', 'processing', 'refunded' or 'declined'.
+    ["refund_status", "TEXT NOT NULL DEFAULT ''"],
+    ["refund_cents", "INTEGER NOT NULL DEFAULT 0"],
+    ["refund_used_percent", "REAL NOT NULL DEFAULT 0"],
+    ["refund_reason", "TEXT NOT NULL DEFAULT ''"],
+    ["refund_note", "TEXT NOT NULL DEFAULT ''"],
+    ["refund_ref", "TEXT NOT NULL DEFAULT ''"],
+    ["refund_requested_at", "INTEGER"],
+    ["refund_decided_at", "INTEGER"],
+    // Subscriptions (see ./stripe.ts): 'once' or 'subscription', and the Stripe ids of a renewal.
+    ["kind", "TEXT NOT NULL DEFAULT 'once'"],
+    ["stripe_subscription", "TEXT NOT NULL DEFAULT ''"],
+    ["stripe_invoice", "TEXT NOT NULL DEFAULT ''"],
+    ["stripe_payment_intent", "TEXT NOT NULL DEFAULT ''"],
+  ] as const) {
+    if (!paymentColumns.some((c) => c.name === name)) conn.exec(`ALTER TABLE payments ADD COLUMN ${name} ${type}`);
+  }
+  conn.exec("CREATE INDEX IF NOT EXISTS payments_by_stripe_session ON payments (stripe_session)");
+  // Each Stripe invoice is one payment, so a webhook sent twice can't add the days twice.
+  conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS payments_by_stripe_invoice ON payments (stripe_invoice) WHERE stripe_invoice != ''");
+
   // Question uploads keep the page images of scanned papers and photos.
   const uploadColumns = conn.prepare("PRAGMA table_info(question_uploads)").all() as Array<{ name: string }>;
   if (!uploadColumns.some((c) => c.name === "page_files")) {
@@ -441,6 +493,10 @@ function upgrade(conn: DatabaseSync) {
   const paperColumns = conn.prepare("PRAGMA table_info(papers)").all() as Array<{ name: string }>;
   if (!paperColumns.some((c) => c.name === "unlock_cost")) {
     conn.exec("ALTER TABLE papers ADD COLUMN unlock_cost INTEGER NOT NULL DEFAULT 0");
+  }
+  // Test papers have a difficulty, L1 to L3; earlier papers count as L2.
+  if (!paperColumns.some((c) => c.name === "difficulty")) {
+    conn.exec("ALTER TABLE papers ADD COLUMN difficulty INTEGER NOT NULL DEFAULT 2");
   }
 
   // Usage is counted in tokens x tier multiplier: add the column and fill it in for earlier messages.
@@ -550,6 +606,72 @@ function upgrade(conn: DatabaseSync) {
       UPDATE users SET plan_id = 'contributor' WHERE role = 'admin';
     `);
     conn.prepare("INSERT INTO settings (key, value) VALUES ('pricing_v3', '1')").run();
+  }
+
+  // Three plans (Dec 2026): Lite, Standard and Plus replace the Study, Chat and Unified
+  // plans. Everyone on a removed plan, and their waiting payments, moves to the closest one.
+  if (!conn.prepare("SELECT 1 FROM settings WHERE key = 'pricing_v4'").get()) {
+    const removed = ["basic", "pro", "max", "max5", "chat", "chatpro", "unified"];
+    const row = conn.prepare("SELECT value FROM settings WHERE key = 'plans'").get() as { value: string } | undefined;
+    if (row) {
+      const stored = JSON.parse(row.value) as Plan[];
+      const added = stored.filter((p) => !removed.includes(p.id) && !DEFAULT_PLANS.some((d) => d.id === p.id));
+      conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify([...structuredClone(DEFAULT_PLANS), ...added]));
+    }
+    const move = `CASE plan_id WHEN 'basic' THEN 'studylite' WHEN 'pro' THEN 'standard' WHEN 'chat' THEN 'standard' ELSE 'plus' END`;
+    const list = removed.map((id) => `'${id}'`).join(", ");
+    conn.exec(`
+      UPDATE users SET plan_id = ${move} WHERE plan_id IN (${list});
+      UPDATE payments SET plan_id = ${move} WHERE plan_id IN (${list}) AND status = 'waiting';
+    `);
+    const billingRow = conn.prepare("SELECT value FROM settings WHERE key = 'billing'").get() as { value: string } | undefined;
+    if (billingRow) {
+      const settings = JSON.parse(billingRow.value) as Record<string, unknown>;
+      for (const key of ["trialPlan", "chatTrialPlan"]) {
+        if (removed.includes(String(settings[key]))) settings[key] = "trial";
+      }
+      conn.prepare("UPDATE settings SET value = ? WHERE key = 'billing'").run(JSON.stringify(settings));
+    }
+    conn.prepare("INSERT INTO settings (key, value) VALUES ('pricing_v4', '1')").run();
+  }
+
+  // Peak hours count extra instead of having their own limit (Dec 2026): built-in plans
+  // get their default peak multiplier, and the old peak limit goes.
+  if (!conn.prepare("SELECT 1 FROM settings WHERE key = 'peak_rate'").get()) {
+    const row = conn.prepare("SELECT value FROM settings WHERE key = 'plans'").get() as { value: string } | undefined;
+    if (row) {
+      const plans = (JSON.parse(row.value) as Plan[]).map((plan) => {
+        const limits = { ...plan.limits } as Plan["limits"] & { peak?: number };
+        delete limits.peak;
+        const fallback = DEFAULT_PLANS.find((d) => d.id === plan.id)?.peakMultiplier ?? 1;
+        return { ...plan, limits, peakMultiplier: plan.peakMultiplier ?? fallback };
+      });
+      conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify(plans));
+    }
+    conn.prepare("INSERT INTO settings (key, value) VALUES ('peak_rate', '1')").run();
+  }
+
+  // Subscriptions (Dec 2026): Study Lite is now Light, and prices rise to cover Stripe
+  // Billing's fee on renewals. Names and prices the admin changed stay.
+  if (!conn.prepare("SELECT 1 FROM settings WHERE key = 'pricing_v5'").get()) {
+    const row = conn.prepare("SELECT value FROM settings WHERE key = 'plans'").get() as { value: string } | undefined;
+    if (row) {
+      const plans = JSON.parse(row.value) as Plan[];
+      const old: Record<string, { names: string[]; prices: string[] }> = {
+        studylite: { names: ["Study Lite", "Lite"], prices: ["S$5.50", "S$5.60"] },
+        standard: { names: ["Standard"], prices: ["S$10.50", "S$10.60"] },
+        plus: { names: ["Plus"], prices: ["S$20.50", "S$20.70"] },
+      };
+      for (const plan of plans) {
+        const was = old[plan.id];
+        const now = DEFAULT_PLANS.find((d) => d.id === plan.id);
+        if (!was || !now) continue;
+        if (was.names.includes(plan.name)) plan.name = now.name;
+        if (was.prices.includes(plan.price)) plan.price = now.price;
+      }
+      conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify(plans));
+    }
+    conn.prepare("INSERT INTO settings (key, value) VALUES ('pricing_v5', '1')").run();
   }
 }
 

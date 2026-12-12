@@ -10,6 +10,9 @@
  */
 import { DEFAULT_PROMPTS } from "./prompts";
 import type {
+  RefundOffer,
+  Subscription,
+  Difficulty,
   BankCoverage,
   BankQuestion,
   BankStatus,
@@ -211,8 +214,17 @@ export const getFamily = () => get<FamilyOverview>("/family");
 export const addChild = (input: { name: string; email: string; password: string; level: string }) =>
   call<void>("POST", "/family/children", input, true);
 export const linkChild = (code: string) => call<void>("POST", "/family/link", { code }, true);
-/** Records that the parent is paying for a plan; returns the PayNow reference to use. */
-export const requestPayment = (childId: string, planId: string) => call<Payment>("POST", "/family/payments", { childId, planId });
+/**
+ * How a plan is paid: "subscription" renews by card through Stripe; "stripe"
+ * is one period, online by PayNow or card; "paynow" is a transfer the admin confirms.
+ */
+export type PayMethod = "subscription" | "stripe" | "paynow";
+/** A payment just started; checkoutUrl is the Stripe page to send the payer to (null for a PayNow transfer). */
+export type StartedPayment = Payment & { checkoutUrl: string | null };
+
+/** Starts paying for a child's plan. */
+export const requestPayment = (childId: string, planId: string, method: PayMethod) =>
+  call<StartedPayment>("POST", "/family/payments", { childId, planId, method });
 export const cancelPayment = (id: string) => call<void>("DELETE", `/family/payments/${id}`);
 
 /* ---------- chat members: paying for themselves ---------- */
@@ -222,13 +234,30 @@ export interface MyBilling {
   payNowNumber: string;
   note: string;
   paidDays: number;
-  /** A payment the member has asked to make that an admin hasn't confirmed yet. */
+  /** Whether paying online through Stripe is set up. */
+  online: boolean;
+  /** Whether the manual PayNow transfer is offered. */
+  manualPayNow: boolean;
+  /** A PayNow transfer the member has asked to make that an admin hasn't confirmed yet. */
   waiting: Payment | null;
+  /** Recent payments and whether each can still be refunded. */
+  refunds: RefundOffer[];
+  /** The member's card subscription, if any. */
+  subscriptions: Subscription[];
 }
 
+/** Turns automatic renewal off (the plan runs to the end of the paid period) or back on. */
+export const setRenewal = (id: string, on: boolean) => call<Subscription[]>("PUT", `/subscriptions/${id}/renewal`, { on });
+/** A Stripe page to change the card a subscription uses. */
+export const cardPortalUrl = (id: string) => call<{ url: string }>("POST", `/subscriptions/${id}/card`);
+
 export const getMyBilling = () => get<MyBilling>("/billing");
-/** Records that a chat member is paying for a plan; returns the PayNow reference to use. */
-export const payForSelf = (planId: string) => call<Payment>("POST", "/billing/payments", { planId });
+/** Starts a chat member paying for their own plan. */
+export const payForSelf = (planId: string, method: PayMethod) => call<StartedPayment>("POST", "/billing/payments", { planId, method });
+/** After coming back from Stripe Checkout: confirms the payment if Stripe shows it paid. */
+/** Asks for a refund on a recent payment; returns the payer's recent payments again. */
+export const requestRefund = (id: string, reason: string) => call<RefundOffer[]>("POST", `/payments/${id}/refund`, { reason });
+export const checkPayment = (id: string) => call<{ status: string }>("POST", `/payments/${id}/check`, undefined, true);
 export const cancelOwnPayment = (id: string) => call<void>("DELETE", `/billing/payments/${id}`);
 
 /* ---------- student: account ---------- */
@@ -400,9 +429,9 @@ export function uploadQuestions(input: { files: File[]; subject: string; level: 
 
 export const listPapers = () => get<Paper[]>("/admin/papers");
 export const getPaper = (id: string) => get<PaperDetail>(`/admin/papers/${id}`);
-export const createPaper = (input: { title: string; subject: string; level: string; durationMin: number; sections: Array<Partial<PaperSection>> }) =>
+export const createPaper = (input: { title: string; subject: string; level: string; durationMin: number; difficulty: Difficulty; sections: Array<Partial<PaperSection>> }) =>
   call<PaperDetail>("POST", "/admin/papers", input);
-export const editPaper = (id: string, changes: Partial<Pick<Paper, "title" | "durationMin" | "unlockCost" | "status" | "sections">>) =>
+export const editPaper = (id: string, changes: Partial<Pick<Paper, "title" | "durationMin" | "unlockCost" | "difficulty" | "status" | "sections">>) =>
   call<PaperDetail>("PATCH", `/admin/papers/${id}`, changes);
 export const swapPaperQuestion = (id: string, questionId: string) => call<PaperDetail>("POST", `/admin/papers/${id}/swap`, { questionId });
 export const fillPaperWithAI = (id: string) => call<PaperDetail>("POST", `/admin/papers/${id}/fill-ai`);
@@ -425,7 +454,10 @@ export const updateStudent = (id: string, changes: Partial<Pick<Student, "planId
 
 export const listParents = () => get<ParentAccount[]>("/admin/parents");
 
-export const listAdminPayments = () => get<{ waiting: Payment[]; recent: Payment[] }>("/admin/payments");
+export const listAdminPayments = () => get<{ waiting: Payment[]; recent: Payment[]; refunds: Payment[] }>("/admin/payments");
+/** "refund": through Stripe; "manual": the admin paid it back themselves; "decline": turned down. */
+export const decideRefund = (id: string, action: "refund" | "manual" | "decline", note = "") =>
+  call<unknown>("POST", `/admin/payments/${id}/refund`, { action, note });
 export const confirmPayment = (id: string) => call<void>("POST", `/admin/payments/${id}/confirm`);
 export const rejectPayment = (id: string) => call<void>("POST", `/admin/payments/${id}/reject`);
 export const getBillingSettings = () => get<BillingSettings>("/admin/billing");

@@ -11,7 +11,8 @@
  * parents aren't billed.
  */
 import { randomInt } from "node:crypto";
-import type { AccessInfo, BillingSettings, Payment, PaymentStatus, Plan, PlanId } from "@/lib/types";
+import type { AccessInfo, BillingSettings, Payment, PaymentRefund, PaymentStatus, Plan, PlanId } from "@/lib/types";
+import { sgd } from "@/lib/refunds";
 import { CONTRIBUTOR_PLAN } from "@/lib/products";
 import { HttpError, type UserRow } from "./auth";
 import { db, getSetting } from "./db";
@@ -27,6 +28,7 @@ export const DEFAULT_BILLING: BillingSettings = {
   payNowName: "",
   payNowNumber: "",
   note: "We confirm payments within one working day.",
+  manualPayNow: true,
 };
 
 export function billing(): BillingSettings {
@@ -131,9 +133,24 @@ export interface PaymentRow {
   /** The promo code taken off this payment, or "". */
   promo_code_id: string;
   status: PaymentStatus;
+  method: string;
+  stripe_session: string;
+  amount_cents: number;
   created_at: number;
   decided_at: number | null;
   decided_by: string;
+  refund_status: string;
+  refund_cents: number;
+  refund_used_percent: number;
+  refund_reason: string;
+  refund_note: string;
+  refund_requested_at: number | null;
+  refund_decided_at: number | null;
+  /** "once" or "subscription". */
+  kind: string;
+  stripe_subscription: string;
+  stripe_invoice: string;
+  stripe_payment_intent: string;
 }
 
 const PAYMENT_SELECT = `
@@ -143,6 +160,17 @@ const PAYMENT_SELECT = `
   LEFT JOIN users par ON par.id = p.parent_id`;
 
 type JoinedPayment = PaymentRow & { child_name: string | null; parent_name: string | null; parent_email: string | null };
+
+/** Names of plans that were replaced (Dec 2026), for payments made on them. */
+const RETIRED_PLANS: Record<string, string> = {
+  basic: "Study Basic",
+  pro: "Study Pro",
+  max: "Study Max",
+  max5: "Max (x5)",
+  chat: "Chat",
+  chatpro: "Chat Pro",
+  unified: "Unified",
+};
 
 function toPayment(row: JoinedPayment): Payment {
   const plan = getSetting<Plan[]>("plans").find((p) => p.id === row.plan_id);
@@ -155,11 +183,24 @@ function toPayment(row: JoinedPayment): Payment {
     parentName: row.parent_id === row.child_id ? "themselves" : (row.parent_name ?? "Removed parent"),
     parentEmail: row.parent_email ?? "",
     planId: row.plan_id,
-    planName: plan?.name ?? row.plan_id,
+    planName: plan?.name ?? RETIRED_PLANS[row.plan_id] ?? row.plan_id,
     amount: row.amount,
     status: row.status,
+    method: row.method === "stripe" ? "stripe" : "paynow",
+    subscription: row.kind === "subscription",
     createdOn: formatDateTime(row.created_at),
     decidedOn: row.decided_at ? formatDate(row.decided_at) : null,
+    refund: row.refund_status
+      ? {
+          status: row.refund_status as PaymentRefund["status"],
+          amount: sgd(row.refund_cents),
+          usedPercent: row.refund_used_percent,
+          reason: row.refund_reason,
+          note: row.refund_note,
+          requestedOn: row.refund_requested_at ? formatDateTime(row.refund_requested_at) : null,
+          decidedOn: row.refund_decided_at ? formatDate(row.refund_decided_at) : null,
+        }
+      : null,
   };
 }
 

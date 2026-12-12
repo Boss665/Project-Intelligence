@@ -3,8 +3,9 @@
  * the access, tier and limit checks (see ./limits.ts), the system prompt, the call to the
  * gateway (or a provider), and the usage record.
  */
-import { MAX_SYLLABUS_PROMPT_CHARS, comingSoonTiers } from "@/lib/config";
-import { multiplierOf } from "@/lib/limits";
+import { DEFAULT_REPLY_TOKENS, MAX_SYLLABUS_PROMPT_CHARS, comingSoonTiers } from "@/lib/config";
+import { PEAK_HOURS, multiplierOf, peakMultiplierOf } from "@/lib/limits";
+import { replyCost } from "@/lib/pricing";
 import { CONTRIBUTOR_PLAN, planIncludes, productName, productOfMode } from "@/lib/products";
 import { buildSystemPrompt, levelBlockFor, stageBlockFor } from "@/lib/prompts";
 import type { ChatMessage, Effort, Mode, Plan, PromptBlock, SpendSettings, Tier, TierId, TierSettings } from "@/lib/types";
@@ -13,13 +14,13 @@ import { checkAccess } from "./billing";
 import { decrypt } from "./crypto";
 import { db, getSetting, type StoredGateway } from "./db";
 import { checkLimits } from "./limits";
-import { startOf } from "./time";
+import { isPeakHour, startOf } from "./time";
 
 export function planOf(user: UserRow): Plan {
   const plans = getSetting<Plan[]>("plans");
   // Admins are always on Contributor, with every tier and tool, so they can test before students do.
   const id = user.role === "admin" ? CONTRIBUTOR_PLAN : user.plan_id;
-  const plan = plans.find((p) => p.id === id) ?? plans.find((p) => p.id === "basic") ?? plans[0];
+  const plan = plans.find((p) => p.id === id) ?? plans.find((p) => p.id === "studylite") ?? plans[0];
   return user.role === "admin" ? { ...plan, tiers: ["lite", "standard", "pro"], tutoring: true } : plan;
 }
 
@@ -78,6 +79,43 @@ interface Completion {
   tokensOut: number;
 }
 
+/** Token counts as gateways report them: OpenAI-style, Anthropic-style or DeepSeek-style. */
+export interface ReportedUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+  prompt_cache_hit_tokens?: number;
+  prompt_cache_miss_tokens?: number;
+}
+
+/**
+ * Every token counts: input (cached or not) and output. OpenAI-style and
+ * DeepSeek-style prompt_tokens already include cached tokens; Anthropic-style
+ * input_tokens leave out cache reads and writes, so they are added. If a
+ * provider's total is higher still (usually reasoning left out of the
+ * completion count), the difference counts as output.
+ */
+export function countTokens(usage: ReportedUsage | undefined) {
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+  if (!usage) return { tokensIn: 0, tokensOut: 0 };
+  const tokensOut = n(usage.completion_tokens) || n(usage.output_tokens);
+  let tokensIn: number;
+  if (usage.prompt_tokens !== undefined) {
+    const cached = n(usage.prompt_tokens_details?.cached_tokens) || n(usage.prompt_cache_hit_tokens);
+    const parts = cached + n(usage.prompt_cache_miss_tokens);
+    // Some gateways report prompt_tokens without the cached part.
+    tokensIn = n(usage.prompt_tokens) >= parts ? n(usage.prompt_tokens) : n(usage.prompt_tokens) + cached;
+  } else {
+    tokensIn = n(usage.input_tokens) + n(usage.cache_read_input_tokens) + n(usage.cache_creation_input_tokens);
+  }
+  return { tokensIn, tokensOut: tokensOut + Math.max(0, n(usage.total_tokens) - tokensIn - tokensOut) };
+}
+
 async function complete(endpoint: Endpoint, model: string, messages: WireMessage[], maxTokens?: number): Promise<Completion> {
   const response = await fetch(`${endpoint.baseUrl}/chat/completions`, {
     method: "POST",
@@ -91,12 +129,12 @@ async function complete(endpoint: Endpoint, model: string, messages: WireMessage
   }
   const data = (await response.json()) as {
     choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
-    usage?: { prompt_tokens?: number; completion_tokens?: number };
+    usage?: ReportedUsage;
   };
   const content = data.choices?.[0]?.message?.content;
   const text = (Array.isArray(content) ? content.map((part) => part.text ?? "").join("") : (content ?? "")).trim();
   if (!text) throw new Error("Empty reply");
-  return { text, tokensIn: data.usage?.prompt_tokens ?? 0, tokensOut: data.usage?.completion_tokens ?? 0 };
+  return { text, ...countTokens(data.usage) };
 }
 
 /** A quick check that an address and key work, for the admin "Test" buttons. */
@@ -286,7 +324,8 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
     ...recentMessages(input.messages),
   ];
   const messages = images ? withImages(plain, images) : plain;
-  const maxTokens = input.maxReplyTokens ?? Number.parseInt(tier.maxReplyTokens, 10);
+  const tierTokens = Number.parseInt(tier.maxReplyTokens, 10);
+  const maxTokens = input.maxReplyTokens ?? (tierTokens > 0 ? tierTokens : DEFAULT_REPLY_TOKENS[tier.id]);
   const record = db().prepare(
     "INSERT INTO usage (user_id, mode, tier, model, provider, tokens_in, tokens_out, cost, units, ok, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
@@ -294,15 +333,17 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
 
   for (const endpoint of chain) {
     try {
-      const reply = await complete(endpoint, model, messages, maxTokens > 0 ? maxTokens : undefined);
-      const cost =
-        (reply.tokensIn * (Number(tier.inputPricePerM) || 0) + reply.tokensOut * (Number(tier.outputPricePerM) || 0)) / 1_000_000;
+      const reply = await complete(endpoint, model, messages, maxTokens);
+      const cost = replyCost(tier, getSetting<TierSettings>("tiers"), reply.tokensIn, reply.tokensOut);
       // Some providers don't report tokens; estimate about 4 characters a token so usage still counts.
       const tokens =
         reply.tokensIn + reply.tokensOut ||
         Math.ceil(messages.reduce((n, m) => n + tokenEstimate(m), 0) + reply.text.length / 4);
-      const units = tokens * multiplier;
-      record.run(user.id, input.mode, tier.id, model, endpoint.name, reply.tokensIn, reply.tokensOut, cost, units, 1, Date.now());
+      // Weekday evenings count extra on plans with a peak multiplier.
+      const now = Date.now();
+      const peak = isPeakHour(now, PEAK_HOURS) ? peakMultiplierOf(planOf(user)) : 1;
+      const units = tokens * multiplier * peak;
+      record.run(user.id, input.mode, tier.id, model, endpoint.name, reply.tokensIn, reply.tokensOut, cost, units, 1, now);
       return reply.text;
     } catch (error) {
       console.error(`[ai] ${endpoint.name} failed:`, error instanceof Error ? error.message : error);

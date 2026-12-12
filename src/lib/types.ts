@@ -7,8 +7,8 @@ import type { ShopItem } from "./shop";
 
 export type TierId = "lite" | "standard" | "pro";
 /**
- * The app ships with "trial" (the free trial; nobody buys it), "basic",
- * "pro", "max" and "max5" (Max x5). The admin can add more on Plans & limits.
+ * The app ships with "trial" (the free trial; nobody buys it), "studylite",
+ * "standard", "plus" and "contributor" (not sold). The admin can add more on Plans & limits.
  */
 export type PlanId = string;
 /** The Nightfall products a plan can cover: Study (app.) and Chat (chat.). */
@@ -36,6 +36,8 @@ export interface Tier {
   maxReplyTokens: string;
   inputPricePerM: string;
   outputPricePerM: string;
+  /** With credit pricing: the provider's multiplier for this tier's model, e.g. "0.5". */
+  creditMultiplier?: string;
   /** How much each token on this tier counts against plan limits, e.g. "2" for Standard. */
   usageMultiplier: string;
 }
@@ -48,6 +50,10 @@ export interface TierSettings {
    * It must accept images. Empty: the Pro tier's model.
    */
   visionModelId?: string;
+  /** How the provider charges: input/output prices per tier ("split", the default) or credits x a model multiplier. */
+  pricing?: "split" | "credits";
+  /** With credit pricing: the price of 1M tokens at 1x, in the cost currency. Empty: DEFAULT_CREDIT_PRICE_PER_M. */
+  creditPricePerM?: string;
 }
 
 export interface Plan {
@@ -62,6 +68,12 @@ export interface Plan {
   tiers: TierId[];
   /** Whether the plan includes the Tutoring tool. */
   tutoring: boolean;
+  /** Whether the plan includes question-bank practice (drills). Missing on older saved plans: yes. */
+  practice?: boolean;
+  /** Whether the plan includes every test paper; false means L1 (easiest) papers only. Missing: every paper. */
+  allPapers?: boolean;
+  /** Usage counts this many times over during peak hours (PEAK_HOURS); 1 or missing: no peak rate. */
+  peakMultiplier?: number;
   /** Most saved Chat conversations at once. Missing on older saved plans: DEFAULT_OPEN_CHATS then. */
   openChats?: number;
   /** Which products the plan covers. Missing on older saved plans: both. */
@@ -125,7 +137,7 @@ export interface AccessInfo {
 
 export type PaymentStatus = "waiting" | "confirmed" | "rejected" | "cancelled";
 
-/** A parent's payment for one child's plan, paid by PayNow and confirmed by an admin. */
+/** A parent's payment for one child's plan: online through Stripe, or a PayNow transfer an admin confirms. */
 export interface Payment {
   id: string;
   /** Short code the parent puts in the PayNow reference, e.g. "NS-7KQ2MX". */
@@ -139,8 +151,57 @@ export interface Payment {
   /** e.g. "S$5", copied from the plan's price when the parent asked. */
   amount: string;
   status: PaymentStatus;
+  /** "stripe": paid online and confirmed automatically; "paynow": a transfer the admin confirms. */
+  method: "stripe" | "paynow";
+  /** Part of a card subscription (its first payment or a renewal). */
+  subscription: boolean;
   createdOn: string;
   decidedOn: string | null;
+  /** A refund asked for on this payment, if any. */
+  refund: PaymentRefund | null;
+}
+
+/** A refund on a payment (see src/lib/refunds.ts for the policy). */
+export interface PaymentRefund {
+  status: "requested" | "processing" | "refunded" | "declined";
+  /** What comes back, after the administrative fee, e.g. "S$8.50". */
+  amount: string;
+  /** Share of the plan's usage used when it was asked for. */
+  usedPercent: number;
+  reason: string;
+  /** The admin's note, e.g. why it was declined. */
+  note: string;
+  requestedOn: string | null;
+  decidedOn: string | null;
+}
+
+/** A card subscription that renews a plan automatically, on the payer's Family or Plans page. */
+export interface Subscription {
+  id: string;
+  childId: string;
+  childName: string;
+  planName: string;
+  /** What each renewal charges, e.g. "S$11". */
+  amount: string;
+  /** "card-problem": the last renewal failed and Stripe is retrying the card. */
+  status: "active" | "card-problem";
+  /** False once renewal is turned off: it ends on periodEnd. */
+  renews: boolean;
+  /** When the paid period ends (and the next renewal is charged, if it renews). */
+  periodEnd: string;
+}
+
+/** A recent payment on the payer's Family or Plans page, and whether it can be refunded. */
+export interface RefundOffer {
+  payment: Payment;
+  eligible: boolean;
+  /** Why it can't be refunded; empty when it can. */
+  reason: string;
+  /** What would come back (or did), after the administrative fee. */
+  amount: string;
+  usedPercent: number;
+  /** When the refund window closes, epoch ms. */
+  closesAt: number;
 }
 
 /** One child on the parent's Family page. */
@@ -171,11 +232,19 @@ export interface BillingSettings {
   payNowNumber: string;
   /** Extra line shown to parents, e.g. "We confirm payments within a day." */
   note: string;
+  /** Whether the manual PayNow transfer (confirmed by an admin) is offered. Online payment is on whenever Stripe is set up. */
+  manualPayNow: boolean;
 }
 
 export interface FamilyOverview {
   children: FamilyChild[];
   billing: BillingSettings;
+  /** Whether paying online through Stripe is set up. */
+  online: boolean;
+  /** Recent payments and whether each can still be refunded. */
+  refunds: RefundOffer[];
+  /** Card subscriptions that renew children's plans. */
+  subscriptions: Subscription[];
 }
 
 /** Course within a stage: Standard/Foundation in Primary (P5–P6), G1–G3 in Secondary. Empty if not set. */
@@ -416,6 +485,8 @@ export interface StudentPaper {
   unlockCost: number;
   /** True until the student unlocks a paper that costs points. */
   locked: boolean;
+  /** How hard the paper is overall: L1 (easiest) to L3. */
+  difficulty: Difficulty;
 }
 
 /* ---------- Points, shop and games ---------- */
@@ -568,6 +639,8 @@ export interface Paper {
   durationMin: number;
   /** Points a student spends to unlock it; 0 means free. */
   unlockCost: number;
+  /** How hard the paper is overall: L1 (easiest) to L3. Plans without every paper get L1 only. */
+  difficulty: Difficulty;
   status: PaperStatus;
   sections: PaperSection[];
   shortfalls: Shortfall[];

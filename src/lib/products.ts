@@ -5,7 +5,7 @@
 import type { Mode, Plan, Product } from "./types";
 
 /** The plans the app ships with: they can be changed but not removed. */
-export const BUILT_IN_PLANS = ["trial", "basic", "pro", "max", "chat", "chatpro", "unified", "contributor"];
+export const BUILT_IN_PLANS = ["trial", "studylite", "standard", "plus", "contributor"];
 
 /**
  * The admin's plan, which the admin can also give testers. It isn't sold, and

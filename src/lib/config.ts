@@ -148,3 +148,10 @@ export function paymentsOpen() {
 export function signupOpen() {
   return !testLaunch();
 }
+
+/**
+ * Longest reply, in tokens, when the admin leaves a tier's "Longest reply"
+ * blank. Always sent, because many providers otherwise cut replies off at a
+ * small default of their own.
+ */
+export const DEFAULT_REPLY_TOKENS: Record<"lite" | "standard" | "pro", number> = { lite: 2000, standard: 4000, pro: 8000 };

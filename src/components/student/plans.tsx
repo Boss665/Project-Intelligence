@@ -1,13 +1,15 @@
 "use client";
 
 import { Check } from "lucide-react";
-import { useState, type FormEvent } from "react";
-import useSWR from "swr";
+import { PolicyLinks } from "@/components/billing/policy-links";
+import { useEffect, useState, type FormEvent } from "react";
+import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, StatusNote, Tag } from "@/components/ui/core";
 import { Input } from "@/components/ui/form";
 import { accessLabel } from "@/lib/access";
-import { applyPromoCode, getMe, getPlans, getTierSettings, keys } from "@/lib/api";
+import { applyPromoCode, checkPayment, getMe, getPlans, getTierSettings, keys } from "@/lib/api";
 import { ACCESS_EMAIL, CHAT_NAME, comingSoonTiers, paymentsOpen, signupOpen } from "@/lib/config";
+import { PEAK_HOURS, peakMultiplierOf } from "@/lib/limits";
 import { planIncludes } from "@/lib/products";
 import { cn } from "@/lib/cn";
 import type { CurrentUser, Plan, PromoResult } from "@/lib/types";
@@ -33,7 +35,53 @@ export function PaymentsClosedNote() {
   );
 }
 
-/** "3x the usage of Basic", compared on the weekly limit with the plan before it. */
+/**
+ * Shown when someone comes back from Stripe Checkout (?paid= or ?cancelled=
+ * in the address). Asks the server to check the payment with Stripe, so the
+ * time is added without waiting for the webhook, then refreshes `refresh`.
+ */
+export function PaymentReturnNote({ refresh }: { refresh: string[] }) {
+  const { mutate } = useSWRConfig();
+  const [state, setState] = useState<"none" | "checking" | "paid" | "pending" | "cancelled" | "failed">("none");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const paid = params.get("paid");
+    const cancelled = params.get("cancelled");
+    if (!paid && !cancelled) return;
+    // Take the id out of the address, so a reload doesn't show the note again.
+    window.history.replaceState(null, "", window.location.pathname);
+    void (async () => {
+      if (!paid) return setState("cancelled");
+      setState("checking");
+      try {
+        const { status } = await checkPayment(paid);
+        setState(status === "confirmed" ? "paid" : "pending");
+      } catch {
+        setState("failed");
+      }
+      refresh.forEach((key) => void mutate(key));
+    })();
+    // Runs once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (state === "none") return null;
+  const text = {
+    checking: ["Checking your payment…", "One moment while we confirm it with Stripe."],
+    paid: ["Payment received. Thank you!", "The time has been added to the plan."],
+    pending: ["Payment not confirmed yet", "If you paid, it can take a minute. Refresh this page shortly; nothing more to do."],
+    cancelled: ["Payment cancelled", "Nothing was charged. Choose a plan again whenever you're ready."],
+    failed: ["Couldn't check the payment", "If you paid, it will still be added shortly. Refresh this page in a minute."],
+  }[state];
+  return (
+    <Card className={cn(state === "paid" ? "border-accent/40" : "border-line")}>
+      <CardTitle description={text[1]}>{text[0]}</CardTitle>
+    </Card>
+  );
+}
+
+/** "3x the usage of Light", compared on the weekly limit with the cheapest plan. */
 export function usageLine(plan: Plan, previous?: Plan) {
   const mine = plan.limits.weekly;
   const theirs = previous?.limits.weekly ?? 0;
@@ -41,6 +89,15 @@ export function usageLine(plan: Plan, previous?: Plan) {
   if (!previous || !theirs) return "Usage limits that reset every 5 hours, daily and weekly";
   const ratio = Math.round((mine / theirs) * 10) / 10;
   return ratio === 1 ? `Same usage as ${previous.name}` : `${ratio}x the usage of ${previous.name}`;
+}
+
+/** What a plan includes of Practice, and whether peak hours count extra. */
+export function studyLines(plan: Plan) {
+  return [
+    plan.practice === false ? "No topic drills" : "Topic drills from the question bank",
+    plan.allPapers === false ? "L1 test papers" : "Every test paper, L1 to L3",
+    peakMultiplierOf(plan) > 1 ? `Usage counts ${peakMultiplierOf(plan)}x on ${PEAK_HOURS.label}` : "No peak-hour rates",
+  ];
 }
 
 export function PlansScreen() {
@@ -67,9 +124,10 @@ export function PlansScreen() {
             const current = plan.id === me?.planId;
             const features = [
               tierLine(plan, tierName),
-              usageLine(plan, paid[i - 1]),
+              usageLine(plan, i > 0 ? paid[0] : undefined),
               "Study, Worksheets and Syllabus",
               plan.tutoring === false ? "No Tutoring" : "Step-by-step Tutoring",
+              ...studyLines(plan),
               ...(planIncludes(plan, "chat") ? [`${CHAT_NAME} included`] : []),
             ];
             return (
@@ -99,6 +157,7 @@ export function PlansScreen() {
       )}
 
       <PromoCard />
+      <PolicyLinks />
     </Page>
   );
 }

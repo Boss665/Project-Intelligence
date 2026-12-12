@@ -17,8 +17,9 @@ import {
   StatusNote,
   Tag,
 } from "@/components/ui/core";
-import { Field, Input, Select } from "@/components/ui/form";
-import { confirmPayment, getBillingSettings, getPlans, keys, listAdminPayments, rejectPayment, saveBillingSettings } from "@/lib/api";
+import { Field, Input, Select, SwitchRow } from "@/components/ui/form";
+import { confirmPayment, decideRefund, getBillingSettings, getPlans, keys, listAdminPayments, rejectPayment, saveBillingSettings } from "@/lib/api";
+import { REFUND_POLICY, sgd } from "@/lib/refunds";
 import type { BillingSettings, Payment, Plan } from "@/lib/types";
 
 const STATUS_TAG: Record<Payment["status"], { label: string; tone: "good" | "warn" | "neutral" | "info" }> = {
@@ -51,7 +52,7 @@ export function PaymentsScreen() {
     <Page wide>
       <PageHeader eyebrow="Admin"
         title="Payments"
-        description="Parents (for a child on Study) and chat members (for themselves, on the Chat site) pay by PayNow with a reference code. Check it arrived in your bank app, then confirm it here to add the paid time."
+        description="Parents (for a child on Study) and chat members (for themselves, on the Chat site) pay online through Stripe, by PayNow or card, and the time is added automatically. If the PayNow transfer is on, they can also transfer with a reference code: check it arrived in your bank app, then confirm it here."
       />
 
       <Section title="Waiting to confirm" count={data?.waiting.length}>
@@ -85,6 +86,56 @@ export function PaymentsScreen() {
         )}
       </Section>
 
+      <Section title="Refund requests" count={data?.refunds.length}>
+        {data && data.refunds.length === 0 && (
+          <EmptyState>
+            No refund requests. Payers can ask within {REFUND_POLICY.windowHours} hours of paying, if they&apos;ve used {REFUND_POLICY.maxUsagePercent}% or
+            less of the plan; {sgd(REFUND_POLICY.feeCents)} is kept.
+          </EmptyState>
+        )}
+        {data && data.refunds.length > 0 && (
+          <List>
+            {data.refunds.map((p) => (
+              <ListRow
+                key={p.id}
+                title={
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono">{p.reference}</span>
+                    <span>
+                      {p.refund?.amount} back of {p.amount} · {p.planName}
+                    </span>
+                  </span>
+                }
+                meta={`For ${p.childName} · from ${p.parentName}${p.parentEmail ? ` (${p.parentEmail})` : ""} · ${p.refund?.usedPercent}% used · asked ${p.refund?.requestedOn ?? ""}${p.refund?.reason ? ` · "${p.refund.reason}"` : ""}`}
+              >
+                <Tag>{p.method === "stripe" ? "Stripe" : "Transfer"}</Tag>
+                {p.refund?.status === "processing" ? (
+                  <Tag tone="info">Refunding…</Tag>
+                ) : (
+                  <>
+                    {p.method === "stripe" && (
+                      <Button variant="primary" disabled={busyId === p.id} onClick={() => decide(p.id, (id) => decideRefund(id, "refund").then(() => undefined))}>
+                        Refund {p.refund?.amount} via Stripe
+                      </Button>
+                    )}
+                    <Button
+                      variant={p.method === "stripe" ? "ghost" : "primary"}
+                      disabled={busyId === p.id}
+                      onClick={() => decide(p.id, (id) => decideRefund(id, "manual").then(() => undefined))}
+                    >
+                      {p.method === "stripe" ? "I paid it back myself" : `Paid back ${p.refund?.amount} by PayNow`}
+                    </Button>
+                    <Button disabled={busyId === p.id} onClick={() => decide(p.id, (id) => decideRefund(id, "decline").then(() => undefined))}>
+                      Decline
+                    </Button>
+                  </>
+                )}
+              </ListRow>
+            ))}
+          </List>
+        )}
+      </Section>
+
       {settings && plans && <BillingCard key={JSON.stringify(settings)} saved={settings} plans={plans} />}
 
       <Section title="Last 90 days" count={data?.recent.length}>
@@ -104,7 +155,10 @@ export function PaymentsScreen() {
                 }
                 meta={`For ${p.childName} · from ${p.parentName} · asked ${p.createdOn}${p.decidedOn ? ` · decided ${p.decidedOn}` : ""}`}
               >
+                <Tag>{p.subscription ? "Subscription" : p.method === "stripe" ? "Stripe" : "Transfer"}</Tag>
                 <Tag tone={STATUS_TAG[p.status].tone}>{STATUS_TAG[p.status].label}</Tag>
+                {p.refund?.status === "refunded" && <Tag tone="warn">Refunded {p.refund.amount}</Tag>}
+                {p.refund?.status === "declined" && <Tag>Refund declined</Tag>}
               </ListRow>
             ))}
           </List>
@@ -139,9 +193,15 @@ function BillingCard({ saved, plans }: { saved: BillingSettings; plans: Plan[] }
 
   return (
     <Card>
-      <CardTitle description="Parents (on Study) and chat members (on the Chat site) see the PayNow details when they choose a plan. Trial changes apply to people approved from now on.">
-        PayNow and free trial
+      <CardTitle description="Online payment through Stripe is on whenever STRIPE_SECRET_KEY is set on the server (see DEPLOY.md). The PayNow transfer below is the manual fallback you confirm yourself. Trial changes apply to people approved from now on.">
+        PayNow transfer and free trial
       </CardTitle>
+      <SwitchRow
+        title="Offer the PayNow transfer"
+        description="People can pay by PayNow transfer with a reference code, and you confirm it above. Turn off to take online payments only."
+        checked={form.manualPayNow}
+        onChange={(on) => set("manualPayNow", on)}
+      />
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="PayNow UEN or mobile number">
           <Input value={form.payNowNumber} maxLength={40} placeholder="e.g. 9123 4567" onChange={(e) => set("payNowNumber", e.target.value)} />
