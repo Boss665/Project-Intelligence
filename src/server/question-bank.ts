@@ -13,7 +13,7 @@ import { MAX_QUESTIONS_PER_UPLOAD, MAX_SCAN_PAGES, QUESTION_FILE_TYPES, QUESTION
 import { primaryTopics } from "@/lib/syllabus-primary";
 import type { BankCoverage, BankQuestion, BankSource, BankStatus, Difficulty, QuestionType, QuestionUpload } from "@/lib/types";
 import { cleanQuestion } from "@/lib/worksheet";
-import { generate, parseJsonReply } from "./ai";
+import { generate, generatePrivately, parseJsonReply, privateWriter } from "./ai";
 import { HttpError, type UserRow } from "./auth";
 import { newId } from "./crypto";
 import { db, FILES_DIR } from "./db";
@@ -458,19 +458,60 @@ const TYPE_LINE: Record<QuestionType | "any", string> = {
   open: "Every question is open: answered in sentences.",
 };
 
+/** How many bank questions the AI is shown as models when it writes new ones. */
+const EXAMPLES = 4;
+
 /**
- * Asks the AI for new questions, with answers, and adds them to the bank as
- * live AI-written questions (the admin can still edit or remove them).
- * Used when a drill or paper needs more questions than the bank has.
+ * Live questions to model new ones on: on the same topics, nearest the
+ * difficulty wanted, and ones the admin uploaded or typed in before ones
+ * the AI wrote.
+ */
+export function bankExamples(want: { subject: string; level: string; topics: string[]; difficulty?: Difficulty; type?: QuestionType | "any" }, limit = EXAMPLES) {
+  return liveCandidates({ subject: want.subject, level: want.level, topics: want.topics, type: want.type })
+    .sort(
+      (a, b) =>
+        Number(a.source === "ai") - Number(b.source === "ai") ||
+        (want.difficulty ? Math.abs(a.difficulty - want.difficulty) - Math.abs(b.difficulty - want.difficulty) : 0)
+    )
+    .slice(0, limit);
+}
+
+const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/**
+ * Asks the AI for new questions, with answers, and adds them to the bank.
+ *
+ * With the admin's private question writer set up, it writes them, and
+ * nothing goes to the shared AI: it is shown a few of the bank's questions
+ * on the topic and writes new ones that test the same skills in the same
+ * style, with different numbers and situations. Without one, the shared AI
+ * writes them from the topic alone, and no bank question is sent to it.
+ *
+ * Used when a drill or paper needs more questions than the bank has (added
+ * live; the admin can still edit or remove them, and students can report
+ * them), and by the admin's "Generate" (added for review).
  */
 export async function writeQuestionsWithAI(
   user: UserRow,
-  want: { subject: string; level: string; topics: string[]; count: number; difficulty?: Difficulty; type?: QuestionType | "any" }
+  want: { subject: string; level: string; topics: string[]; count: number; difficulty?: Difficulty; type?: QuestionType | "any"; status?: BankStatus }
 ): Promise<BankQuestion[]> {
   const count = Math.max(1, Math.min(20, want.count));
   const topics = want.topics.filter(Boolean);
   const levelWord = { 1: "easy", 2: "medium", 3: "hard" } as const;
-  const reply = await generate(user, {
+  const privately = privateWriter() !== null;
+  const examples = privately && topics.length ? bankExamples({ ...want, topics }) : [];
+  const shown = examples.map((q) => ({
+    topic: q.topic,
+    difficulty: q.difficulty,
+    type: q.type,
+    text: q.text,
+    ...(q.options ? { options: q.options } : {}),
+    ...(q.parts ? { parts: q.parts } : {}),
+    marks: q.marks,
+    answer: q.answer,
+    ...(q.explanation ? { explanation: q.explanation } : {}),
+  }));
+  const reply = await (privately ? generatePrivately : generate)(user, {
     mode: "worksheets",
     subject: want.subject,
     level: want.level,
@@ -478,17 +519,38 @@ export async function writeQuestionsWithAI(
     instructions:
       `OUTPUT FORMAT\nWrite exactly ${count} new practice questions. ${TYPE_LINE[want.type ?? "any"]} ` +
       (want.difficulty ? `Make every question ${levelWord[want.difficulty]} for this level. ` : "Mix easy, medium and hard. ") +
+      (shown.length
+        ? "The message has example questions from the school's question bank. Write new questions that test the same skills, in the same style, wording and standard, " +
+          "but with different numbers, names, objects and situations. Don't copy an example or only change one number, and vary the new questions from each other. "
+        : "") +
+      "Work out every answer step by step before you write it, and check it against the question: the numbers, units and option must match exactly. " +
+      "Only use information the question gives.\n" +
       "Question types: mcq = four options, exactly one correct; short = a one-line answer; structured = working or several parts; open = answered in sentences.\n" +
       'Reply with only JSON, no other text: {"questions": [{"topic": "one of the topics given", "difficulty": 1, "type": "mcq", "text": "...", ' +
       '"options": ["mcq only"], "parts": ["structured only"], "marks": 2, "answer": "the correct answer with its unit; for mcq the correct option text; for written answers the marking points", ' +
       '"explanation": "one or two lines on how to get the answer"}]}. difficulty is 1 easy, 2 medium or 3 hard. ' +
       "Don't number the questions, options or parts. Describe any diagram in words inside the question.",
-    messages: [{ role: "user", text: `Subject: ${want.subject}\nLevel: ${want.level}\nTopics: ${topics.join("; ") || "any topic in the syllabus"}` }],
+    messages: [
+      {
+        role: "user",
+        text:
+          `Subject: ${want.subject}\nLevel: ${want.level}\nTopics: ${topics.join("; ") || "any topic in the syllabus"}` +
+          (shown.length ? `\n\nExample questions from the bank (don't copy them):\n${JSON.stringify(shown)}` : ""),
+      },
+    ],
   });
   const parsed = parseJsonReply<{ questions?: unknown }>(reply);
+  const seen = new Set(examples.map((q) => squash(q.text)));
   const drafts = (Array.isArray(parsed.questions) ? parsed.questions : [])
     .map((raw) => cleanDraft(raw, topics[0] ?? ""))
     .filter((d): d is QuestionDraft => typeof d !== "string")
+    // A copy of an example, or of another new question, is dropped.
+    .filter((d) => {
+      const key = squash(d.text);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
     .map((d) => ({
       ...d,
       // Keep the topic names the bank already uses, so mastery groups them together.
@@ -497,8 +559,18 @@ export async function writeQuestionsWithAI(
     }))
     .slice(0, count);
   if (drafts.length === 0) throw new HttpError(502, "The AI didn't return any questions. Please try again.");
-  const ids = insertQuestions(drafts, { subject: want.subject, level: want.level, source: "ai", status: "live" });
+  const ids = insertQuestions(drafts, { subject: want.subject, level: want.level, source: "ai", status: want.status ?? "live" });
   return ids.map((id) => getQuestion(id)!);
+}
+
+/** The admin's "Generate": new questions modelled on the bank's, waiting in review. */
+export async function generateForReview(user: UserRow, want: { subject: string; level: string; topic: string; count: number; difficulty?: Difficulty; type?: QuestionType | "any" }) {
+  if (!want.subject || !want.level) throw new HttpError(400, "Pick the subject and level first.");
+  if (!want.topic) throw new HttpError(400, "Type or pick a topic.");
+  if (!privateWriter()) throw new HttpError(400, "Set up your private question writer first, so the bank's questions stay on your own machine.");
+  const modelledOn = bankExamples({ ...want, topics: [want.topic] }).length;
+  const written = await writeQuestionsWithAI(user, { ...want, topics: [want.topic], status: "review" });
+  return { added: written.length, modelledOn };
 }
 
 /** Live questions matching a filter, least used first, then in random order. */

@@ -172,6 +172,21 @@ CREATE TABLE IF NOT EXISTS questions (
 );
 CREATE INDEX IF NOT EXISTS questions_by_topic ON questions (subject, level, topic, difficulty, status);
 CREATE INDEX IF NOT EXISTS questions_by_upload ON questions (upload_id);
+CREATE TABLE IF NOT EXISTS question_reports (
+  id TEXT PRIMARY KEY,
+  question_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open',
+  pulled INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  resolved_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS reports_by_question ON question_reports (question_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS reports_one_open ON question_reports (question_id, user_id) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS reports_by_user ON question_reports (user_id, created_at);
 CREATE TABLE IF NOT EXISTS papers (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
@@ -349,11 +364,24 @@ export interface StoredGateway {
   autoFailover: boolean;
 }
 
+/**
+ * The admin's own model for writing bank questions: an OpenAI-compatible
+ * address on their computer or a GPU they rent. Bank questions are only
+ * ever sent here, never to the shared gateway or providers.
+ */
+export interface StoredWriter {
+  url: string;
+  keyEnc: string | null;
+  keyLast4: string | null;
+  model: string;
+}
+
 const DEFAULTS: Record<string, unknown> = {
   tiers: DEFAULT_TIERS,
   plans: DEFAULT_PLANS,
   spend: DEFAULT_SPEND,
   gateway: { url: "", keyEnc: null, keyLast4: null, autoFailover: true } satisfies StoredGateway,
+  question_writer: { url: "", keyEnc: null, keyLast4: null, model: "" } satisfies StoredWriter,
 };
 
 const holder = globalThis as unknown as { __appDb?: DatabaseSync };

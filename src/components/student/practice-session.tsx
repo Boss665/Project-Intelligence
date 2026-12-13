@@ -1,16 +1,18 @@
 "use client";
 
-import { ArrowLeft, Check, Clock, Download, X } from "lucide-react";
+import { ArrowLeft, Check, Clock, Download, Flag, X } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, ErrorNote, LoadingRows, Page, PageHeader, ProgressBar, StatusNote, Tag } from "@/components/ui/core";
-import { Input, Textarea } from "@/components/ui/form";
+import { Field, Input, Textarea } from "@/components/ui/form";
 import { Markdown } from "@/components/ui/markdown";
-import { answerDrill, finishPractice, getPracticeSession, keys, paperZipUrl, saveResponses } from "@/lib/api";
+import { Dialog } from "@/components/ui/overlay";
+import { answerDrill, finishPractice, getPracticeSession, keys, paperZipUrl, reportQuestion, saveResponses } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type { MarkedAnswer, PracticeQuestion, PracticeSession } from "@/lib/types";
+import { REPORT_REASONS } from "@/lib/reports";
+import type { MarkedAnswer, PracticeQuestion, PracticeSession, ReportReason } from "@/lib/types";
 import { PointsPop } from "./points-pop";
 
 const LETTERS = "ABCDEFGH";
@@ -133,6 +135,75 @@ function Result({ marked }: { marked: MarkedAnswer }) {
   );
 }
 
+/* ---------- reporting a problem with a question ---------- */
+
+/** "Report a problem": tells the admin a question is wrong or unclear. */
+function ReportProblem({ sessionId, question }: { sessionId: string; question: PracticeQuestion }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState<ReportReason>("unclear");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+
+  async function send() {
+    setBusy(true);
+    try {
+      await reportQuestion(sessionId, { questionId: question.id, reason, note });
+      setSent(true);
+      setOpen(false);
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (sent) return <StatusNote tone="good">Thanks for telling us. Your teacher will check this question.</StatusNote>;
+  return (
+    <>
+      <button type="button" className="inline-flex items-center gap-1.5 self-start text-[13px] text-muted underline-offset-2 hover:text-ink hover:underline" onClick={() => setOpen(true)}>
+        <Flag size={13} aria-hidden="true" /> Report a problem
+      </button>
+      <Dialog open={open} onClose={() => setOpen(false)} title="Something wrong with this question?">
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send();
+          }}
+        >
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-1 text-[14px] font-medium">What&apos;s the problem?</legend>
+            {REPORT_REASONS.map((r) => (
+              <label
+                key={r.value}
+                className={cn(
+                  "flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-[15px]",
+                  reason === r.value ? "border-accent bg-accent-soft/25" : "border-line-strong/70 hover:bg-hover"
+                )}
+              >
+                <input type="radio" name={`reason-${question.id}`} checked={reason === r.value} onChange={() => setReason(r.value)} />
+                {r.label}
+              </label>
+            ))}
+          </fieldset>
+          <Field label="Tell us more (optional)" hint="For example, which part is unclear or what you think the answer should be.">
+            <Textarea rows={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="quiet" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={busy}>
+              {busy ? "Sending…" : "Send report"}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+    </>
+  );
+}
+
 /* ---------- drills: one question at a time, marked straight away ---------- */
 
 function Drill({ session }: { session: PracticeSession }) {
@@ -192,6 +263,7 @@ function Drill({ session }: { session: PracticeSession }) {
         <QuestionText question={question} />
         <AnswerInput question={question} value={result ? result.response : response} onChange={setResponse} disabled={Boolean(result) || busy} marked={result} />
         {result && <Result marked={result} />}
+        <ReportProblem key={question.id} sessionId={session.id} question={question} />
         <div className="flex flex-wrap justify-end gap-2">
           {!result && (
             <Button variant="primary" disabled={busy || !response.trim()} onClick={() => void check()}>
@@ -324,6 +396,7 @@ function PaperSitting({ session }: { session: PracticeSession }) {
         <Card key={q.id} className="gap-3">
           <QuestionText question={q} number={i + 1} />
           <AnswerInput question={q} value={responses[q.id] ?? ""} onChange={(v) => set(q.id, v)} disabled={busy} />
+          <ReportProblem sessionId={session.id} question={q} />
         </Card>
       ))}
     </>
@@ -402,6 +475,7 @@ function Review({ session }: { session: PracticeSession }) {
             ) : (
               <p className="text-[13px] text-muted">Skipped.</p>
             )}
+            <ReportProblem sessionId={session.id} question={q} />
           </Card>
         );
       })}

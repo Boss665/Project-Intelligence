@@ -22,6 +22,7 @@ import type {
   FamilyChild,
   FamilyOverview,
   GatewaySettings,
+  WriterSettings,
   HelpLevel,
   ParentAccount,
   PendingRequest,
@@ -81,9 +82,10 @@ import {
 } from "./auth";
 import { decrypt, encrypt, hashPassword, newId, newToken, sha256, verifyPassword } from "./crypto";
 import { appOrigin, chatOrigin, resetEmail, sendMail } from "./mail";
-import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, type StoredGateway } from "./db";
+import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, type StoredGateway, type StoredWriter } from "./db";
 import { extractText } from "./extract";
 import * as bank from "./question-bank";
+import * as reports from "./question-reports";
 import * as papers from "./papers";
 import * as practice from "./practice";
 import * as points from "./points";
@@ -895,6 +897,7 @@ const editBankQuestion: Handler = async ({ request, params }) => bank.editQuesti
 
 const deleteBankQuestion: Handler = ({ params }) => {
   if (!bank.deleteQuestions([params.id]).removed) throw new HttpError(404, "Question not found.");
+  reports.closeReportsFor([params.id]);
 };
 
 /** Approves or rejects (deletes) questions waiting for review. */
@@ -902,7 +905,73 @@ const reviewBank: Handler = async ({ request }) => {
   const input = await body(request);
   const action = oneOf(input.action, ["approve", "reject"] as const, "Pick approve or reject.");
   const chosen = ids(input.ids);
-  return action === "approve" ? bank.setStatus(chosen, "live") : bank.deleteQuestions(chosen);
+  if (action === "approve") return bank.setStatus(chosen, "live");
+  const removed = bank.deleteQuestions(chosen);
+  reports.closeReportsFor(chosen);
+  return removed;
+};
+
+/** New questions modelled on the bank's, written by the private question writer, waiting in review. */
+const generateBankQuestions: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  const type = input.type === undefined ? "any" : oneOf(input.type, ["any", "mcq", "short", "structured", "open"] as const, "Pick a question type.");
+  return bank.generateForReview(user, {
+    subject: text(input.subject, 60),
+    level: text(input.level, 60),
+    topic: text(input.topic, 100),
+    count: Math.max(1, Math.min(20, Math.round(Number(input.count) || 5))),
+    ...(input.difficulty ? { difficulty: bank.difficultyOf(input.difficulty) } : {}),
+    type,
+  });
+};
+
+const listQuestionReports: Handler = () => reports.listReports();
+
+const resolveQuestionReports: Handler = async ({ request, params }) => {
+  const input = await body(request);
+  return reports.resolveReports(params.id, oneOf(input.action, ["fixed", "dismissed"] as const, "Pick fixed or dismissed."));
+};
+
+/* ---------- admin: the private question writer ---------- */
+
+function toWriter(stored: StoredWriter): WriterSettings {
+  return { url: stored.url, keyLast4: stored.keyLast4, model: stored.model };
+}
+
+const getWriter: Handler = () => toWriter(getSetting<StoredWriter>("question_writer"));
+
+const putWriter: Handler = async ({ request }) => {
+  const input = await body(request);
+  const stored = getSetting<StoredWriter>("question_writer");
+  stored.url = httpUrl(text(input.url, 500));
+  stored.model = text(input.model, 200);
+  const newKey = text(input.newKey, 500);
+  if (newKey) {
+    stored.keyEnc = encrypt(newKey);
+    stored.keyLast4 = last4(newKey);
+  } else if (input.clearKey === true) {
+    stored.keyEnc = null;
+    stored.keyLast4 = null;
+  }
+  setSetting("question_writer", stored);
+  return toWriter(stored);
+};
+
+/** Checks the writer's address answers, with the key just typed or the saved one. Many local servers need no key. */
+const testWriter: Handler = async ({ request }) => {
+  const input = await body(request);
+  const url = text(input.url, 500);
+  if (!url) return { note: "Add an address first" };
+  httpUrl(url);
+  const stored = getSetting<StoredWriter>("question_writer");
+  const key = text(input.newKey, 500) || (stored.keyEnc ? decrypt(stored.keyEnc) : "");
+  try {
+    await testEndpoint(url, key);
+    return { note: `Connected at ${formatDateTime(Date.now())}` };
+  } catch (error) {
+    const reason = error instanceof Error && /refused|answered/.test(error.message) ? error.message : `no answer from ${apiBase(url)}`;
+    return { note: `Couldn't connect: ${reason}` };
+  }
 };
 
 const bankCoverage: Handler = ({ url }) =>
@@ -986,6 +1055,12 @@ const answerDrill: Handler = async ({ request, user, params }) => {
 const saveResponses: Handler = async ({ request, user, params }) => {
   const input = await body(request);
   return practice.saveResponses(user, params.id, (input.responses && typeof input.responses === "object" ? input.responses : {}) as Record<string, unknown>);
+};
+
+/** A student's report that a question has a problem. */
+const reportPracticeQuestion: Handler = async ({ request, user, params }) => {
+  const input = await body(request);
+  return reports.reportQuestion(user, params.id, text(input.questionId, 60), text(input.reason, 40), typeof input.note === "string" ? input.note : "");
 };
 
 const finishPractice: Handler = async ({ request, user, params }) => {
@@ -1983,6 +2058,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/practice/sessions/:id/answer", "student", answerDrill],
   ["PUT", "/practice/sessions/:id/responses", "student", saveResponses],
   ["POST", "/practice/sessions/:id/finish", "student", finishPractice],
+  ["POST", "/practice/sessions/:id/report", "student", reportPracticeQuestion],
   ["GET", "/practice/papers", "student", listStudentPapers],
   ["POST", "/practice/papers/download", "student", downloadStudentPapers],
   ["POST", "/practice/papers/:id/start", "student", startStudentPaper],
@@ -2047,6 +2123,12 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/admin/questions", "admin", addBankQuestion],
   ["GET", "/admin/questions/coverage", "admin", bankCoverage],
   ["POST", "/admin/questions/review", "admin", reviewBank],
+  ["POST", "/admin/questions/generate", "admin", generateBankQuestions],
+  ["GET", "/admin/question-reports", "admin", listQuestionReports],
+  ["POST", "/admin/question-reports/:id", "admin", resolveQuestionReports],
+  ["GET", "/admin/question-writer", "admin", getWriter],
+  ["PUT", "/admin/question-writer", "admin", putWriter],
+  ["POST", "/admin/question-writer/test", "admin", testWriter],
   ["PATCH", "/admin/questions/:id", "admin", editBankQuestion],
   ["DELETE", "/admin/questions/:id", "admin", deleteBankQuestion],
   ["GET", "/admin/question-uploads", "admin", listBankUploads],
@@ -2081,6 +2163,7 @@ const HEAVY: Record<string, RateBucket> = {
   "POST /practice/sessions/:id/answer": "ai",
   "POST /practice/sessions/:id/finish": "ai",
   "POST /admin/papers/:id/fill-ai": "ai",
+  "POST /admin/questions/generate": "ai",
   "GET /practice/papers/:id/download": "files",
   "POST /practice/papers/download": "files",
   "GET /admin/papers/:id/download": "files",

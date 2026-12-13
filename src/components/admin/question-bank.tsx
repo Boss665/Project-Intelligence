@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Eye, FileUp, Plus, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
+import { Check, Eye, FileUp, Flag, Plus, Sparkles, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { useRef, useState, type DragEvent, type FormEvent } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, CardTitle, EmptyState, ErrorNote, List, ListRow, LoadingRows, Page, PageHeader, Section, StatusNote, Tag } from "@/components/ui/core";
@@ -12,6 +12,12 @@ import {
   QUESTION_TEMPLATE_URL,
   addBankQuestion,
   bankCoverage,
+  generateBankQuestions,
+  getQuestionWriter,
+  listQuestionReports,
+  resolveQuestionReports,
+  saveQuestionWriter,
+  testQuestionWriter,
   deleteBankQuestion,
   editBankQuestion,
   keys,
@@ -25,7 +31,8 @@ import {
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { MAX_QUESTIONS_PER_UPLOAD, MAX_SCAN_PAGES, MAX_UPLOAD_MB, QUESTION_FILE_TYPES, SUBJECTS } from "@/lib/config";
-import type { BankQuestion, Difficulty, QuestionType, QuestionUpload } from "@/lib/types";
+import { REPORT_REASONS } from "@/lib/reports";
+import type { BankQuestion, Difficulty, QuestionType, QuestionUpload, ReportedQuestion } from "@/lib/types";
 import { TYPE_LABEL } from "@/lib/worksheet";
 
 const DIFFICULTY: ReadonlyArray<{ value: "1" | "2" | "3"; label: string }> = [
@@ -68,14 +75,14 @@ export function QuestionBankScreen() {
   const [level, setLevel] = useState("Primary 5");
   const { mutate } = useSWRConfig();
   /** Reloads every list on the screen after a change. */
-  const refresh = () => mutate((key) => Array.isArray(key) ? String(key[0]).startsWith("admin/questions") : key === keys.questionUploads);
+  const refresh = () => mutate((key) => (Array.isArray(key) ? String(key[0]).startsWith("admin/questions") : key === keys.questionUploads));
 
   return (
     <Page wide>
       <PageHeader
         eyebrow="Admin"
         title="Question bank"
-        description="Upload papers or question lists, check what the AI read from them, and see which topics need more questions. Students only get approved questions."
+        description="Upload papers or question lists, check what the AI read from them, generate more like them, and see which topics need more questions. Students only get approved questions."
       />
       <Card>
         <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
@@ -85,9 +92,12 @@ export function QuestionBankScreen() {
           <LevelPicker all value={level} onChange={setLevel} />
         </div>
       </Card>
+      <ReportsSection onChange={refresh} />
       <UploadCard subject={subject} level={level} onDone={refresh} />
+      <GenerateCard subject={subject} level={level} onDone={refresh} />
       <ReviewQueue subject={subject} level={level} onChange={refresh} />
       <BankSection subject={subject} level={level} onChange={refresh} />
+      <WriterCard />
     </Page>
   );
 }
@@ -533,6 +543,281 @@ function AddQuestionForm({ subject, level, defaultTopic, onDone }: { subject: st
       <div className="flex justify-end">
         <Button type="submit" variant="primary" disabled={busy || !text.trim() || !topic.trim()}>
           {busy ? "Adding…" : "Add to the bank"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/* ---------- students' reports ---------- */
+
+const REASON_LABEL = Object.fromEntries(REPORT_REASONS.map((r) => [r.value, r.label])) as Record<string, string>;
+
+function ReportsSection({ onChange }: { onChange: () => void }) {
+  const { data, error } = useSWR(keys.questionReports, listQuestionReports);
+  if (!error && (!data || data.length === 0)) return null;
+  return (
+    <Section title="Reported by students" count={data?.length}>
+      {error && <ErrorNote>Couldn&apos;t load the reports.</ErrorNote>}
+      {data && (
+        <div className="flex flex-col gap-3">
+          {data.slice(0, 30).map((r) => (
+            <ReportCard key={r.question.id} reported={r} onChange={onChange} />
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function ReportCard({ reported, onChange }: { reported: ReportedQuestion; onChange: () => void }) {
+  const q = reported.question;
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(q.text);
+  const [options, setOptions] = useState((q.options ?? []).join("\n"));
+  const [answer, setAnswer] = useState(q.answer);
+  const [explanation, setExplanation] = useState(q.explanation);
+  const [busy, setBusy] = useState(false);
+
+  async function run(work: () => Promise<unknown>) {
+    setBusy(true);
+    try {
+      await work();
+      onChange();
+    } catch {
+      setBusy(false);
+    }
+  }
+
+  const save = () =>
+    run(async () => {
+      await editBankQuestion(q.id, {
+        text,
+        answer,
+        explanation,
+        ...(q.type === "mcq" ? { options: options.split("\n").map((o) => o.trim()).filter(Boolean) } : {}),
+        // A question the reports took out of drills goes back in once it's fixed.
+        ...(reported.pulled ? { status: "live" as const } : {}),
+      });
+      await resolveQuestionReports(q.id, "fixed");
+    });
+
+  return (
+    <Card className="gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Tag tone="warn">
+          <Flag size={13} className="mr-1" aria-hidden="true" /> {reported.reports.length} report{reported.reports.length === 1 ? "" : "s"}
+        </Tag>
+        <Tag>
+          {q.subject} · {q.level}
+        </Tag>
+        <Tag>{q.topic}</Tag>
+        <Tag tone="info">{q.source === "ai" ? "AI-written" : q.source === "upload" ? "From a file" : "Typed in"}</Tag>
+        {reported.pulled && <Tag tone="danger">Taken out of drills</Tag>}
+      </div>
+      <ul className="flex flex-col gap-1.5 text-[14px]">
+        {reported.reports.slice(0, 10).map((r) => (
+          <li key={r.id}>
+            <span className="font-medium">{REASON_LABEL[r.reason] ?? r.reason}</span>
+            {r.note && <span>: &ldquo;{r.note}&rdquo;</span>}
+            <span className="text-muted">
+              {" "}
+              · {r.studentName}, {formatDate(r.createdAt)}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {editing ? (
+        <div className="flex flex-col gap-3">
+          <Field label="Question">
+            <Textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} />
+          </Field>
+          {q.type === "mcq" && (
+            <Field label="Options" hint="One per line">
+              <Textarea rows={4} value={options} onChange={(e) => setOptions(e.target.value)} />
+            </Field>
+          )}
+          <Field label="Answer and marking points">
+            <Textarea rows={2} value={answer} onChange={(e) => setAnswer(e.target.value)} />
+          </Field>
+          <Field label="Explanation">
+            <Textarea rows={2} value={explanation} onChange={(e) => setExplanation(e.target.value)} />
+          </Field>
+        </div>
+      ) : (
+        <>
+          <QuestionBody question={q} />
+          <p className="text-[14px]">
+            <span className="text-muted">Answer: </span>
+            {q.answer || "(none)"}
+          </p>
+        </>
+      )}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button size="sm" variant="quiet" disabled={busy} onClick={() => void run(() => deleteBankQuestion(q.id))}>
+          <Trash2 size={15} aria-hidden="true" /> Remove question
+        </Button>
+        <Button size="sm" variant="quiet" disabled={busy} onClick={() => void run(() => resolveQuestionReports(q.id, "dismissed"))}>
+          Nothing wrong
+        </Button>
+        {editing ? (
+          <Button size="sm" variant="primary" disabled={busy || !text.trim()} onClick={() => void save()}>
+            <Check size={15} aria-hidden="true" /> Save fix
+          </Button>
+        ) : (
+          <Button size="sm" variant="primary" onClick={() => setEditing(true)}>
+            Fix it
+          </Button>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/* ---------- generating more like the bank's ---------- */
+
+const GENERATE_DIFFICULTY: ReadonlyArray<{ value: "any" | "1" | "2" | "3"; label: string }> = [{ value: "any", label: "Mixed" }, ...DIFFICULTY];
+
+function GenerateCard({ subject, level, onDone }: { subject: string; level: string; onDone: () => void }) {
+  const { data: writer } = useSWR(keys.questionWriter, getQuestionWriter);
+  const { data: cover } = useSWR(keys.coverage(subject, level), () => bankCoverage(subject, level));
+  const [topic, setTopic] = useState("");
+  const [count, setCount] = useState("10");
+  const [difficulty, setDifficulty] = useState<"any" | "1" | "2" | "3">("any");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ text: string; bad?: boolean }>({ text: "" });
+  const ready = Boolean(writer?.url && writer.model);
+
+  async function generate(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setStatus({ text: "Your question writer is working. On a home computer this can take a few minutes…" });
+    try {
+      const done = await generateBankQuestions({
+        subject,
+        level,
+        topic: topic.trim(),
+        count: Number(count) || 10,
+        ...(difficulty === "any" ? {} : { difficulty: Number(difficulty) as Difficulty }),
+      });
+      setStatus({
+        text:
+          `Wrote ${done.added} question${done.added === 1 ? "" : "s"}` +
+          (done.modelledOn ? `, modelled on ${done.modelledOn} from the bank` : " from the topic alone (the bank has none on it yet)") +
+          ". Check them in the review queue below.",
+      });
+      onDone();
+    } catch (e) {
+      setStatus({ text: e instanceof Error ? e.message : "Couldn't generate questions.", bad: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardTitle description="Writes new questions with answers that test the same skills as the bank's questions on a topic, with different numbers and situations. They're written by your private question writer, so the bank's questions never leave your own machines, and they wait in review.">
+        Generate more like these
+      </CardTitle>
+      {!ready ? (
+        <p className="text-[14px] text-muted">Set up your private question writer at the bottom of this page first.</p>
+      ) : (
+        <form onSubmit={generate} className="flex flex-col gap-3">
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,90px)_auto]">
+            <Field label="Topic">
+              <Input required list="bank-topics" value={topic} onChange={(e) => setTopic(e.target.value)} />
+            </Field>
+            <Field label="How many">
+              <Input type="number" min={1} max={20} value={count} onChange={(e) => setCount(e.target.value)} />
+            </Field>
+            <Segmented label="Difficulty" options={GENERATE_DIFFICULTY} value={difficulty} onChange={setDifficulty} />
+          </div>
+          <datalist id="bank-topics">
+            {cover?.map((c) => (
+              <option key={c.topic} value={c.topic} />
+            ))}
+          </datalist>
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            <StatusNote tone={status.bad ? "bad" : "good"}>{status.text}</StatusNote>
+            <Button type="submit" variant="primary" disabled={busy || !topic.trim()}>
+              <Sparkles size={15} aria-hidden="true" /> {busy ? "Writing…" : "Generate"}
+            </Button>
+          </div>
+        </form>
+      )}
+    </Card>
+  );
+}
+
+/* ---------- the private question writer ---------- */
+
+function WriterCard() {
+  const { data, mutate } = useSWR(keys.questionWriter, getQuestionWriter);
+  return (
+    <Card>
+      <CardTitle description="A model you run yourself, on your computer or a rented GPU, that writes the bank's new questions: Ollama, vLLM, llama.cpp, LM Studio or anything with an OpenAI-compatible API. Once it's set up, every question the app writes (here, and when a drill or paper runs short) comes from it, and the bank's questions are only ever sent to it, never to the shared AI.">
+        Private question writer
+      </CardTitle>
+      {data && <WriterForm key={`${data.url}|${data.model}|${data.keyLast4}`} saved={data} onSaved={(w) => void mutate(w, { revalidate: false })} />}
+    </Card>
+  );
+}
+
+function WriterForm({ saved, onSaved }: { saved: { url: string; model: string; keyLast4: string | null }; onSaved: (w: { url: string; model: string; keyLast4: string | null }) => void }) {
+  const [url, setUrl] = useState(saved.url);
+  const [model, setModel] = useState(saved.model);
+  const [newKey, setNewKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      onSaved(await saveQuestionWriter({ url: url.trim(), model: model.trim(), ...(newKey ? { newKey } : {}) }));
+      setNote(url.trim() ? "Saved" : "Turned off");
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function test() {
+    setNote("Testing…");
+    setNote(await testQuestionWriter({ url: url.trim(), ...(newKey ? { newKey } : {}) }));
+  }
+
+  async function clearKey() {
+    onSaved(await saveQuestionWriter({ url: url.trim(), model: model.trim(), clearKey: true }));
+    setNote("Key removed");
+  }
+
+  return (
+    <form onSubmit={save} className="flex flex-col gap-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Address" hint="For example http://10.0.0.5:11434/v1 for Ollama, or your GPU's address through a private network or SSH tunnel">
+          <Input value={url} placeholder="http://…" onChange={(e) => setUrl(e.target.value)} />
+        </Field>
+        <Field label="Model" hint="The model name the server uses, e.g. qwen2.5:32b-instruct">
+          <Input value={model} onChange={(e) => setModel(e.target.value)} />
+        </Field>
+      </div>
+      <Field label="Key (optional)" hint={saved.keyLast4 ? `A key ending ${saved.keyLast4} is saved. Type a new one to replace it.` : "Only if your server asks for one."}>
+        <Input type="password" autoComplete="off" value={newKey} onChange={(e) => setNewKey(e.target.value)} />
+      </Field>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <StatusNote tone={note.startsWith("Couldn") ? "bad" : "good"}>{note}</StatusNote>
+        {saved.keyLast4 && (
+          <Button type="button" size="sm" variant="quiet" disabled={busy} onClick={() => void clearKey()}>
+            Remove key
+          </Button>
+        )}
+        <Button type="button" variant="quiet" disabled={busy || !url.trim()} onClick={() => void test()}>
+          Test
+        </Button>
+        <Button type="submit" variant="primary" disabled={busy || (Boolean(url.trim()) && !model.trim())}>
+          Save
         </Button>
       </div>
     </form>

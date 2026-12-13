@@ -342,6 +342,33 @@ export type BankStatus = "review" | "live";
 /** bank: typed in by an admin; upload: read from an uploaded file; ai: written by the AI to fill a gap. */
 export type BankSource = "bank" | "upload" | "ai";
 
+/** Why a student reported a question. */
+export type ReportReason = "wrong-answer" | "unclear" | "mistake" | "other";
+
+/** One student's report on a question. */
+export interface QuestionReport {
+  id: string;
+  reason: ReportReason;
+  note: string;
+  studentName: string;
+  createdAt: number;
+}
+
+/** A question with the open reports on it, for the admin. */
+export interface ReportedQuestion {
+  question: BankQuestion;
+  reports: QuestionReport[];
+  /** Taken out of drills because enough students reported it. */
+  pulled: boolean;
+}
+
+/** The admin's private question writer; the key is never sent back. */
+export interface WriterSettings {
+  url: string;
+  keyLast4: string | null;
+  model: string;
+}
+
 export interface BankQuestion extends WorksheetQuestion {
   id: string;
   subject: string;

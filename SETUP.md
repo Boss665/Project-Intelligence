@@ -279,6 +279,28 @@ New students start on the **Free trial** plan: 3 days, with one usage limit that
 - Five sign-ups an hour from one internet address; no more than 500 people waiting at once.
 - Each student can keep up to 10 syllabus documents of up to 20 MB each: PDF, Word (.docx) or text. Scanned PDFs (photos of pages) have no text the AI can read, so the app marks them **No readable text**.
 
+## 9a. Fill the question bank
+
+**Screen: Question bank.** Pick the subject and level at the top first: everything you upload or generate goes under them. Students only ever get approved questions.
+
+**Uploading in bulk.** Press **download the CSV template**, fill one row per question and upload it (up to 200 questions a file; Excel and Google Sheets can both save as CSV). The columns are `topic`, `difficulty` (easy, medium or hard), `type` (`mcq` or `structured`), `text`, `options` (MCQ choices separated by ` | `), `parts` (sub-questions, also separated by ` | `), `marks`, `answer` and `explanation`. Only `text` is required. A JSON list with the same fields works too. You can also upload a past paper as a PDF or Word file, or up to 20 photos of one paper's pages, and the AI reads the questions out of it. Everything waits under **Waiting for review** until you approve it; **Undo** on an upload removes its questions you haven't approved yet.
+
+**Your private question writer.** New questions can be written by a model you run yourself, on your own computer or a rented GPU, so your bank never goes to a shared AI service. Any server with an OpenAI-compatible API works: Ollama, vLLM, llama.cpp's server or LM Studio. Under **Private question writer** at the bottom of the screen:
+
+1. **Address:** where the app's server can reach it, for example `http://10.0.0.5:11434/v1` for Ollama. Don't open the GPU's port to the whole internet: connect the app's server and the GPU over a private network (such as Tailscale or WireGuard) or an SSH tunnel, and use that address.
+2. **Model:** the model's name on that server, for example `qwen2.5:32b-instruct`. A model of about 30B or larger, made to follow instructions, writes the most reliable answers.
+3. **Key:** only if your server asks for one.
+4. Press **Test**, then **Save**.
+
+Once it's saved:
+
+- **Generate more like these** writes up to 20 questions at a time on a topic. The writer is shown a few of the bank's questions on that topic and writes new ones that test the same skills, with different numbers and situations. They wait in review, so check each answer before approving. On a home computer a batch can take a few minutes.
+- When a drill or test paper needs more questions than the bank has, the private writer writes them too, never the shared AI. If the writer is off or can't be reached, the drill just has fewer questions.
+
+Without a private writer, the shared AI tops up short drills from the topic name alone, and no bank question is sent to it. Reading uploaded papers still uses the shared AI.
+
+**Reports from students.** Every practice question has a **Report a problem** link: the answer is wrong, the question isn't clear, a typo, or something else, with a note. Reports show under **Reported by students** at the top of the Question bank screen. **Fix it** lets you edit the question and its answer, **Remove question** deletes it, and **Nothing wrong** closes the reports. When 3 different students report the same question, it's taken out of drills until you fix it or press **Nothing wrong**.
+
 ## 10. Before you invite the pilot
 
 - [ ] The admin password in `web.env` is long and not used anywhere else.

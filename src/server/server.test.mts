@@ -47,9 +47,11 @@ function cookieFor(userId: string) {
 }
 
 /** Calls the API the way the app's pages do. */
-function api(method: string, route: string, init: { cookie?: string; json?: unknown; form?: FormData } = {}) {
+function api(method: string, route: string, init: { cookie?: string; json?: unknown; form?: FormData; ip?: string } = {}) {
   const headers: Record<string, string> = {};
   if (init.cookie) headers.cookie = init.cookie;
+  // Tests late in the run use their own address, so the whole run doesn't hit the per-address limit.
+  if (init.ip) headers["x-forwarded-for"] = init.ip;
   if (init.json !== undefined) headers["content-type"] = "application/json";
   const body = init.form ?? (init.json === undefined ? undefined : JSON.stringify(init.json));
   return handle(new Request(`http://app.test/api/${route}`, { method, headers, body }), route.split("?")[0].split("/"));
@@ -2055,4 +2057,128 @@ test("the question bank's CSV template puts each value under its own column", as
   const [mcq, structured] = csvQuestions(CSV_TEMPLATE);
   assert.deepEqual([mcq.options, mcq.parts, mcq.marks, mcq.answer], ["1/4 | 2/4 | 3/4 | 1", "", "1", "3/4"]);
   assert.deepEqual([structured.options, structured.parts, structured.marks], ["", "Find its area. | Find its perimeter.", "4"]);
+});
+
+const callApi = api;
+
+/** A stand-in for the admin's own model: records what it's sent, and answers with questions. */
+async function fakeWriter(reply: (call: number) => unknown) {
+  const requests: Array<{ model: string; text: string; authorization?: string }> = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      res.setHeader("content-type", "application/json");
+      if (req.method === "GET") return res.end('{"data":[]}');
+      const parsed = JSON.parse(raw) as { model: string };
+      requests.push({ model: parsed.model, text: raw, authorization: req.headers.authorization });
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply(requests.length)) } }] }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests, close: () => server.close() };
+}
+
+test("the private question writer writes every question, modelled on the bank, and bank questions never go to the shared AI", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.77" });
+  const level = "Primary 2";
+  const admin = newAdminCookie();
+  await addLive(admin, level, { topic: "Money", difficulty: 1, type: "short", text: "SECRET bank question one: Ali has $5 and spends $2. How much is left?", marks: 1, answer: "$3" });
+  await addLive(admin, level, { topic: "Money", difficulty: 1, type: "short", text: "SECRET bank question two: A pen costs $2. How much do 3 pens cost?", marks: 1, answer: "$6" });
+  const shared = await fakeVisionGateway(() => ({ questions: [1, 2, 3].map((n) => ({ topic: "Money", difficulty: 1, type: "short", text: `Shared question ${n}`, marks: 1, answer: `${n}` })) }));
+  const writer = await fakeWriter((call) => ({
+    questions: [
+      { topic: "money", difficulty: 1, type: "short", text: "SECRET bank question one: Ali has $5 and spends $2. How much is left?", marks: 1, answer: "$3" },
+      ...[1, 2, 3].map((n) => ({ topic: "money", difficulty: 1, type: "short", text: `Private question ${call}.${n}: Mei has $${n + 5} and spends $1.`, marks: 1, answer: `$${n + 4}` })),
+    ],
+  }));
+  try {
+    const generate = (json: Record<string, unknown>) => api("POST", "admin/questions/generate", { cookie: admin, json: { subject: "Mathematics", level, ...json } });
+    assert.equal((await generate({ topic: "Money", count: 2 })).status, 400, "Generate needs the private writer");
+
+    // Without a private writer, a short drill is topped up by the shared AI from the topic alone.
+    const first = cookieFor(addLevelStudent(level));
+    assert.equal((await api("POST", "practice/drills", { cookie: first, json: { subject: "Mathematics", topics: ["Money"] } })).status, 200);
+    assert.equal(shared.requests.length, 1);
+    assert.ok(!JSON.stringify(shared.requests[0]).includes("SECRET"), "no bank question goes to the shared AI");
+
+    assert.equal((await api("PUT", "admin/question-writer", { cookie: cookieFor(addStudent()), json: { url: writer.url, model: "x" } })).status, 403);
+    const saved = (await (await api("PUT", "admin/question-writer", { cookie: admin, json: { url: writer.url, model: "local-model" } })).json()) as Record<string, unknown>;
+    assert.deepEqual(saved, { url: writer.url, keyLast4: null, model: "local-model" });
+    const tested = (await (await api("POST", "admin/question-writer/test", { cookie: admin, json: { url: writer.url } })).json()) as { note: string };
+    assert.match(tested.note, /^Connected/);
+
+    const done = (await (await generate({ topic: "Money", count: 3, difficulty: 1 })).json()) as { added: number; modelledOn: number };
+    assert.equal(writer.requests.length, 1);
+    assert.equal(writer.requests[0].model, "local-model");
+    assert.equal(writer.requests[0].authorization, undefined, "no key, no Authorization header");
+    assert.ok(writer.requests[0].text.includes("SECRET bank question one"), "the writer is shown the bank's questions");
+    assert.ok(done.modelledOn >= 2);
+    assert.equal(done.added, 3, "a copy of a bank question is dropped");
+    const waiting = (await (await api("GET", `admin/questions?subject=Mathematics&level=${encodeURIComponent(level)}&status=review`, { cookie: admin })).json()) as Array<{ text: string }>;
+    assert.equal(waiting.filter((q) => q.text.startsWith("Private question 1.")).length, 3, "generated questions wait in review");
+
+    // With the writer set up, a drill that runs short is topped up by it, not the shared AI.
+    const second = cookieFor(addLevelStudent(level));
+    assert.equal((await api("POST", "practice/drills", { cookie: second, json: { subject: "Mathematics", topics: ["Shapes"] } })).status, 200);
+    assert.equal(shared.requests.length, 1, "the shared AI isn't used");
+    assert.equal(writer.requests.length, 2);
+  } finally {
+    setSetting("question_writer", { url: "", keyEnc: null, keyLast4: null, model: "" });
+    writer.close();
+    shared.close();
+  }
+});
+
+test("students report a question; three reports take it out of drills until the admin fixes or dismisses it", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.78" });
+  const level = "Primary 1";
+  const admin = newAdminCookie();
+  const ids: string[] = [];
+  for (let n = 1; n <= 5; n++) ids.push(await addLive(admin, level, { topic: "Counting", difficulty: 1, type: "short", text: `Count to ${n}`, marks: 1, answer: `${n}` }));
+  const status = (id: string) => (db().prepare("SELECT status FROM questions WHERE id = ?").get(id) as { status: string }).status;
+  const drillFor = async (cookie: string) =>
+    (await (await api("POST", "practice/drills", { cookie, json: { subject: "Mathematics", topics: ["Counting"] } })).json()) as { id: string; questions: Array<{ id: string }> };
+  const report = (cookie: string, sessionId: string, json: Record<string, unknown>) => api("POST", `practice/sessions/${sessionId}/report`, { cookie, json });
+  const [target] = ids;
+
+  const students = [1, 2, 3].map(() => cookieFor(addLevelStudent(level)));
+  const drills = [];
+  for (const s of students) drills.push(await drillFor(s));
+  assert.ok(drills.every((d) => d.questions.some((q) => q.id === target)));
+
+  assert.equal((await report(students[0], drills[0].id, { questionId: target, reason: "nonsense" })).status, 400);
+  assert.equal((await report(students[0], drills[0].id, { questionId: "q_missing", reason: "unclear" })).status, 404);
+  assert.equal((await report(students[1], drills[0].id, { questionId: target, reason: "unclear" })).status, 404, "only your own session");
+
+  const one = (await (await report(students[0], drills[0].id, { questionId: target, reason: "unclear", note: "Count what?" })).json()) as { pulled: boolean };
+  assert.equal(one.pulled, false);
+  // Reporting again changes the report rather than adding one.
+  await report(students[0], drills[0].id, { questionId: target, reason: "wrong-answer", note: "Should be 2" });
+  await report(students[1], drills[1].id, { questionId: target, reason: "unclear", note: "" });
+  assert.equal(status(target), "live");
+  const third = (await (await report(students[2], drills[2].id, { questionId: target, reason: "mistake", note: "typo" })).json()) as { pulled: boolean };
+  assert.equal(third.pulled, true);
+  assert.equal(status(target), "review", "taken out of drills");
+
+  assert.equal((await api("GET", "admin/question-reports", { cookie: students[0] })).status, 403);
+  type Reported = Array<{ question: { id: string }; reports: Array<{ reason: string; note: string }>; pulled: boolean }>;
+  const listed = (await (await api("GET", "admin/question-reports", { cookie: admin })).json()) as Reported;
+  const entry = listed.find((r) => r.question.id === target)!;
+  assert.equal(entry.reports.length, 3);
+  assert.equal(entry.pulled, true);
+  assert.ok(entry.reports.some((r) => r.reason === "wrong-answer" && r.note === "Should be 2"));
+
+  // "Nothing wrong" puts it back in drills.
+  await api("POST", `admin/question-reports/${target}`, { cookie: admin, json: { action: "dismissed" } });
+  assert.equal(status(target), "live");
+  const after = (await (await api("GET", "admin/question-reports", { cookie: admin })).json()) as Reported;
+  assert.ok(!after.some((r) => r.question.id === target));
+
+  // Removing a reported question closes its reports.
+  await report(students[0], drills[0].id, { questionId: ids[1], reason: "unclear" });
+  await api("DELETE", `admin/questions/${ids[1]}`, { cookie: admin });
+  const gone = (await (await api("GET", "admin/question-reports", { cookie: admin })).json()) as Reported;
+  assert.ok(!gone.some((r) => r.question.id === ids[1]));
+  assert.equal((db().prepare("SELECT COUNT(*) AS n FROM question_reports WHERE question_id = ? AND status = 'open'").get(ids[1]) as { n: number }).n, 0);
 });
