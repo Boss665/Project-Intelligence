@@ -49,7 +49,7 @@ import type {
 import { renderSVG } from "uqr";
 import { RateLimited, rateLimit, type RateBucket } from "./rate-limit";
 import { checkHuman } from "./turnstile";
-import { apiBase, generate, parseJsonReply, planOf, testEndpoint } from "./ai";
+import { apiBase, generate, parseJsonReply, planOf, testEndpoint, WRITER_DEFAULT_TOKENS } from "./ai";
 import {
   accessOf,
   addPaidDays,
@@ -86,6 +86,7 @@ import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, se
 import { extractText } from "./extract";
 import * as bank from "./question-bank";
 import * as reports from "./question-reports";
+import * as templates from "./templates";
 import * as papers from "./papers";
 import * as practice from "./practice";
 import * as points from "./points";
@@ -932,10 +933,51 @@ const resolveQuestionReports: Handler = async ({ request, params }) => {
   return reports.resolveReports(params.id, oneOf(input.action, ["fixed", "dismissed"] as const, "Pick fixed or dismissed."));
 };
 
+/* ---------- admin: question templates ---------- */
+
+const listTemplates: Handler = ({ url }) => templates.listTemplates(text(url.searchParams.get("subject"), 60), text(url.searchParams.get("level"), 60));
+
+const addTemplate: Handler = async ({ request }) => {
+  const input = await body(request);
+  return templates.addTemplate(input.template, text(input.subject, 60), text(input.level, 60));
+};
+
+const editTemplate: Handler = async ({ request, params }) => templates.editTemplate(params.id, (await body(request)).template);
+
+const setTemplateStatus: Handler = async ({ request, params }) =>
+  templates.setTemplateStatus(params.id, oneOf((await body(request)).status, ["review", "live", "retired"] as const, "Pick a status."));
+
+const deleteTemplate: Handler = ({ params }) => templates.deleteTemplate(params.id);
+
+/** The frontier model (the Pro tier) writes templates for a topic, waiting for review. */
+const writeTemplates: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  return templates.writeTemplates(user, {
+    subject: text(input.subject, 60),
+    level: text(input.level, 60),
+    topic: text(input.topic, 100),
+    count: Math.round(Number(input.count) || 3),
+    ...(input.difficulty ? { difficulty: bank.difficultyOf(input.difficulty) } : {}),
+    showExamples: input.showExamples === true,
+  });
+};
+
+/** A batch of questions from approved templates, reworded by the private writer if asked. */
+const fillFromTemplates: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  return templates.fillFromTemplates(user, {
+    subject: text(input.subject, 60),
+    level: text(input.level, 60),
+    topic: text(input.topic, 100) || undefined,
+    perTemplate: Math.round(Number(input.perTemplate) || 5),
+    reword: input.reword === true,
+  });
+};
+
 /* ---------- admin: the private question writer ---------- */
 
 function toWriter(stored: StoredWriter): WriterSettings {
-  return { url: stored.url, keyLast4: stored.keyLast4, model: stored.model };
+  return { url: stored.url, keyLast4: stored.keyLast4, model: stored.model, maxTokens: stored.maxTokens || WRITER_DEFAULT_TOKENS };
 }
 
 const getWriter: Handler = () => toWriter(getSetting<StoredWriter>("question_writer"));
@@ -945,6 +987,7 @@ const putWriter: Handler = async ({ request }) => {
   const stored = getSetting<StoredWriter>("question_writer");
   stored.url = httpUrl(text(input.url, 500));
   stored.model = text(input.model, 200);
+  if (input.maxTokens !== undefined) stored.maxTokens = Math.max(1000, Math.min(200_000, Math.round(Number(input.maxTokens) || WRITER_DEFAULT_TOKENS)));
   const newKey = text(input.newKey, 500);
   if (newKey) {
     stored.keyEnc = encrypt(newKey);
@@ -2126,6 +2169,13 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/admin/questions/generate", "admin", generateBankQuestions],
   ["GET", "/admin/question-reports", "admin", listQuestionReports],
   ["POST", "/admin/question-reports/:id", "admin", resolveQuestionReports],
+  ["GET", "/admin/templates", "admin", listTemplates],
+  ["POST", "/admin/templates", "admin", addTemplate],
+  ["POST", "/admin/templates/write", "admin", writeTemplates],
+  ["POST", "/admin/templates/fill", "admin", fillFromTemplates],
+  ["PUT", "/admin/templates/:id", "admin", editTemplate],
+  ["DELETE", "/admin/templates/:id", "admin", deleteTemplate],
+  ["POST", "/admin/templates/:id/status", "admin", setTemplateStatus],
   ["GET", "/admin/question-writer", "admin", getWriter],
   ["PUT", "/admin/question-writer", "admin", putWriter],
   ["POST", "/admin/question-writer/test", "admin", testWriter],
@@ -2164,6 +2214,8 @@ const HEAVY: Record<string, RateBucket> = {
   "POST /practice/sessions/:id/finish": "ai",
   "POST /admin/papers/:id/fill-ai": "ai",
   "POST /admin/questions/generate": "ai",
+  "POST /admin/templates/write": "ai",
+  "POST /admin/templates/fill": "ai",
   "GET /practice/papers/:id/download": "files",
   "POST /practice/papers/download": "files",
   "GET /admin/papers/:id/download": "files",

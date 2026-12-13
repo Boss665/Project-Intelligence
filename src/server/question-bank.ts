@@ -148,10 +148,13 @@ function dataOf(draft: QuestionDraft) {
 }
 
 /** Adds questions to the bank in one go. */
-function insertQuestions(drafts: QuestionDraft[], meta: { subject: string; level: string; source: BankSource; status: BankStatus; uploadId?: string }) {
+export function insertQuestions(
+  drafts: QuestionDraft[],
+  meta: { subject: string; level: string; source: BankSource; status: BankStatus; uploadId?: string; templateId?: string }
+) {
   const conn = db();
   const insert = conn.prepare(
-    "INSERT INTO questions (id, subject, level, topic, difficulty, type, data, source, upload_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO questions (id, subject, level, topic, difficulty, type, data, source, upload_id, status, created_at, updated_at, template_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const now = Date.now();
   const ids: string[] = [];
@@ -159,7 +162,7 @@ function insertQuestions(drafts: QuestionDraft[], meta: { subject: string; level
   try {
     for (const draft of drafts) {
       const id = newId("q");
-      insert.run(id, meta.subject, meta.level, draft.topic, draft.difficulty, draft.type, dataOf(draft), meta.source, meta.uploadId ?? "", meta.status, now, now);
+      insert.run(id, meta.subject, meta.level, draft.topic, draft.difficulty, draft.type, dataOf(draft), meta.source, meta.uploadId ?? "", meta.status, now, now, meta.templateId ?? "");
       ids.push(id);
     }
     conn.exec("COMMIT");

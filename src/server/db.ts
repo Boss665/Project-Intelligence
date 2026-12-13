@@ -172,6 +172,18 @@ CREATE TABLE IF NOT EXISTS questions (
 );
 CREATE INDEX IF NOT EXISTS questions_by_topic ON questions (subject, level, topic, difficulty, status);
 CREATE INDEX IF NOT EXISTS questions_by_upload ON questions (upload_id);
+CREATE TABLE IF NOT EXISTS question_templates (
+  id TEXT PRIMARY KEY,
+  subject TEXT NOT NULL,
+  level TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  difficulty INTEGER NOT NULL,
+  spec TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS templates_by_topic ON question_templates (subject, level, topic, status);
 CREATE TABLE IF NOT EXISTS question_reports (
   id TEXT PRIMARY KEY,
   question_id TEXT NOT NULL,
@@ -374,6 +386,7 @@ export interface StoredWriter {
   keyEnc: string | null;
   keyLast4: string | null;
   model: string;
+  maxTokens?: number;
 }
 
 const DEFAULTS: Record<string, unknown> = {
@@ -507,6 +520,10 @@ function upgrade(conn: DatabaseSync) {
   conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS payments_by_stripe_invoice ON payments (stripe_invoice) WHERE stripe_invoice != ''");
 
   // Question uploads keep the page images of scanned papers and photos.
+  const questionColumns = conn.prepare("PRAGMA table_info(questions)").all() as Array<{ name: string }>;
+  if (!questionColumns.some((c) => c.name === "template_id")) {
+    conn.exec("ALTER TABLE questions ADD COLUMN template_id TEXT NOT NULL DEFAULT ''");
+  }
   const uploadColumns = conn.prepare("PRAGMA table_info(question_uploads)").all() as Array<{ name: string }>;
   if (!uploadColumns.some((c) => c.name === "page_files")) {
     conn.exec("ALTER TABLE question_uploads ADD COLUMN page_files TEXT NOT NULL DEFAULT '[]'");

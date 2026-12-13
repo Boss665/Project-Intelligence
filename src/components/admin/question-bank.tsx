@@ -19,6 +19,12 @@ import {
   saveQuestionWriter,
   testQuestionWriter,
   deleteBankQuestion,
+  deleteTemplate,
+  editTemplate,
+  fillFromTemplates,
+  listTemplates,
+  setTemplateStatus,
+  writeTemplates,
   editBankQuestion,
   keys,
   listBankQuestions,
@@ -32,7 +38,7 @@ import {
 import { cn } from "@/lib/cn";
 import { MAX_QUESTIONS_PER_UPLOAD, MAX_SCAN_PAGES, MAX_UPLOAD_MB, QUESTION_FILE_TYPES, SUBJECTS } from "@/lib/config";
 import { REPORT_REASONS } from "@/lib/reports";
-import type { BankQuestion, Difficulty, QuestionType, QuestionUpload, ReportedQuestion } from "@/lib/types";
+import type { BankQuestion, Difficulty, QuestionTemplate, QuestionType, QuestionUpload, ReportedQuestion, WriterSettings } from "@/lib/types";
 import { TYPE_LABEL } from "@/lib/worksheet";
 
 const DIFFICULTY: ReadonlyArray<{ value: "1" | "2" | "3"; label: string }> = [
@@ -96,6 +102,7 @@ export function QuestionBankScreen() {
       <UploadCard subject={subject} level={level} onDone={refresh} />
       <GenerateCard subject={subject} level={level} onDone={refresh} />
       <ReviewQueue subject={subject} level={level} onChange={refresh} />
+      <TemplatesSection subject={subject} level={level} onChange={refresh} />
       <BankSection subject={subject} level={level} onChange={refresh} />
       <WriterCard />
     </Page>
@@ -758,14 +765,15 @@ function WriterCard() {
       <CardTitle description="A model you run yourself, on your computer or a rented GPU, that writes the bank's new questions: Ollama, vLLM, llama.cpp, LM Studio or anything with an OpenAI-compatible API. Once it's set up, every question the app writes (here, and when a drill or paper runs short) comes from it, and the bank's questions are only ever sent to it, never to the shared AI.">
         Private question writer
       </CardTitle>
-      {data && <WriterForm key={`${data.url}|${data.model}|${data.keyLast4}`} saved={data} onSaved={(w) => void mutate(w, { revalidate: false })} />}
+      {data && <WriterForm key={`${data.url}|${data.model}|${data.keyLast4}|${data.maxTokens}`} saved={data} onSaved={(w) => void mutate(w, { revalidate: false })} />}
     </Card>
   );
 }
 
-function WriterForm({ saved, onSaved }: { saved: { url: string; model: string; keyLast4: string | null }; onSaved: (w: { url: string; model: string; keyLast4: string | null }) => void }) {
+function WriterForm({ saved, onSaved }: { saved: WriterSettings; onSaved: (w: WriterSettings) => void }) {
   const [url, setUrl] = useState(saved.url);
   const [model, setModel] = useState(saved.model);
+  const [maxTokens, setMaxTokens] = useState(String(saved.maxTokens));
   const [newKey, setNewKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
@@ -774,7 +782,7 @@ function WriterForm({ saved, onSaved }: { saved: { url: string; model: string; k
     event.preventDefault();
     setBusy(true);
     try {
-      onSaved(await saveQuestionWriter({ url: url.trim(), model: model.trim(), ...(newKey ? { newKey } : {}) }));
+      onSaved(await saveQuestionWriter({ url: url.trim(), model: model.trim(), maxTokens: Number(maxTokens) || undefined, ...(newKey ? { newKey } : {}) }));
       setNote(url.trim() ? "Saved" : "Turned off");
     } catch {
       /* the message is shown by ErrorToast */
@@ -803,6 +811,12 @@ function WriterForm({ saved, onSaved }: { saved: { url: string; model: string; k
           <Input value={model} onChange={(e) => setModel(e.target.value)} />
         </Field>
       </div>
+      <Field
+        label="Longest reply, in tokens"
+        hint="Includes a thinking model's working. Keep it below the context length your server was started with, less about 4,000 for the question."
+      >
+        <Input type="number" min={1000} max={200000} step={1000} value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} />
+      </Field>
       <Field label="Key (optional)" hint={saved.keyLast4 ? `A key ending ${saved.keyLast4} is saved. Type a new one to replace it.` : "Only if your server asks for one."}>
         <Input type="password" autoComplete="off" value={newKey} onChange={(e) => setNewKey(e.target.value)} />
       </Field>
@@ -821,5 +835,289 @@ function WriterForm({ saved, onSaved }: { saved: { url: string; model: string; k
         </Button>
       </div>
     </form>
+  );
+}
+
+/* ---------- question templates ---------- */
+
+function TemplatesSection({ subject, level, onChange }: { subject: string; level: string; onChange: () => void }) {
+  const { data, error, isLoading, mutate } = useSWR(keys.templates(subject, level), () => listTemplates(subject, level));
+  const { data: cover } = useSWR(keys.coverage(subject, level), () => bankCoverage(subject, level));
+  const live = data?.filter((t) => t.status === "live") ?? [];
+  const topics = [...new Set([...(cover ?? []).map((c) => c.topic), ...(data ?? []).map((t) => t.topic)])].sort();
+  const changed = () => {
+    void mutate();
+    onChange();
+  };
+
+  return (
+    <Section title="Question templates" count={data?.length}>
+      <p className="text-[14px] text-muted">
+        A template is a question pattern whose numbers change every time, with the answer worked out by the app, so it&apos;s always right. Your Pro tier&apos;s model
+        writes them; you approve each one after checking its sample questions. Drills that run short of bank questions make new ones from approved templates.
+      </p>
+      <datalist id="template-topics">
+        {topics.map((t) => (
+          <option key={t} value={t} />
+        ))}
+      </datalist>
+      <WriteTemplatesCard subject={subject} level={level} onDone={changed} />
+      {live.length > 0 && <FillCard subject={subject} level={level} topics={[...new Set(live.map((t) => t.topic))].sort()} onDone={changed} />}
+      {error && <ErrorNote>Couldn&apos;t load the templates.</ErrorNote>}
+      {isLoading && <LoadingRows count={2} />}
+      {data && data.length === 0 && <EmptyState>No templates for {subject} · {level} yet.</EmptyState>}
+      {data && data.length > 0 && (
+        <div className="flex flex-col gap-3">
+          {data.map((t) => (
+            <TemplateCard key={t.id} template={t} onChange={changed} />
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function WriteTemplatesCard({ subject, level, onDone }: { subject: string; level: string; onDone: () => void }) {
+  const [topic, setTopic] = useState("");
+  const [count, setCount] = useState("3");
+  const [difficulty, setDifficulty] = useState<"any" | "1" | "2" | "3">("any");
+  const [showExamples, setShowExamples] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ text: string; bad?: boolean; notes?: string[] }>({ text: "" });
+
+  async function write(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setStatus({ text: "Writing templates…" });
+    try {
+      const done = await writeTemplates({
+        subject,
+        level,
+        topic: topic.trim(),
+        count: Number(count) || 3,
+        showExamples,
+        ...(difficulty === "any" ? {} : { difficulty: Number(difficulty) as Difficulty }),
+      });
+      setStatus({
+        text: `${done.added} template${done.added === 1 ? "" : "s"} ready to check below.${done.rejected.length ? ` ${done.rejected.length} didn't work and were left out:` : ""}`,
+        bad: done.added === 0,
+        notes: done.rejected,
+      });
+      onDone();
+    } catch (e) {
+      setStatus({ text: e instanceof Error ? e.message : "Couldn't write templates.", bad: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardTitle description="Uses the model set for the Pro tier on AI tiers. It's given the subject, level and topic only, unless you tick the box.">Write templates</CardTitle>
+      <form onSubmit={write} className="flex flex-col gap-3">
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,90px)_auto]">
+          <Field label="Topic">
+            <Input required list="template-topics" value={topic} onChange={(e) => setTopic(e.target.value)} />
+          </Field>
+          <Field label="How many">
+            <Input type="number" min={1} max={5} value={count} onChange={(e) => setCount(e.target.value)} />
+          </Field>
+          <Segmented label="Difficulty" options={GENERATE_DIFFICULTY} value={difficulty} onChange={setDifficulty} />
+        </div>
+        <label className="flex items-start gap-2 text-[14px]">
+          <input type="checkbox" className="mt-1" checked={showExamples} onChange={(e) => setShowExamples(e.target.checked)} />
+          <span>
+            Show it up to 4 of this topic&apos;s bank questions, so the templates match your style.{" "}
+            <span className="text-muted">Those questions are sent to the hosted model.</span>
+          </span>
+        </label>
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <StatusNote tone={status.bad ? "bad" : "good"}>{status.text}</StatusNote>
+          <Button type="submit" variant="primary" disabled={busy || !topic.trim()}>
+            <Sparkles size={15} aria-hidden="true" /> {busy ? "Writing…" : "Write templates"}
+          </Button>
+        </div>
+        {status.notes && status.notes.length > 0 && (
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] text-muted">
+            {status.notes.map((n) => (
+              <li key={n}>{n}</li>
+            ))}
+          </ul>
+        )}
+      </form>
+    </Card>
+  );
+}
+
+function FillCard({ subject, level, topics, onDone }: { subject: string; level: string; topics: string[]; onDone: () => void }) {
+  const { data: writer } = useSWR(keys.questionWriter, getQuestionWriter);
+  const [topic, setTopic] = useState("");
+  const [per, setPer] = useState("5");
+  const [reword, setReword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ text: string; bad?: boolean }>({ text: "" });
+  const canReword = Boolean(writer?.url && writer.model);
+
+  async function fill(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setStatus({ text: reword ? "Making questions and rewording them on your writer…" : "Making questions…" });
+    try {
+      const done = await fillFromTemplates({ subject, level, perTemplate: Number(per) || 5, reword: reword && canReword, ...(topic ? { topic } : {}) });
+      setStatus({ text: `Added ${done.added} question${done.added === 1 ? "" : "s"} to the bank${reword ? `, ${done.reworded} reworded` : ""}.` });
+      onDone();
+    } catch (e) {
+      setStatus({ text: e instanceof Error ? e.message : "Couldn't make questions.", bad: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardTitle description="Adds questions from approved templates straight to the bank. Their answers are worked out by the app, so they don't need review.">
+        Make questions from templates
+      </CardTitle>
+      <form onSubmit={fill} className="flex flex-col gap-3">
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,120px)]">
+          <Field label="Topic">
+            <Select options={["All topics", ...topics]} value={topic || "All topics"} onChange={(e) => setTopic(e.target.value === "All topics" ? "" : e.target.value)} />
+          </Field>
+          <Field label="Per template">
+            <Input type="number" min={1} max={20} value={per} onChange={(e) => setPer(e.target.value)} />
+          </Field>
+        </div>
+        <label className="flex items-start gap-2 text-[14px]">
+          <input type="checkbox" className="mt-1" disabled={!canReword} checked={reword && canReword} onChange={(e) => setReword(e.target.checked)} />
+          <span>
+            Reword them with my private question writer, so they don&apos;t all read the same.{" "}
+            <span className="text-muted">{canReword ? "A rewording that changes any number is thrown away." : "Set up the private question writer below first."}</span>
+          </span>
+        </label>
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <StatusNote tone={status.bad ? "bad" : "good"}>{status.text}</StatusNote>
+          <Button type="submit" variant="primary" disabled={busy}>
+            {busy ? "Making…" : "Make questions"}
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+/** A template as the admin edits it: everything but the app's own fields. */
+function specOf(t: QuestionTemplate) {
+  const { topic, difficulty, type, text, vars, rules, answer, answerText, distractors, explanation, marks } = t;
+  return { topic, difficulty, type, text, vars, rules, answer, answerText, ...(distractors ? { distractors } : {}), ...(explanation ? { explanation } : {}), marks };
+}
+
+function TemplateCard({ template: t, onChange }: { template: QuestionTemplate; onChange: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [json, setJson] = useState(() => JSON.stringify(specOf(t), null, 2));
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  async function run(work: () => Promise<unknown>) {
+    setBusy(true);
+    setProblem("");
+    try {
+      await work();
+      onChange();
+      setEditing(false);
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : "That didn't work.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function save() {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(json);
+    } catch {
+      setProblem("That isn't valid JSON. Check for a missing comma or quote.");
+      return;
+    }
+    void run(() => editTemplate(t.id, parsed));
+  }
+
+  return (
+    <Card className="gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Tag tone={t.status === "live" ? "good" : "warn"}>{t.status === "live" ? "Approved" : "Waiting for review"}</Tag>
+        <Tag>{t.topic}</Tag>
+        <Tag>{DIFFICULTY_LABEL[t.difficulty]}</Tag>
+        <Tag>{t.type === "mcq" ? "Multiple choice" : "Short answer"}</Tag>
+        {t.made > 0 && <Tag tone="info">{t.made} made</Tag>}
+      </div>
+      {editing ? (
+        <Field label="Template (JSON)" hint="Blanks: pick, min/max/step or calc. Saving checks it still makes questions.">
+          <Textarea rows={16} className="font-mono text-[13px]" value={json} onChange={(e) => setJson(e.target.value)} />
+        </Field>
+      ) : (
+        <>
+          <p className="rounded-xl bg-canvas/60 px-3 py-2 font-mono text-[13px] whitespace-pre-wrap">{t.text}</p>
+          <p className="text-[13px] text-muted">
+            Answer: <span className="font-mono">{t.answer}</span>
+            {t.rules.length > 0 && (
+              <>
+                {" "}
+                · Rules: <span className="font-mono">{t.rules.join(" · ")}</span>
+              </>
+            )}
+          </p>
+          {t.samples.length === 0 && <p className="text-[13px] text-danger">This template no longer makes questions. Edit its rules.</p>}
+          {t.samples.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <span className="text-[13px] font-medium">Sample questions</span>
+              {t.samples.map((s, i) => (
+                <div key={i} className="flex flex-col gap-1 rounded-xl border border-line px-3 py-2 text-[14px]">
+                  <Markdown>{s.text}</Markdown>
+                  {s.options && <p className="text-muted">Options: {s.options.join(" · ")}</p>}
+                  <p>
+                    <span className="text-muted">Answer: </span>
+                    {s.answer}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+      {problem && <ErrorNote>{problem}</ErrorNote>}
+      <div className="flex flex-wrap justify-end gap-2">
+        {editing ? (
+          <>
+            <Button size="sm" variant="quiet" disabled={busy} onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="primary" disabled={busy} onClick={save}>
+              Save
+            </Button>
+          </>
+        ) : (
+          <>
+            {t.status === "review" ? (
+              <Button size="sm" variant="quiet" disabled={busy} onClick={() => void run(() => deleteTemplate(t.id))}>
+                <X size={15} aria-hidden="true" /> Reject
+              </Button>
+            ) : (
+              <Button size="sm" variant="quiet" disabled={busy} onClick={() => void run(() => setTemplateStatus(t.id, "retired"))}>
+                Retire
+              </Button>
+            )}
+            <Button size="sm" variant="quiet" disabled={busy} onClick={() => setEditing(true)}>
+              Edit
+            </Button>
+            {t.status === "review" && (
+              <Button size="sm" variant="primary" disabled={busy || t.samples.length === 0} onClick={() => void run(() => setTemplateStatus(t.id, "live"))}>
+                <Check size={15} aria-hidden="true" /> Approve
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    </Card>
   );
 }

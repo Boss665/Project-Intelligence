@@ -25,6 +25,7 @@ import { db } from "./db";
 import { getPublishedPaper, paperQuestions } from "./papers";
 import { award, awardStreak, balance, owns, sessionPoints, streak, unlockPaper } from "./points";
 import { liveCandidates, writeQuestionsWithAI } from "./question-bank";
+import { questionsFromTemplates } from "./templates";
 import { EARN, band } from "@/lib/shop";
 
 const DAY_MS = 86_400_000;
@@ -223,7 +224,8 @@ function targetDifficulty(score: number | null): Difficulty {
 /**
  * A short drill on the given topics (or the student's weakest). Bank
  * questions come first, nearest the right difficulty and not answered in
- * the last week; the AI writes any that are missing.
+ * the last week; then new ones from approved templates (answers worked out
+ * in code); the AI writes any still missing.
  */
 export async function startDrill(user: UserRow, subject: string, chosen: string[], count = DRILL_SIZE) {
   if (!subject) throw new HttpError(400, "Pick a subject first.");
@@ -254,9 +256,12 @@ export async function startDrill(user: UserRow, subject: string, chosen: string[
     }
   }
 
+  const weakest = mastery.find((m) => topics.includes(m.topic));
+  if (picked.length < count) {
+    picked.push(...questionsFromTemplates({ subject, level: user.level, topics, count: count - picked.length, difficulty: targetDifficulty(weakest?.score ?? null) }));
+  }
   const missing = count - picked.length;
   if (missing > 0) {
-    const weakest = mastery.find((m) => topics.includes(m.topic));
     try {
       picked.push(...(await writeQuestionsWithAI(user, { subject, level: user.level, topics, count: missing, difficulty: targetDifficulty(weakest?.score ?? null) })));
     } catch (error) {

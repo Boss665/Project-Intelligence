@@ -10,6 +10,8 @@
  */
 import { DEFAULT_PROMPTS } from "./prompts";
 import type {
+  QuestionTemplate,
+  TemplateStatus,
   ReportReason,
   ReportedQuestion,
   WriterSettings,
@@ -107,6 +109,7 @@ export const keys = {
   coverage: (subject: string, level: string) => ["admin/questions/coverage", subject, level] as const,
   questionReports: ["admin/questions/reports"] as const,
   questionWriter: "admin/question-writer",
+  templates: (subject: string, level: string) => ["admin/questions/templates", subject, level] as const,
 };
 
 /** What the question bank screen filters by; empty means any. */
@@ -421,8 +424,17 @@ export const generateBankQuestions = (input: { subject: string; level: string; t
 export const listQuestionReports = () => get<ReportedQuestion[]>("/admin/question-reports");
 export const resolveQuestionReports = (questionId: string, action: "fixed" | "dismissed") =>
   call<{ closed: number }>("POST", `/admin/question-reports/${questionId}`, { action });
+export const listTemplates = (subject: string, level: string) => get<QuestionTemplate[]>(`/admin/templates${query({ subject, level })}`);
+export const addTemplate = (subject: string, level: string, template: unknown) => call<QuestionTemplate>("POST", "/admin/templates", { subject, level, template });
+export const editTemplate = (id: string, template: unknown) => call<QuestionTemplate>("PUT", `/admin/templates/${id}`, { template });
+export const setTemplateStatus = (id: string, status: TemplateStatus) => call<{ status: TemplateStatus }>("POST", `/admin/templates/${id}/status`, { status });
+export const deleteTemplate = (id: string) => call<void>("DELETE", `/admin/templates/${id}`);
+export const writeTemplates = (input: { subject: string; level: string; topic: string; count: number; difficulty?: Difficulty; showExamples: boolean }) =>
+  call<{ added: number; rejected: string[] }>("POST", "/admin/templates/write", input);
+export const fillFromTemplates = (input: { subject: string; level: string; topic?: string; perTemplate: number; reword: boolean }) =>
+  call<{ added: number; reworded: number }>("POST", "/admin/templates/fill", input);
 export const getQuestionWriter = () => get<WriterSettings>("/admin/question-writer");
-export const saveQuestionWriter = (input: { url: string; model: string; newKey?: string; clearKey?: boolean }) =>
+export const saveQuestionWriter = (input: { url: string; model: string; maxTokens?: number; newKey?: string; clearKey?: boolean }) =>
   call<WriterSettings>("PUT", "/admin/question-writer", input);
 export async function testQuestionWriter(input: { url: string; newKey?: string }) {
   try {

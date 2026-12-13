@@ -285,12 +285,21 @@ New students start on the **Free trial** plan: 3 days, with one usage limit that
 
 **Uploading in bulk.** Press **download the CSV template**, fill one row per question and upload it (up to 200 questions a file; Excel and Google Sheets can both save as CSV). The columns are `topic`, `difficulty` (easy, medium or hard), `type` (`mcq` or `structured`), `text`, `options` (MCQ choices separated by ` | `), `parts` (sub-questions, also separated by ` | `), `marks`, `answer` and `explanation`. Only `text` is required. A JSON list with the same fields works too. You can also upload a past paper as a PDF or Word file, or up to 20 photos of one paper's pages, and the AI reads the questions out of it. Everything waits under **Waiting for review** until you approve it; **Undo** on an upload removes its questions you haven't approved yet.
 
+**Question templates (best for maths).** A template is a question pattern whose numbers change every time, such as "{name} had ${a} and spent {b}% of it…". The app works out each answer from the template's formula, so answers are always right and questions cost nothing to make. Under **Question templates**:
+
+1. **Write templates:** pick a topic and press **Write templates**. The model set for the **Pro** tier on **AI tiers** writes them, so set Pro to your strongest (frontier) model. It's only told the subject, level and topic, unless you tick the box to show it up to 4 of your bank questions on that topic.
+2. **Check and approve:** each template shows 3 sample questions with their answers. **Approve** the good ones, **Reject** the rest, or **Edit** one (its JSON: blanks are `pick` from a list, `min`/`max`/`step` ranges or `calc` formulas; `rules` keep numbers sensible). A template that can't make questions can't be approved.
+3. **Use them:** drills that run short of bank questions now make new ones from approved templates before any AI is asked. **Make questions from templates** adds a batch straight to the bank; tick **Reword** to have your private question writer vary the wording. A rewording that changes any number is thrown away, so the worked-out answer always fits. **Retire** stops a template; the questions it made stay.
+
+Formulas can only do arithmetic (with functions like `round`, `frac`, `money` and `isWhole`); a template can't run code.
+
 **Your private question writer.** New questions can be written by a model you run yourself, on your own computer or a rented GPU, so your bank never goes to a shared AI service. Any server with an OpenAI-compatible API works: Ollama, vLLM, llama.cpp's server or LM Studio. Under **Private question writer** at the bottom of the screen:
 
 1. **Address:** where the app's server can reach it, for example `http://10.0.0.5:11434/v1` for Ollama. Don't open the GPU's port to the whole internet: connect the app's server and the GPU over a private network (such as Tailscale or WireGuard) or an SSH tunnel, and use that address.
 2. **Model:** the model's name on that server, for example `qwen2.5:32b-instruct`. A model of about 30B or larger, made to follow instructions, writes the most reliable answers.
-3. **Key:** only if your server asks for one.
-4. Press **Test**, then **Save**.
+3. **Key:** only if your server asks for one (vLLM's `--api-key`; always set one if the address is reachable from the internet).
+4. **Longest reply, in tokens:** 16,000 by default, which leaves room for a thinking model's working. Keep it below the context length the server was started with, less about 4,000.
+5. Press **Test**, then **Save**.
 
 Once it's saved:
 

@@ -361,12 +361,20 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
 
 /** A model on a home computer or rented GPU can be slow; give it longer than the shared AI. */
 const WRITER_TIMEOUT_MS = 300_000;
+/** The writer's longest reply when the admin hasn't set one: room for a thinking model's working and a batch of questions. */
+export const WRITER_DEFAULT_TOKENS = 16_000;
 
 /** The admin's private question writer, if one is set up. */
-export function privateWriter(): (Endpoint & { model: string }) | null {
+export function privateWriter(): (Endpoint & { model: string; maxTokens: number }) | null {
   const stored = getSetting<StoredWriter>("question_writer");
   if (!stored.url || !stored.model.trim()) return null;
-  return { name: "Private writer", baseUrl: apiBase(stored.url), key: stored.keyEnc ? decrypt(stored.keyEnc) : "", model: stored.model.trim() };
+  return {
+    name: "Private writer",
+    baseUrl: apiBase(stored.url),
+    key: stored.keyEnc ? decrypt(stored.keyEnc) : "",
+    model: stored.model.trim(),
+    maxTokens: stored.maxTokens || WRITER_DEFAULT_TOKENS,
+  };
 }
 
 /**
@@ -374,20 +382,23 @@ export function privateWriter(): (Endpoint & { model: string }) | null {
  * providers and no failover, so what's sent never leaves machines the admin
  * runs. It costs the student nothing against their plan's limits.
  */
-export async function generatePrivately(user: UserRow, input: GenerateInput): Promise<string> {
+export async function generatePrivately(user: UserRow, input: GenerateInput, options: { parallel?: boolean } = {}): Promise<string> {
   const writer = privateWriter();
   if (!writer) throw new HttpError(503, "The private question writer isn't set up. Add it on the Question bank page.");
   checkAccess(user);
   checkProduct(user, input.mode);
-  if (running.has(user.id)) throw new HttpError(429, "Wait for your last answer to finish, then try again.", "busy");
-  running.add(user.id);
+  // The admin's batches send several requests at once, which a server like vLLM answers together.
+  const lock = !options.parallel;
+  if (lock && running.has(user.id)) throw new HttpError(429, "Wait for your last answer to finish, then try again.", "busy");
+  if (lock) running.add(user.id);
   const tier = getSetting<TierSettings>("tiers").defaultTier;
   const messages: WireMessage[] = [{ role: "system", content: systemPrompt(user, tier, input) }, ...recentMessages(input.messages)];
   const record = db().prepare(
     "INSERT INTO usage (user_id, mode, tier, model, provider, tokens_in, tokens_out, cost, units, ok, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)"
   );
   try {
-    const reply = await complete(writer, writer.model, messages, input.maxReplyTokens, WRITER_TIMEOUT_MS);
+    // Thinking models spend part of the reply on their working, so the admin's limit applies, not the shared AI's.
+    const reply = await complete(writer, writer.model, messages, writer.maxTokens, WRITER_TIMEOUT_MS);
     record.run(user.id, input.mode, tier, writer.model, writer.name, reply.tokensIn, reply.tokensOut, 1, Date.now());
     return reply.text;
   } catch (error) {
@@ -395,7 +406,7 @@ export async function generatePrivately(user: UserRow, input: GenerateInput): Pr
     record.run(user.id, input.mode, tier, writer.model, writer.name, 0, 0, 0, Date.now());
     throw new HttpError(502, "The private question writer didn't answer. Check that it's running and that the server can reach it.");
   } finally {
-    running.delete(user.id);
+    if (lock) running.delete(user.id);
   }
 }
 

@@ -2062,7 +2062,7 @@ test("the question bank's CSV template puts each value under its own column", as
 const callApi = api;
 
 /** A stand-in for the admin's own model: records what it's sent, and answers with questions. */
-async function fakeWriter(reply: (call: number) => unknown) {
+async function fakeWriter(reply: (call: number, body: unknown) => unknown) {
   const requests: Array<{ model: string; text: string; authorization?: string }> = [];
   const server = createServer((req, res) => {
     let raw = "";
@@ -2072,7 +2072,7 @@ async function fakeWriter(reply: (call: number) => unknown) {
       if (req.method === "GET") return res.end('{"data":[]}');
       const parsed = JSON.parse(raw) as { model: string };
       requests.push({ model: parsed.model, text: raw, authorization: req.headers.authorization });
-      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply(requests.length)) } }] }));
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply(requests.length, parsed)) } }] }));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -2083,8 +2083,10 @@ test("the private question writer writes every question, modelled on the bank, a
   const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.77" });
   const level = "Primary 2";
   const admin = newAdminCookie();
-  await addLive(admin, level, { topic: "Money", difficulty: 1, type: "short", text: "SECRET bank question one: Ali has $5 and spends $2. How much is left?", marks: 1, answer: "$3" });
-  await addLive(admin, level, { topic: "Money", difficulty: 1, type: "short", text: "SECRET bank question two: A pen costs $2. How much do 3 pens cost?", marks: 1, answer: "$6" });
+  for (const text of ["SECRET bank question one: Ali has $5 and spends $2. How much is left?", "SECRET bank question two: A pen costs $2. How much do 3 pens cost?"]) {
+    const added = await api("POST", "admin/questions", { cookie: admin, json: { subject: "Mathematics", level, question: { topic: "Money", difficulty: 1, type: "short", text, marks: 1, answer: "$3" } } });
+    assert.equal(added.status, 200);
+  }
   const shared = await fakeVisionGateway(() => ({ questions: [1, 2, 3].map((n) => ({ topic: "Money", difficulty: 1, type: "short", text: `Shared question ${n}`, marks: 1, answer: `${n}` })) }));
   const writer = await fakeWriter((call) => ({
     questions: [
@@ -2104,7 +2106,7 @@ test("the private question writer writes every question, modelled on the bank, a
 
     assert.equal((await api("PUT", "admin/question-writer", { cookie: cookieFor(addStudent()), json: { url: writer.url, model: "x" } })).status, 403);
     const saved = (await (await api("PUT", "admin/question-writer", { cookie: admin, json: { url: writer.url, model: "local-model" } })).json()) as Record<string, unknown>;
-    assert.deepEqual(saved, { url: writer.url, keyLast4: null, model: "local-model" });
+    assert.deepEqual(saved, { url: writer.url, keyLast4: null, model: "local-model", maxTokens: 16000 });
     const tested = (await (await api("POST", "admin/question-writer/test", { cookie: admin, json: { url: writer.url } })).json()) as { note: string };
     assert.match(tested.note, /^Connected/);
 
@@ -2181,4 +2183,140 @@ test("students report a question; three reports take it out of drills until the 
   const gone = (await (await api("GET", "admin/question-reports", { cookie: admin })).json()) as Reported;
   assert.ok(!gone.some((r) => r.question.id === ids[1]));
   assert.equal((db().prepare("SELECT COUNT(*) AS n FROM question_reports WHERE question_id = ? AND status = 'open'").get(ids[1]) as { n: number }).n, 0);
+});
+
+test("the template calculator does arithmetic and nothing else", async () => {
+  const { evaluate, fillText, fraction, mixed } = await import("../lib/template-math");
+  assert.equal(evaluate("2 + 3 * 4 ^ 2 / 8", {}), 8);
+  assert.equal(evaluate("-(a - b) % 4", { a: 3, b: 10 }), 3);
+  assert.equal(evaluate("round(a * b / 100, 2)", { a: 37.5, b: 12 }), 4.5);
+  assert.equal(evaluate("a > b && isWhole(a / 4) || 0", { a: 12, b: 3 }), 1);
+  assert.equal(evaluate("0.1 + 0.2 == 0.3", {}), 1, "tiny rounding errors don't break comparisons");
+  assert.equal(evaluate("name", { name: "Mei" }), "Mei");
+  assert.deepEqual([fraction(0.75), fraction(3.5), mixed(3.5), fraction(4)], ["3/4", "7/2", "3 1/2", "4"]);
+  assert.equal(fillText("{name} has ${money(a)} and {{note}} {a / 3}", { name: "Ali", a: 10 }), "Ali has $10.00 and {note} 3.3333");
+  for (const bad of ["constructor", "__proto__", "toString(1)", "process.exit(1)", "a; b", "require('fs')", "this", "[1]", "x => 1", "1 +"]) {
+    assert.throws(() => evaluate(bad, { a: 1, b: 2 }), Error, bad);
+  }
+  assert.throws(() => evaluate("1 / 0", {}), /isn't a number/);
+  assert.throws(() => evaluate("name * 2", { name: "Mei" }), /text, not a number/);
+});
+
+test("a template keeps its rules every time, and multiple choice gets four different options", async () => {
+  const { cleanSpec, makeQuestion } = await import("./templates");
+  const spec = cleanSpec({
+    topic: "Percentage",
+    difficulty: 2,
+    type: "mcq",
+    text: "{name} had ${a}. She spent {b}% of it. How much is left?",
+    vars: { name: { pick: ["Mei", "Siti"] }, a: { min: 20, max: 200, step: 5 }, b: { pick: [10, 20, 25, 50] }, spent: { calc: "a * b / 100" } },
+    rules: ["isWhole(spent)"],
+    answer: "a - spent",
+    answerText: "${money(answer)}",
+    distractors: ["spent", "a + spent", "a - b"],
+    explanation: "{b}% of ${a} is ${money(spent)}.",
+    marks: 2,
+  });
+  assert.ok(typeof spec !== "string", String(spec));
+  for (let i = 0; i < 200; i++) {
+    const q = makeQuestion(spec);
+    const [, a, b] = /had \$(\d+)\. She spent (\d+)%/.exec(q.text)!.map(Number);
+    assert.ok(Number.isInteger((a * b) / 100), q.text);
+    assert.equal(q.answer, `$${(a - (a * b) / 100).toFixed(2)}`);
+    assert.equal(new Set(q.options).size, 4);
+    assert.ok(q.options!.includes(q.answer));
+  }
+  assert.equal(typeof cleanSpec({ text: "x", topic: "t", answer: "1", vars: { round: { min: 1, max: 2 } } }), "string", "a blank can't shadow a function");
+  const never = cleanSpec({ text: "{a}", topic: "t", answer: "a", vars: { a: { min: 1, max: 5 } }, rules: ["a > 10"] });
+  assert.throws(() => makeQuestion(never as Exclude<typeof never, string>), /rules were never all true/);
+});
+
+test("templates: the Pro model writes them, the admin approves, drills and batches make questions with code-worked answers", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.79" });
+  const level = "Primary 4";
+  const admin = newAdminCookie();
+  const added = await api("POST", "admin/questions", {
+    cookie: admin,
+    json: { subject: "Mathematics", level, question: { topic: "Rectangle area", difficulty: 1, type: "short", text: "PRIVATE bank question about a 4 cm square", marks: 1, answer: "16 cm²" } },
+  });
+  assert.equal(added.status, 200);
+  const good = {
+    topic: "Rectangle area",
+    difficulty: 1,
+    type: "short",
+    text: "A rectangle is {l} cm long and {w} cm wide. What is its area?",
+    vars: { l: { min: 3, max: 15 }, w: { min: 2, max: 9 } },
+    rules: ["l > w"],
+    answer: "l * w",
+    answerText: "{answer} cm²",
+    explanation: "Area = {l} × {w} = {answer} cm².",
+    marks: 1,
+  };
+  const shared = await fakeVisionGateway(() => ({ templates: [good, { ...good, text: "{l} and {zz}", vars: { l: { min: 1, max: 2 } } }] }));
+  try {
+    const write = (json: Record<string, unknown>) => api("POST", "admin/templates/write", { cookie: admin, json: { subject: "Mathematics", level, topic: "Rectangle area", count: 2, ...json } });
+    const written = (await (await write({})).json()) as { added: number; rejected: string[] };
+    assert.equal(written.added, 1);
+    assert.match(written.rejected[0], /Template 2 doesn't work: \w+ isn't defined/);
+    assert.equal(shared.requests[0].model, "text-model");
+    assert.ok(!JSON.stringify(shared.requests[0]).includes("PRIVATE bank question"), "bank questions aren't sent unless asked");
+    await write({ showExamples: true });
+    assert.ok(JSON.stringify(shared.requests[1]).includes("PRIVATE bank question"), "sent when the admin ticks the box");
+
+    type Template = { id: string; status: string; samples: Array<{ text: string; answer: string }> };
+    const list = async () => (await (await api("GET", `admin/templates?subject=Mathematics&level=${encodeURIComponent(level)}`, { cookie: admin })).json()) as Template[];
+    const [first, second] = await list();
+    assert.equal(first.status, "review");
+    for (const s of first.samples) {
+      const [, l, w] = /(\d+) cm long and (\d+) cm wide/.exec(s.text)!.map(Number);
+      assert.equal(s.answer, `${l * w} cm²`);
+    }
+    // A drill before approval doesn't use it.
+    const student = cookieFor(addLevelStudent(level));
+    const before = shared.requests.length;
+    await api("POST", `admin/templates/${first.id}/status`, { cookie: admin, json: { status: "live" } });
+    await api("DELETE", `admin/templates/${second.id}`, { cookie: admin });
+    assert.equal((await list()).length, 1);
+
+    // An edit must still make questions.
+    assert.equal((await api("PUT", `admin/templates/${first.id}`, { cookie: admin, json: { template: { ...good, rules: ["l > 100"] } } })).status, 400);
+
+    const drill = (await (await api("POST", "practice/drills", { cookie: student, json: { subject: "Mathematics", topics: ["Rectangle area"] } })).json()) as {
+      id: string;
+      questions: Array<{ id: string; text: string }>;
+    };
+    assert.equal(drill.questions.length, 5);
+    assert.equal(shared.requests.length, before, "the template filled the drill, no AI needed");
+    const made = drill.questions.find((q) => q.text.startsWith("A rectangle"))!;
+    const [, l, w] = /(\d+) cm long and (\d+) cm wide/.exec(made.text)!.map(Number);
+    const marked = (await (await api("POST", `practice/sessions/${drill.id}/answer`, { cookie: student, json: { questionId: made.id, response: `${l * w} cm²` } })).json()) as {
+      marksGot: number;
+    };
+    assert.equal(marked.marksGot, 1, "marked in code against the worked-out answer");
+
+    // Rewording on the private writer: one keeps the numbers, one changes them and is thrown away.
+    const writer = await fakeWriter((_, body) => {
+      const texts = JSON.parse((body as { messages: Array<{ role: string; content: string }> }).messages.at(-1)!.content) as string[];
+      return { questions: texts.map((t, i) => (i === 0 ? `Look at this shape. ${t.replace("What is its area?", "Find the area.")}` : t.replace(/\d+/, "999"))) };
+    });
+    setSetting("question_writer", { url: writer.url, keyEnc: null, keyLast4: null, model: "qwen" });
+    try {
+      const filled = (await (await api("POST", "admin/templates/fill", { cookie: admin, json: { subject: "Mathematics", level, perTemplate: 3, reword: true } })).json()) as {
+        added: number;
+        reworded: number;
+      };
+      assert.deepEqual(filled, { added: 3, reworded: 1 });
+      const bank = (await (await api("GET", `admin/questions?subject=Mathematics&level=${encodeURIComponent(level)}&status=live&topic=Rectangle%20area`, { cookie: admin })).json()) as Array<{
+        text: string;
+        source: string;
+      }>;
+      assert.ok(bank.some((q) => q.text.startsWith("Look at this shape.")));
+      assert.ok(!bank.some((q) => q.text.includes("999")), "a rewording that changed a number was thrown away");
+    } finally {
+      setSetting("question_writer", { url: "", keyEnc: null, keyLast4: null, model: "" });
+      writer.close();
+    }
+  } finally {
+    shared.close();
+  }
 });
