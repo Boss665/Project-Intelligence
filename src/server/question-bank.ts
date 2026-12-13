@@ -213,8 +213,8 @@ export const CSV_COLUMNS = ["topic", "difficulty", "type", "text", "options", "p
 export const CSV_TEMPLATE =
   CSV_COLUMNS.join(",") +
   "\n" +
-  'Fractions,easy,mcq,What is 1/2 + 1/4?,1/4 | 2/4 | 3/4 | 1,1,,1,"3/4","Change 1/2 to 2/4, then add."\n' +
-  'Area and perimeter,medium,structured,A rectangle is 8 cm long and 5 cm wide.,Find its area. | Find its perimeter.,,4,"(a) 40 cm² (b) 26 cm",Area = length × width; perimeter = 2 × (length + width).\n';
+  'Fractions,easy,mcq,What is 1/2 + 1/4?,1/4 | 2/4 | 3/4 | 1,,1,3/4,"Change 1/2 to 2/4, then add."\n' +
+  'Area and perimeter,medium,structured,A rectangle is 8 cm long and 5 cm wide.,,Find its area. | Find its perimeter.,4,"(a) 40 cm² (b) 26 cm",Area = length × width; perimeter = 2 × (length + width).\n';
 
 /** Rows of a CSV file as raw questions, plus a note for each row that can't be read. */
 export function csvQuestions(text: string) {

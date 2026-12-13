@@ -2049,3 +2049,10 @@ test("a subscription's promo code comes off the first payment only, and its firs
     stripe.close();
   }
 });
+
+test("the question bank's CSV template puts each value under its own column", async () => {
+  const { CSV_TEMPLATE, csvQuestions } = await import("./question-bank");
+  const [mcq, structured] = csvQuestions(CSV_TEMPLATE);
+  assert.deepEqual([mcq.options, mcq.parts, mcq.marks, mcq.answer], ["1/4 | 2/4 | 3/4 | 1", "", "1", "3/4"]);
+  assert.deepEqual([structured.options, structured.parts, structured.marks], ["", "Find its area. | Find its perimeter.", "4"]);
+});
