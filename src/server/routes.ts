@@ -65,6 +65,7 @@ import {
 import { usageWindows } from "./limits";
 import {
   type Access,
+  adminTwoFactorRequired,
   clientIp,
   endAllSessions,
   endOtherSessions,
@@ -92,6 +93,9 @@ import * as relax from "./relax";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 import { checkTotp, newTotpSecret, totpUri } from "./totp";
+import { adminLog, adminSignedIn, logAdmin } from "./admin-log";
+import { adminIpAllowed } from "./client-ip";
+import { canonicalEmail, signupFlags } from "./signup-checks";
 import { cardPortal, checkPayment, handleWebhook, openCheckout, priceCents, setRenewal, stripeReady, type SubscriptionRow } from "./stripe";
 import { sgd } from "@/lib/refunds";
 import { decideRefund, refundOffers, requestRefund } from "./refunds";
@@ -199,6 +203,7 @@ function toCurrentUser(user: UserRow): CurrentUser {
     linkCode: linkCodeFor(user),
     parentName: parentNameOf(user),
     twoFactor: Boolean(user.totp_secret),
+    ...(user.role === "admin" ? { twoFactorRequired: adminTwoFactorRequired() } : {}),
   };
 }
 
@@ -231,6 +236,12 @@ const signUp: Handler = async ({ request }) => {
   // this can't be used to check many addresses for accounts.
   if (takeAttempt(ipKey, 5, 60 * 60_000)) throw new HttpError(429, "Too many sign-ups from here. Try again in an hour.");
   await checkHuman(input.turnstileToken, "signup", clientIp(request));
+  // Signs of one person making many accounts, shown to the admin beside the request.
+  const canonical = canonicalEmail(email);
+  const twin = db().prepare("SELECT email FROM users WHERE email_canonical = ? AND email != ? LIMIT 1").get(canonical, email) as
+    | { email: string }
+    | undefined;
+  const flags = await signupFlags(email, twin?.email ?? null);
   const waiting = db().prepare("SELECT COUNT(*) AS n FROM users WHERE status = 'waiting'").get() as { n: number };
   if (waiting.n >= 500) throw new HttpError(503, "Sign-ups are paused for now. Please try again later.");
   if (db().prepare("SELECT 1 FROM users WHERE email = ?").get(email)) {
@@ -240,9 +251,9 @@ const signUp: Handler = async ({ request }) => {
   const id = newId("u");
   db()
     .prepare(
-      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, 'waiting', 'studylite', ?, ?, ?)"
+      "INSERT INTO users (id, name, email, email_canonical, signup_flags, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', 'studylite', ?, ?, ?)"
     )
-    .run(id, name, email, hashPassword(password), role, REGIONS[0], level, Date.now());
+    .run(id, name, email, canonical, JSON.stringify(flags), hashPassword(password), role, REGIONS[0], level, Date.now());
   return withCookie({ role, status: "waiting" }, startSession(id));
 };
 
@@ -267,19 +278,22 @@ const signIn: Handler = async ({ request }) => {
     throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
   }
   const user = db().prepare("SELECT * FROM users WHERE email = ?").get(email) as UserRow | undefined;
+  // From outside ADMIN_ALLOWED_IPS the admin account answers like a wrong password, so it doesn't confirm itself.
+  const blocked = user?.role === "admin" && !adminIpAllowed(ip);
 
   // The admin's backup sign-in, for a lost password or phone: the backup code instead of password and app code.
   if (input.backupCode !== undefined) {
     // Checked first, so the time taken doesn't depend on whether the email exists.
     const codeOk = backupCodeMatches(input.backupCode);
-    if (!user || user.role !== "admin" || !codeOk) throw new HttpError(401, "That email or backup code isn't right.");
+    if (!user || user.role !== "admin" || blocked || !codeOk) throw new HttpError(401, "That email or backup code isn't right.");
     refundAttempt(emailKey);
     refundAttempt(key);
+    adminSignedIn(user, ip, "backup code");
     return withCookie({ role: user.role, status: user.status }, startSession(user.id));
   }
 
   const passwordOk = verifyPassword(password, user?.password_hash ?? DUMMY_HASH);
-  if (!user || !passwordOk) throw new HttpError(401, "That email or password isn't right.");
+  if (!user || blocked || !passwordOk) throw new HttpError(401, "That email or password isn't right.");
   refundAttempt(emailKey); // Wrong authenticator codes are tracked separately below.
   if (user.totp_secret) {
     if (!input.totpCode) {
@@ -297,6 +311,7 @@ const signIn: Handler = async ({ request }) => {
     db().prepare("UPDATE users SET totp_last_step = ? WHERE id = ?").run(step, user.id);
   }
   refundAttempt(key);
+  if (user.role === "admin") adminSignedIn(user, ip, user.totp_secret ? "password and app code" : "password only");
   return withCookie({ role: user.role, status: user.status }, startSession(user.id));
 };
 
@@ -426,6 +441,9 @@ const enableTwoFactor: Handler = async ({ request, user }) => {
 };
 
 const disableTwoFactor: Handler = async ({ request, user }) => {
+  if (user.role === "admin" && adminTwoFactorRequired()) {
+    throw new HttpError(400, "The admin panel needs two-step sign-in, so it can't be turned off. To move it to a new phone, sign in with the backup code and set it up again.");
+  }
   await checkOwnPassword(request, user);
   db().prepare("UPDATE users SET totp_secret = '', totp_pending = '' WHERE id = ?").run(user.id);
   return toCurrentUser({ ...user, totp_secret: "", totp_pending: "" });
@@ -1088,6 +1106,15 @@ const applyPromo: Handler = async ({ request, user }) => {
 
 /* ---------- admin: users ---------- */
 
+function readFlags(value: string): string[] {
+  try {
+    const flags: unknown = JSON.parse(value || "[]");
+    return Array.isArray(flags) ? flags.filter((f): f is string => typeof f === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 const listPending: Handler = () =>
   (
     db().prepare("SELECT * FROM users WHERE role IN ('student', 'parent', 'member') AND status = 'waiting' ORDER BY created_at").all() as unknown as UserRow[]
@@ -1099,6 +1126,7 @@ const listPending: Handler = () =>
       level: u.level,
       role: u.role === "parent" || u.role === "member" ? u.role : "student",
       requestedOn: formatDate(u.created_at),
+      flags: readFlags(u.signup_flags),
     })
   );
 
@@ -1655,9 +1683,9 @@ const addChild: Handler = async ({ request, user }) => {
   const id = newId("u");
   db()
     .prepare(
-      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, parent_id, created_at) VALUES (?, ?, ?, ?, 'student', 'active', 'studylite', ?, ?, ?, ?)"
+      "INSERT INTO users (id, name, email, email_canonical, password_hash, role, status, plan_id, region, level, parent_id, created_at) VALUES (?, ?, ?, ?, ?, 'student', 'active', 'studylite', ?, ?, ?, ?)"
     )
-    .run(id, name, email, hashPassword(password), REGIONS[0], level, user.id, Date.now());
+    .run(id, name, email, canonicalEmail(email), hashPassword(password), REGIONS[0], level, user.id, Date.now());
   startTrial(id);
   return { ok: true };
 };
@@ -1682,9 +1710,9 @@ const addAccount: Handler = async ({ request }) => {
   const id = newId("u");
   db()
     .prepare(
-      "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, 'active', 'studylite', ?, ?, ?)"
+      "INSERT INTO users (id, name, email, email_canonical, password_hash, role, status, plan_id, region, level, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', 'studylite', ?, ?, ?)"
     )
-    .run(id, name, email, hashPassword(password), role, REGIONS[0], level, Date.now());
+    .run(id, name, email, canonicalEmail(email), hashPassword(password), role, REGIONS[0], level, Date.now());
   startTrial(id);
   return { ok: true };
 };
@@ -2064,6 +2092,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/admin/papers/:id/duplicate", "admin", duplicateAdminPaper],
   ["GET", "/admin/papers/:id/download", "admin", downloadAdminPaper],
   ["GET", "/admin/usage", "admin", getUsage],
+  ["GET", "/admin/access-log", "admin", () => adminLog()],
   ["GET", "/admin/spend", "admin", getSpend],
   ["PUT", "/admin/spend", "admin", putSpend],
 ];
@@ -2115,7 +2144,8 @@ function sameSite(request: Request) {
 
 export async function handle(request: Request, segments: string[]): Promise<Response> {
   try {
-    rateLimit("ip", clientIp(request));
+    const ip = clientIp(request);
+    rateLimit("ip", ip);
     // Refuse oversized bodies before reading them, so a huge upload can't fill the server's memory.
     // A body sent in chunks has no stated size to check, and the app's own pages never send one.
     if (request.headers.has("transfer-encoding")) throw new HttpError(411, "That request couldn't be read.");
@@ -2126,13 +2156,18 @@ export async function handle(request: Request, segments: string[]): Promise<Resp
       if (method !== request.method) continue;
       const params = match(pattern, segments);
       if (!params) continue;
+      // Outside ADMIN_ALLOWED_IPS the admin routes don't exist, so they don't even confirm there's a panel.
+      if (access === "admin" && !adminIpAllowed(ip)) throw new HttpError(404, "Not found.");
       if (method !== "GET" && !sameSite(request)) throw new HttpError(403, "That request came from another site.");
       const user = requireAccess(request, access) as UserRow;
       if (user) {
         rateLimit("user", user.id);
         const heavy = HEAVY[`${method} ${pattern}`];
         if (heavy) rateLimit(heavy, user.id);
+        // Many accounts from one address can't add up to more AI than RATE_LIMITS.aiIp allows.
+        if (heavy === "ai") rateLimit("aiIp", ip);
       }
+      if (access === "admin" && method !== "GET") logAdmin(user.id, ip, `${method} /${segments.join("/")}`);
       const result = await handler({ request, url: new URL(request.url), user, params });
       if (result instanceof Response) return result;
       return Response.json(result ?? { ok: true }, { headers: { "cache-control": "no-store" } });

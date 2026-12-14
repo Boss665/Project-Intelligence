@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ADMIN_URL, MAIN_DOMAIN } from "@/lib/config";
+import { adminIpAllowed, clientIp } from "@/server/client-ip";
 
 const hostList = (value: string) =>
   value
@@ -51,7 +52,7 @@ const STUDY_ONLY = ["/family", "/study", "/worksheets", "/tutoring", "/syllabus"
 const under = (path: string, prefixes: string[]) => prefixes.some((p) => path === p || path.startsWith(`${p}/`));
 
 /**
- * Four jobs:
+ * Four jobs, once admin pages are hidden from addresses outside ADMIN_ALLOWED_IPS:
  * 1. On the main domain, show the product website (src/app/site) at "/" and
  *    send any other path to the same path on the app's subdomain.
  * 2. On the Chat site's host, show the pages in src/app/chat-app at the same
@@ -71,6 +72,12 @@ export function proxy(request: NextRequest) {
   const scheme = request.headers.get("x-forwarded-proto") ?? request.nextUrl.protocol.replace(":", "");
 
   if (LEGAL_PATHS.includes(path)) return NextResponse.next();
+
+  // Outside ADMIN_ALLOWED_IPS the admin pages are an ordinary "not found", so they don't confirm a panel is there.
+  // (The API refuses the same addresses on its own; this only keeps the screens quiet.)
+  if (under(path, ADMIN_ONLY) && !adminIpAllowed(clientIp(request))) {
+    return NextResponse.rewrite(new URL("/not-found-admin", request.url), { status: 404 });
+  }
 
   if (SITE_HOSTS.includes(hostname)) {
     if (path === "/") return NextResponse.rewrite(new URL("/site", request.url));

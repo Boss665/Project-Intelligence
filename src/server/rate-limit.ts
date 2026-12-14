@@ -22,6 +22,13 @@ export const RATE_LIMITS = {
   user: 60,
   /** AI requests (chat, study sets, worksheets, tutoring) per account: one every 7 seconds or so. */
   ai: 8,
+  /**
+   * AI requests from one address, all accounts together, so a script running
+   * many accounts in parallel can't multiply the per-account limit past
+   * about 19 accounts' worth. High on purpose: a class drilling together on
+   * one school network sends an answer every few seconds each.
+   */
+  aiIp: 150,
   /** File uploads and worksheet downloads per account: these are heavy to process. */
   files: 6,
 } as const;
