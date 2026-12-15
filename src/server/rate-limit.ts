@@ -45,6 +45,11 @@ export class RateLimited extends HttpError {
   }
 }
 
+/** Forgets every count. For tests, so each starts with a fresh minute. */
+export function resetRateLimits() {
+  counters.clear();
+}
+
 /** Counts one request against `bucket` for `who`; throws RateLimited if it's over. */
 export function rateLimit(bucket: RateBucket, who: string, now = Date.now()) {
   const key = `${bucket}:${who}`;

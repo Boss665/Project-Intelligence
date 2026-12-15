@@ -11,6 +11,11 @@
 import { DEFAULT_PROMPTS } from "./prompts";
 import type {
   AdminLogEntry,
+  QuestionTemplate,
+  TemplateStatus,
+  ReportReason,
+  ReportedQuestion,
+  WriterSettings,
   RefundOffer,
   Subscription,
   Difficulty,
@@ -104,6 +109,9 @@ export const keys = {
   paper: (id: string) => ["admin/paper", id] as const,
   bank: (filter: BankFilter) => ["admin/questions", filter] as const,
   coverage: (subject: string, level: string) => ["admin/questions/coverage", subject, level] as const,
+  questionReports: ["admin/questions/reports"] as const,
+  questionWriter: "admin/question-writer",
+  templates: (subject: string, level: string) => ["admin/questions/templates", subject, level] as const,
 };
 
 /** What the question bank screen filters by; empty means any. */
@@ -318,6 +326,9 @@ export const saveResponses = (id: string, responses: Record<string, string>) =>
   call<{ saved: number }>("PUT", `/practice/sessions/${id}/responses`, { responses }, true);
 export const finishPractice = (id: string, responses?: Record<string, string>) =>
   call<PracticeSession>("POST", `/practice/sessions/${id}/finish`, responses ? { responses } : {});
+/** Tells the admin a question has a problem. */
+export const reportQuestion = (sessionId: string, input: { questionId: string; reason: ReportReason; note: string }) =>
+  call<{ pulled: boolean }>("POST", `/practice/sessions/${sessionId}/report`, input);
 export const listStudentPapers = (subject: string) => get<StudentPaper[]>(`/practice/papers${query({ subject })}`);
 export const startPaper = (id: string) => call<PracticeSession>("POST", `/practice/papers/${id}/start`);
 /** Where the browser downloads a paper's zip from. */
@@ -410,6 +421,30 @@ export const editBankQuestion = (id: string, changes: Partial<BankQuestion>) => 
 export const deleteBankQuestion = (id: string) => call<void>("DELETE", `/admin/questions/${id}`);
 export const reviewBankQuestions = (action: "approve" | "reject", ids: string[]) =>
   call<{ changed?: number; removed?: number }>("POST", "/admin/questions/review", { action, ids });
+export const generateBankQuestions = (input: { subject: string; level: string; topic: string; count: number; difficulty?: Difficulty }) =>
+  call<{ added: number; modelledOn: number }>("POST", "/admin/questions/generate", input);
+export const listQuestionReports = () => get<ReportedQuestion[]>("/admin/question-reports");
+export const resolveQuestionReports = (questionId: string, action: "fixed" | "dismissed") =>
+  call<{ closed: number }>("POST", `/admin/question-reports/${questionId}`, { action });
+export const listTemplates = (subject: string, level: string) => get<QuestionTemplate[]>(`/admin/templates${query({ subject, level })}`);
+export const addTemplate = (subject: string, level: string, template: unknown) => call<QuestionTemplate>("POST", "/admin/templates", { subject, level, template });
+export const editTemplate = (id: string, template: unknown) => call<QuestionTemplate>("PUT", `/admin/templates/${id}`, { template });
+export const setTemplateStatus = (id: string, status: TemplateStatus) => call<{ status: TemplateStatus }>("POST", `/admin/templates/${id}/status`, { status });
+export const deleteTemplate = (id: string) => call<void>("DELETE", `/admin/templates/${id}`);
+export const writeTemplates = (input: { subject: string; level: string; topic: string; count: number; difficulty?: Difficulty; showExamples: boolean }) =>
+  call<{ added: number; rejected: string[] }>("POST", "/admin/templates/write", input);
+export const fillFromTemplates = (input: { subject: string; level: string; topic?: string; perTemplate: number; reword: boolean }) =>
+  call<{ added: number; reworded: number }>("POST", "/admin/templates/fill", input);
+export const getQuestionWriter = () => get<WriterSettings>("/admin/question-writer");
+export const saveQuestionWriter = (input: { url: string; model: string; maxTokens?: number; newKey?: string; clearKey?: boolean }) =>
+  call<WriterSettings>("PUT", "/admin/question-writer", input);
+export async function testQuestionWriter(input: { url: string; newKey?: string }) {
+  try {
+    return (await call<{ note: string }>("POST", "/admin/question-writer/test", input, true)).note;
+  } catch (error) {
+    return error instanceof Error ? error.message : "Couldn't run the test";
+  }
+}
 export const listQuestionUploads = () => get<QuestionUpload[]>("/admin/question-uploads");
 export const undoQuestionUpload = (id: string) => call<{ removed: number; kept: number }>("DELETE", `/admin/question-uploads/${id}`);
 /** Where the browser downloads the question bank CSV template from. */

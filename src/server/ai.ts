@@ -12,7 +12,7 @@ import type { ChatMessage, Effort, Mode, Plan, PromptBlock, SpendSettings, Tier,
 import { HttpError, readProfile, type UserRow } from "./auth";
 import { checkAccess } from "./billing";
 import { decrypt } from "./crypto";
-import { db, getSetting, type StoredGateway } from "./db";
+import { db, getSetting, type StoredGateway, type StoredWriter } from "./db";
 import { checkLimits } from "./limits";
 import { isPeakHour, startOf } from "./time";
 
@@ -116,12 +116,13 @@ export function countTokens(usage: ReportedUsage | undefined) {
   return { tokensIn, tokensOut: tokensOut + Math.max(0, n(usage.total_tokens) - tokensIn - tokensOut) };
 }
 
-async function complete(endpoint: Endpoint, model: string, messages: WireMessage[], maxTokens?: number): Promise<Completion> {
+async function complete(endpoint: Endpoint, model: string, messages: WireMessage[], maxTokens?: number, timeoutMs = 120_000): Promise<Completion> {
   const response = await fetch(`${endpoint.baseUrl}/chat/completions`, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${endpoint.key}` },
+    // A model on your own machine often has no key.
+    headers: { "content-type": "application/json", ...(endpoint.key ? { authorization: `Bearer ${endpoint.key}` } : {}) },
     body: JSON.stringify({ model, messages, ...(maxTokens ? { max_tokens: maxTokens } : {}) }),
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) {
     const detail = (await response.text().catch(() => "")).slice(0, 300);
@@ -140,7 +141,7 @@ async function complete(endpoint: Endpoint, model: string, messages: WireMessage
 /** A quick check that an address and key work, for the admin "Test" buttons. */
 export async function testEndpoint(baseUrl: string, key: string) {
   const response = await fetch(`${apiBase(baseUrl)}/models`, {
-    headers: { authorization: `Bearer ${key}` },
+    headers: key ? { authorization: `Bearer ${key}` } : {},
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? "the key was refused" : `it answered with error ${response.status}`);
@@ -354,6 +355,59 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
     throw new HttpError(502, "The AI couldn't read the page images. Check that the model for reading scanned papers (on the AI tiers page) can read images.");
   }
   throw new HttpError(502, "The AI couldn't answer just now. Please try again in a moment.");
+}
+
+/* ---------- the private question writer ---------- */
+
+/** A model on a home computer or rented GPU can be slow; give it longer than the shared AI. */
+const WRITER_TIMEOUT_MS = 300_000;
+/** The writer's longest reply when the admin hasn't set one: room for a thinking model's working and a batch of questions. */
+export const WRITER_DEFAULT_TOKENS = 16_000;
+
+/** The admin's private question writer, if one is set up. */
+export function privateWriter(): (Endpoint & { model: string; maxTokens: number }) | null {
+  const stored = getSetting<StoredWriter>("question_writer");
+  if (!stored.url || !stored.model.trim()) return null;
+  return {
+    name: "Private writer",
+    baseUrl: apiBase(stored.url),
+    key: stored.keyEnc ? decrypt(stored.keyEnc) : "",
+    model: stored.model.trim(),
+    maxTokens: stored.maxTokens || WRITER_DEFAULT_TOKENS,
+  };
+}
+
+/**
+ * Like generate, but on the private question writer only: no gateway, no
+ * providers and no failover, so what's sent never leaves machines the admin
+ * runs. It costs the student nothing against their plan's limits.
+ */
+export async function generatePrivately(user: UserRow, input: GenerateInput, options: { parallel?: boolean } = {}): Promise<string> {
+  const writer = privateWriter();
+  if (!writer) throw new HttpError(503, "The private question writer isn't set up. Add it on the Question bank page.");
+  checkAccess(user);
+  checkProduct(user, input.mode);
+  // The admin's batches send several requests at once, which a server like vLLM answers together.
+  const lock = !options.parallel;
+  if (lock && running.has(user.id)) throw new HttpError(429, "Wait for your last answer to finish, then try again.", "busy");
+  if (lock) running.add(user.id);
+  const tier = getSetting<TierSettings>("tiers").defaultTier;
+  const messages: WireMessage[] = [{ role: "system", content: systemPrompt(user, tier, input) }, ...recentMessages(input.messages)];
+  const record = db().prepare(
+    "INSERT INTO usage (user_id, mode, tier, model, provider, tokens_in, tokens_out, cost, units, ok, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)"
+  );
+  try {
+    // Thinking models spend part of the reply on their working, so the admin's limit applies, not the shared AI's.
+    const reply = await complete(writer, writer.model, messages, writer.maxTokens, WRITER_TIMEOUT_MS);
+    record.run(user.id, input.mode, tier, writer.model, writer.name, reply.tokensIn, reply.tokensOut, 1, Date.now());
+    return reply.text;
+  } catch (error) {
+    console.error("[ai] Private writer failed:", error instanceof Error ? error.message : error);
+    record.run(user.id, input.mode, tier, writer.model, writer.name, 0, 0, 0, Date.now());
+    throw new HttpError(502, "The private question writer didn't answer. Check that it's running and that the server can reach it.");
+  } finally {
+    if (lock) running.delete(user.id);
+  }
 }
 
 /** Pulls the JSON object out of a reply, even if the model wrapped it in other text. */

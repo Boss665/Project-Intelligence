@@ -342,7 +342,78 @@ export type Difficulty = 1 | 2 | 3;
 /** review: waiting for an admin to approve it; live: students can be given it. */
 export type BankStatus = "review" | "live";
 /** bank: typed in by an admin; upload: read from an uploaded file; ai: written by the AI to fill a gap. */
-export type BankSource = "bank" | "upload" | "ai";
+export type BankSource = "bank" | "upload" | "ai" | "template";
+
+/** How one blank in a question template gets its value. */
+export type TemplateVar = { pick: Array<string | number> } | { min: number; max: number; step?: number } | { calc: string };
+
+/**
+ * A question pattern whose numbers change each time. The app works out the
+ * answer from the formula, so it is always right.
+ */
+export interface TemplateSpec {
+  topic: string;
+  difficulty: Difficulty;
+  type: "short" | "mcq";
+  /** The question, with {formulas} in braces, e.g. "{name} has ${a}." */
+  text: string;
+  /** Each blank's values, picked in order (a calc can use the ones before it). */
+  vars: Record<string, TemplateVar>;
+  /** Formulas that must all be true, e.g. "a > b" or "isWhole(a / 4)". */
+  rules: string[];
+  /** The formula for the correct answer. */
+  answer: string;
+  /** How the answer is written, with {answer} for its value, e.g. "${money(answer)}". */
+  answerText: string;
+  /** Multiple choice only: formulas for the wrong options. */
+  distractors?: string[];
+  /** A worked explanation, with {formulas}. */
+  explanation?: string;
+  marks: number;
+}
+
+export type TemplateStatus = "review" | "live" | "retired";
+
+export interface QuestionTemplate extends TemplateSpec {
+  id: string;
+  subject: string;
+  level: string;
+  status: TemplateStatus;
+  createdAt: number;
+  /** A few questions made from it, so the admin can check it. */
+  samples: Array<{ text: string; options?: string[]; answer: string }>;
+  /** Questions made from it so far. */
+  made: number;
+}
+
+/** Why a student reported a question. */
+export type ReportReason = "wrong-answer" | "unclear" | "mistake" | "other";
+
+/** One student's report on a question. */
+export interface QuestionReport {
+  id: string;
+  reason: ReportReason;
+  note: string;
+  studentName: string;
+  createdAt: number;
+}
+
+/** A question with the open reports on it, for the admin. */
+export interface ReportedQuestion {
+  question: BankQuestion;
+  reports: QuestionReport[];
+  /** Taken out of drills because enough students reported it. */
+  pulled: boolean;
+}
+
+/** The admin's private question writer; the key is never sent back. */
+export interface WriterSettings {
+  url: string;
+  keyLast4: string | null;
+  model: string;
+  /** Longest reply, in tokens, including any thinking. Must fit the server's context length. */
+  maxTokens: number;
+}
 
 export interface BankQuestion extends WorksheetQuestion {
   id: string;
