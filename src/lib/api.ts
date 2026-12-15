@@ -10,6 +10,7 @@
  */
 import { DEFAULT_PROMPTS } from "./prompts";
 import type {
+  AdminLogEntry,
   RefundOffer,
   Subscription,
   Difficulty,
@@ -90,6 +91,7 @@ export const keys = {
   billing: "admin/billing",
   spend: "admin/spend",
   usage: (period: UsagePeriod) => ["admin/usage", period] as const,
+  accessLog: "admin/access-log",
   questionUploads: "admin/question-uploads",
   practice: (subject: string) => ["practice/overview", subject] as const,
   studentPapers: (subject: string) => ["practice/papers", subject] as const,
@@ -443,6 +445,7 @@ export const adminPaperZipUrl = (id: string, formats: string[]) => `/api/admin/p
 /* ---------- admin: users ---------- */
 
 export const listPending = () => get<PendingRequest[]>("/admin/pending");
+export const getAccessLog = () => get<AdminLogEntry[]>("/admin/access-log");
 export const approveRequest = (id: string) => call<void>("POST", `/admin/pending/${id}/approve`);
 export const addAccount = (input: { name: string; email: string; password: string; accountType: "student" | "parent" | "member"; level: string }) =>
   call<{ ok: true }>("POST", "/admin/accounts", input);

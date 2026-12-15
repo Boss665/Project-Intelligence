@@ -16,6 +16,7 @@ import { sgd } from "@/lib/refunds";
 import { CONTRIBUTOR_PLAN } from "@/lib/products";
 import { HttpError, type UserRow } from "./auth";
 import { db, getSetting } from "./db";
+import { canonicalEmail } from "./signup-checks";
 import { formatDate, formatDateTime } from "./time";
 
 const DAY_MS = 86_400_000;
@@ -78,7 +79,10 @@ export function startTrial(userId: string, now = Date.now()) {
     const given = db().prepare("SELECT COUNT(*) AS n FROM trial_grants WHERE parent_id = ?").get(user.parent_id) as { n: number };
     if (given.n >= MAX_PARENT_TRIALS) return;
   }
-  const grant = db().prepare("INSERT OR IGNORE INTO trial_grants (email, parent_id, granted_at) VALUES (?, ?, ?)").run(user.email, user.parent_id, now);
+  // One trial per inbox: you+1@gmail.com is you@gmail.com. Children a parent adds keep their own
+  // address, as siblings often share a +tagged inbox; parents have their own trial cap above.
+  const trialKey = user.parent_id ? user.email : canonicalEmail(user.email);
+  const grant = db().prepare("INSERT OR IGNORE INTO trial_grants (email, parent_id, granted_at) VALUES (?, ?, ?)").run(trialKey, user.parent_id, now);
   if (grant.changes === 0) return;
   const settings = billing();
   const ends = now + settings.trialDays * DAY_MS;

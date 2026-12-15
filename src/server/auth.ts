@@ -1,5 +1,4 @@
 /** Sign-in sessions: a random token in a cookie, stored hashed in the database. */
-import { isIP } from "node:net";
 import { cleanProfile } from "@/lib/profile";
 import type { PlanId, Role, StudentProfile } from "@/lib/types";
 import { db } from "./db";
@@ -7,6 +6,14 @@ import { newToken, sha256 } from "./crypto";
 
 export const SESSION_COOKIE = "sid";
 const SESSION_DAYS = 30;
+/**
+ * Admin sign-ins last much less, so a laptop left signed in or a stolen
+ * cookie doesn't hold the panel open for a month. ADMIN_SESSION_HOURS, 12 by default.
+ */
+function adminSessionHours() {
+  const hours = Number(process.env.ADMIN_SESSION_HOURS);
+  return Number.isFinite(hours) && hours > 0 ? Math.min(hours, SESSION_DAYS * 24) : 12;
+}
 /**
  * Devices one account can be signed in on at once; signing in on another
  * signs out the oldest. Makes sharing one account among many people (or
@@ -50,6 +57,10 @@ export interface UserRow {
   totp_pending: string;
   /** The last 30-second step a code was used for, so no code works twice. */
   totp_last_step: number;
+  /** The inbox the email really reaches (see ./signup-checks.ts), for spotting one person twice. */
+  email_canonical: string;
+  /** JSON list of reasons the admin might look twice at this sign-up. */
+  signup_flags: string;
   created_at: number;
 }
 
@@ -84,16 +95,18 @@ function cookieHeader(value: string, maxAgeSeconds: number) {
 /** Starts a session and returns the Set-Cookie value. */
 export function startSession(userId: string) {
   const token = newToken();
-  const expires = Date.now() + SESSION_DAYS * 86_400_000;
+  const admin = (db().prepare("SELECT role FROM users WHERE id = ?").get(userId) as { role: string } | undefined)?.role === "admin";
+  const lifetimeSeconds = Math.round(admin ? adminSessionHours() * 3600 : SESSION_DAYS * 86_400);
+  const expires = Date.now() + lifetimeSeconds * 1000;
   db().prepare("DELETE FROM sessions WHERE expires_at < ?").run(Date.now());
   db().prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(sha256(token), userId, expires);
-  // Every session lasts the same time, so the latest expiries are the newest sign-ins (rowid breaks ties).
+  // Every session of one account lasts the same time, so the latest expiries are the newest sign-ins (rowid breaks ties).
   db()
     .prepare(
       "DELETE FROM sessions WHERE user_id = ? AND token_hash NOT IN (SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY expires_at DESC, rowid DESC LIMIT ?)"
     )
     .run(userId, userId, MAX_SESSIONS);
-  return cookieHeader(token, SESSION_DAYS * 86_400);
+  return cookieHeader(token, lifetimeSeconds);
 }
 
 /** Ends the session and returns a Set-Cookie value that clears the cookie. */
@@ -124,6 +137,18 @@ export function currentUser(request: Request): UserRow | null {
   return row ?? null;
 }
 
+/**
+ * Whether the admin panel needs two-step sign-in. ADMIN_REQUIRE_2FA=1 or 0;
+ * on by default in production, so the panel never sits behind a password alone.
+ * The admin can still reach their own account to set it up.
+ */
+export function adminTwoFactorRequired() {
+  const setting = process.env.ADMIN_REQUIRE_2FA?.trim();
+  if (setting === "1" || setting === "true") return true;
+  if (setting === "0" || setting === "false") return false;
+  return process.env.NODE_ENV === "production";
+}
+
 /** active = any approved account; student = approved students and admins (not parents); parent = approved parents. */
 export type Access = "public" | "signed-in" | "active" | "student" | "parent" | "admin";
 
@@ -136,6 +161,9 @@ export function requireAccess(request: Request, access: Access): UserRow | null 
   if (user.status === "waiting") throw new HttpError(403, "Your account is waiting for approval.", "waiting");
   if (user.status === "suspended") throw new HttpError(403, "Your account has been suspended.", "suspended");
   if (access === "admin" && user.role !== "admin") throw new HttpError(403, "This is for admins only.", "not-admin");
+  if (access === "admin" && !user.totp_secret && adminTwoFactorRequired()) {
+    throw new HttpError(403, "Turn on two-step sign-in to use the admin panel.", "admin-2fa-required");
+  }
   if (access === "student" && user.role === "parent") throw new HttpError(403, "This is for students. Parents use the Family page.", "not-student");
   if (access === "parent" && user.role !== "parent") throw new HttpError(403, "This is for parent accounts.", "not-parent");
   return user;
@@ -185,17 +213,4 @@ export function refundAttempt(key: string) {
   if (entry && entry.count > 0) entry.count -= 1;
 }
 
-/**
- * The visitor's address for rate limits. CLIENT_IP_HEADER must be a header
- * overwritten by the private reverse proxy (see DEPLOY.md). For Caddy
- * without Cloudflare, use the last address Caddy adds to X-Forwarded-For.
- */
-export function clientIp(request: Request) {
-  const header = process.env.CLIENT_IP_HEADER?.trim().toLowerCase();
-  const address = (header ? request.headers.get(header) : request.headers.get("x-forwarded-for")?.split(",").at(-1))?.trim();
-  if (!address || address.includes("%")) return "local";
-  if (isIP(address) === 4) return address;
-  if (isIP(address) !== 6) return "local";
-  // Use one representation even if the proxy changes how it formats IPv6.
-  return new URL(`http://[${address}]`).hostname.slice(1, -1);
-}
+export { clientIp } from "./client-ip";

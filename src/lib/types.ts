@@ -121,6 +121,8 @@ export interface CurrentUser {
   parentName: string;
   /** Whether signing in needs a code from an authenticator app. */
   twoFactor: boolean;
+  /** Admins only: whether the admin panel stays locked until two-step sign-in is on. */
+  twoFactorRequired?: boolean;
 }
 
 /**
@@ -693,6 +695,19 @@ export interface PendingRequest {
   level: string;
   role: "student" | "parent" | "member";
   requestedOn: string;
+  /** Reasons to look twice before approving, e.g. "Throwaway email domain". */
+  flags: string[];
+}
+
+/** One line of the admin access log: a sign-in or a change made in the panel. */
+export interface AdminLogEntry {
+  id: number;
+  /** The admin's email. */
+  who: string;
+  ip: string;
+  /** "sign-in (…)" or the request, e.g. "PUT /admin/tiers". */
+  action: string;
+  at: string;
 }
 
 /** Someone who uses the AI: a student (from Study) or a chat member (from the Chat site). */

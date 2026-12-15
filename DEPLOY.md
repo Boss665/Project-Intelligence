@@ -412,6 +412,37 @@ Use this procedure on fresh installs and on existing Caddyfiles that already hav
 
 For rollback, restore the backed-up Caddyfile and its matching `CLIENT_IP_HEADER` setting together. Keep the hosting firewall restrictions in place.
 
+### 11. Lock down the admin panel
+
+The app does its part on its own once this version is running:
+
+- **Two-step sign-in is required for the admin panel.** The first time you sign in after upgrading, the panel asks you to set it up with an authenticator app (Aegis, Authy, Google Authenticator). Until you do, it shows only that screen. It can't be switched off while required; to move it to a new phone, sign in with the [backup code](#9-admin-backup-code-backup-sign-in) and set it up again. `ADMIN_REQUIRE_2FA=0` turns the requirement off (don't, in production).
+- **Admin sign-ins last 12 hours** (`ADMIN_SESSION_HOURS`), not 30 days like everyone else's.
+- **Every admin sign-in and every change made in the panel is logged** under Admin → Access log, kept 180 days. A sign-in from an address the admin hasn't used before is emailed to the admin (needs [password-reset email](#password-reset-email) set up).
+
+Optionally, let only your own addresses reach the panel. Elsewhere the admin pages and API answer "not found", and the admin account can't sign in:
+
+```bash
+cd /opt/routing-stack
+echo "ADMIN_ALLOWED_IPS=203.0.113.7" >> web.env   # your address (curl ifconfig.me), a range like 203.0.113.0/24, or your VPN's address
+docker compose up -d web
+```
+
+This trusts the address the app sees, so check that's really yours first: sign in, open Access log, and compare the address shown with `curl ifconfig.me` on your computer. Behind Cloudflare it's only right once `CLIENT_IP_HEADER` is set as in [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls); otherwise every visitor looks like a Cloudflare address and you'd lock yourself out. If that happens, remove the line from `web.env` over SSH and run `docker compose up -d web` again.
+
+Home addresses change now and then. A VPN with a fixed address (WireGuard on a small instance, or Tailscale) avoids that: allow the VPN's address instead. Restricting the admin port and SSH in the Oracle Cloud security list is done in the Oracle console, not here.
+
+**Sign-up checks.** Self sign-ups that use the same inbox as an existing account (`you+2@gmail.com`, `y.o.u@gmail.com`), a throwaway email domain, or a domain that can't receive mail are marked under Users & access → Waiting for approval, for you to look at before approving. They aren't blocked, since real people use these too. Free trials go to one inbox once, so `+tag` addresses don't get extra trials (a parent's children still each get theirs). The app knows the commonest throwaway domains; for the full list:
+
+```bash
+cd /opt/routing-stack
+docker compose exec web node -e 'fetch("https://raw.githubusercontent.com/disposable-email-domains/disposable-email-domains/main/disposable_email_blocklist.conf").then(r=>{if(!r.ok)throw new Error(r.status);return r.text()}).then(t=>require("fs").writeFileSync("/data/disposable-domains.txt",t))'
+echo "DISPOSABLE_DOMAINS_FILE=/data/disposable-domains.txt" >> web.env
+docker compose up -d web
+```
+
+The list is saved in the `web-data` volume, so it survives rebuilds. Run the `docker compose exec` line again now and then to refresh it, then `docker compose restart web`.
+
 ## Updating after a change on GitHub
 
 ```bash
@@ -471,6 +502,11 @@ cd /opt/routing-stack && docker compose up -d web
 | `STRIPE_WEBHOOK_SECRET` | The signing secret (`whsec_…`) of the Stripe webhook that tells the app a payment went through. |
 | `TURNSTILE_SECRET_KEY` | The Cloudflare Turnstile **secret** key, which checks that sign-ins and sign-ups come from a person, not a bot (see [Turnstile](#turnstile-bot-check-on-sign-in-and-sign-up)). Without it the check is skipped. |
 | `CLIENT_IP_HEADER` | Optional. Where to read a visitor's real address for rate limits. Leave it out behind Caddy alone. For Cloudflare, use `x-nightfall-client-ip` only after the trusted Caddy configuration is live (see [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls)). |
+| `ADMIN_REQUIRE_2FA` | Optional. `1` (the default in production) keeps the admin panel locked until the admin turns on two-step sign-in; `0` doesn't (see [step 11](#11-lock-down-the-admin-panel)). |
+| `ADMIN_SESSION_HOURS` | Optional. How long an admin sign-in lasts, in hours. Defaults to `12`. |
+| `ADMIN_ALLOWED_IPS` | Optional. Addresses or ranges that may reach the admin panel, comma-separated, e.g. `203.0.113.7,2001:db8::/48`. Elsewhere it answers "not found". Unset: any address. Read [step 11](#11-lock-down-the-admin-panel) first. |
+| `DISPOSABLE_DOMAINS_FILE` | Optional. A file of throwaway email domains, one a line, used to mark sign-ups for review (see [step 11](#11-lock-down-the-admin-panel)). |
+| `SIGNUP_MX_CHECK` | Optional. `0` stops the check that a sign-up's email domain can receive mail. |
 | `APP_TIMEZONE` | Optional. The time zone for "today" and the daily message cap. Defaults to `Asia/Singapore`. |
 
 Two things to know:

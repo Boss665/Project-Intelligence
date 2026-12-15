@@ -10,6 +10,7 @@ import { DEFAULT_MULTIPLIERS } from "@/lib/limits";
 import { DEFAULT_PROMPTS, PROMPT_BLOCKS } from "@/lib/prompts";
 import type { Plan, SpendSettings, TierId, TierSettings } from "@/lib/types";
 import { hashPassword, newId, verifyPassword } from "./crypto";
+import { canonicalEmail } from "./signup-checks";
 
 export const DATA_DIR = path.resolve(/*turbopackIgnore: true*/ process.env.DATA_DIR || "./data");
 export const FILES_DIR = path.join(DATA_DIR, "files");
@@ -33,6 +34,8 @@ CREATE TABLE IF NOT EXISTS users (
   totp_secret TEXT NOT NULL DEFAULT '',
   totp_pending TEXT NOT NULL DEFAULT '',
   totp_last_step INTEGER NOT NULL DEFAULT 0,
+  email_canonical TEXT NOT NULL DEFAULT '',
+  signup_flags TEXT NOT NULL DEFAULT '[]',
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS payments (
@@ -69,6 +72,15 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions (user_id);
+CREATE TABLE IF NOT EXISTS admin_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  ip TEXT NOT NULL,
+  action TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS admin_log_by_time ON admin_log (created_at);
+CREATE INDEX IF NOT EXISTS admin_log_by_ip ON admin_log (user_id, ip);
 CREATE TABLE IF NOT EXISTS password_resets (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -397,6 +409,9 @@ function upgrade(conn: DatabaseSync) {
     ["totp_secret", "TEXT NOT NULL DEFAULT ''"],
     ["totp_pending", "TEXT NOT NULL DEFAULT ''"],
     ["totp_last_step", "INTEGER NOT NULL DEFAULT 0"],
+    // Spotting one person behind many accounts (see ./signup-checks.ts).
+    ["email_canonical", "TEXT NOT NULL DEFAULT ''"],
+    ["signup_flags", "TEXT NOT NULL DEFAULT '[]'"],
   ] as const) {
     if (columns.some((c) => c.name === name)) continue;
     conn.exec(`ALTER TABLE users ADD COLUMN ${name} ${type}`);
@@ -407,6 +422,20 @@ function upgrade(conn: DatabaseSync) {
   }
   // Trials given before trial_grants existed count as given.
   conn.exec("INSERT OR IGNORE INTO trial_grants (email, parent_id, granted_at) SELECT email, parent_id, created_at FROM users WHERE trial_ends_at > 0");
+  // Accounts from before email_canonical: fill it in, and count their trials against that inbox too.
+  const unfilled = conn.prepare("SELECT id, email FROM users WHERE email_canonical = ''").all() as Array<{ id: string; email: string }>;
+  if (unfilled.length > 0) {
+    const fill = conn.prepare("UPDATE users SET email_canonical = ? WHERE id = ?");
+    for (const u of unfilled) fill.run(canonicalEmail(u.email), u.id);
+    const grants = conn.prepare("SELECT email, parent_id, granted_at FROM trial_grants WHERE parent_id = ''").all() as Array<{
+      email: string;
+      parent_id: string;
+      granted_at: number;
+    }>;
+    const grant = conn.prepare("INSERT OR IGNORE INTO trial_grants (email, parent_id, granted_at) VALUES (?, '', ?)");
+    for (const g of grants) grant.run(canonicalEmail(g.email), g.granted_at);
+  }
+  conn.exec("CREATE INDEX IF NOT EXISTS users_by_canonical_email ON users (email_canonical)");
   // Singapore is the only region for now.
   conn.exec("UPDATE users SET region = 'Singapore' WHERE region = ''");
 
@@ -713,9 +742,9 @@ function seed(conn: DatabaseSync) {
     } else {
       conn
         .prepare(
-          "INSERT INTO users (id, name, email, password_hash, role, status, plan_id, created_at) VALUES (?, ?, ?, ?, 'admin', 'active', 'contributor', ?)"
+          "INSERT INTO users (id, name, email, email_canonical, password_hash, role, status, plan_id, created_at) VALUES (?, ?, ?, ?, ?, 'admin', 'active', 'contributor', ?)"
         )
-        .run(newId("u"), process.env.ADMIN_NAME?.trim() || "Admin", email, hashPassword(password), now);
+        .run(newId("u"), process.env.ADMIN_NAME?.trim() || "Admin", email, canonicalEmail(email), hashPassword(password), now);
     }
   } else if (!conn.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
     console.warn("[setup] No admin account yet. Set ADMIN_EMAIL and ADMIN_PASSWORD, then restart.");

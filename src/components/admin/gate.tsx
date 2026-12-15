@@ -1,7 +1,8 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import useSWR from "swr";
+import { TwoFactorDialog } from "@/components/two-factor";
 import { Button, Card } from "@/components/ui/core";
 import { getMe, keys, signOut } from "@/lib/api";
 import { STUDY_URL } from "@/lib/config";
@@ -14,6 +15,27 @@ import { STUDY_URL } from "@/lib/config";
  */
 export function AdminGate({ children }: { children: ReactNode }) {
   const { data: me } = useSWR(keys.me, getMe);
+  const [settingUp, setSettingUp] = useState(false);
+  if (me?.role === "admin" && me.twoFactorRequired && !me.twoFactor) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center p-5">
+        <Card className="w-full max-w-[460px]">
+          <h1 className="font-display text-2xl font-semibold">Turn on two-step sign-in</h1>
+          <p className="text-muted">
+            The admin panel needs a code from an authenticator app (such as Aegis or Authy) as well as your password. Set it up once and the
+            panel opens.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <Button variant="primary" onClick={() => setSettingUp(true)}>
+              Set up two-step sign-in
+            </Button>
+            <Button onClick={signOut}>Sign out</Button>
+          </div>
+        </Card>
+        <TwoFactorDialog open={settingUp} onClose={() => setSettingUp(false)} />
+      </div>
+    );
+  }
   if (me?.role === "admin") return <>{children}</>;
   if (!me) return <p className="p-8 text-muted">Checking your access…</p>;
   return (
