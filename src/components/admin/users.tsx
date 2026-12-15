@@ -101,6 +101,18 @@ export function UsersScreen() {
                   </span>
                 }
                 meta={`${r.email}${r.role === "student" ? ` · ${r.level || "Level not set"}` : ""} · Requested ${r.requestedOn}`}
+                below={
+                  r.flags.length > 0 ? (
+                    <span className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
+                      {r.flags.map((flag) => (
+                        <Tag key={flag} tone="warn">
+                          {flag}
+                        </Tag>
+                      ))}
+                      Worth a look before approving: these can also be real people.
+                    </span>
+                  ) : undefined
+                }
               >
                 <Button
                   variant="primary"

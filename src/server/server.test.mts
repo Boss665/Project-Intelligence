@@ -12,7 +12,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "nightfall-test-"));
 process.env.ADMIN_EMAIL = "admin@test.sg";
@@ -20,8 +20,13 @@ process.env.ADMIN_PASSWORD = "first-password";
 process.env.APP_TIMEZONE = "Asia/Singapore";
 // Most tests check the app with everything open; the test-launch test turns it on for itself.
 process.env.NEXT_PUBLIC_TEST_LAUNCH = "0";
+// No DNS lookups for sign-up email domains during tests.
+process.env.SIGNUP_MX_CHECK = "0";
 
 const { db, getItem, getSetting, saveItem, setSetting } = await import("./db");
+const { resetRateLimits } = await import("./rate-limit");
+// Each test starts with fresh request counts, so a long run doesn't trip the per-address limit.
+beforeEach(() => resetRateLimits());
 const { startOf } = await import("./time");
 const { addPaidDays, discounted, startTrial } = await import("./billing");
 const { clientIp, startSession } = await import("./auth");
@@ -2319,4 +2324,139 @@ test("templates: the Pro model writes them, the admin approves, drills and batch
   } finally {
     shared.close();
   }
+});
+
+/* ---------- admin access and account abuse ---------- */
+
+const { canonicalEmail, isDisposable } = await import("./signup-checks");
+const { adminIpAllowed } = await import("./client-ip");
+const { adminSignedIn } = await import("./admin-log");
+
+/** Calls the API from a given address, the way Caddy forwards it. */
+function apiFrom(ip: string, method: string, route: string, init: { cookie?: string; json?: unknown } = {}) {
+  const headers: Record<string, string> = { "x-forwarded-for": ip };
+  if (init.cookie) headers.cookie = init.cookie;
+  if (init.json !== undefined) headers["content-type"] = "application/json";
+  const body = init.json === undefined ? undefined : JSON.stringify(init.json);
+  return handle(new Request(`http://app.test/api/${route}`, { method, headers, body }), route.split("/"));
+}
+
+function withEnv(values: Record<string, string>, work: () => Promise<void> | void) {
+  const previous = Object.fromEntries(Object.keys(values).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, values);
+  const restore = () => {
+    for (const [k, v] of Object.entries(previous)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  };
+  return Promise.resolve().then(work).finally(restore);
+}
+
+test("canonical emails catch +tags and Gmail dots, and throwaway domains are spotted", () => {
+  assert.equal(canonicalEmail("Mei.Ling+study@GoogleMail.com"), "meiling@gmail.com");
+  assert.equal(canonicalEmail("mei.ling+2@school.edu.sg"), "mei.ling@school.edu.sg");
+  assert.equal(canonicalEmail("+only@x.sg"), "+only@x.sg");
+  assert.equal(isDisposable("a@mailinator.com"), true);
+  assert.equal(isDisposable("a@eu.mailinator.com"), true, "subdomains of a throwaway domain count");
+  assert.equal(isDisposable("a@gmail.com"), false);
+});
+
+test("sign-ups that look like a second account are flagged for the admin, not blocked", async () => {
+  const first = await apiFrom("198.51.100.31", "POST", "auth/signup", {
+    json: { name: "Kai", email: "kai.tan@gmail.com", password: "a-long-password", accountType: "member" },
+  });
+  assert.equal(first.status, 200);
+  const twin = await apiFrom("198.51.100.32", "POST", "auth/signup", {
+    json: { name: "Kai", email: "kaitan+2@gmail.com", password: "a-long-password", accountType: "member" },
+  });
+  assert.equal(twin.status, 200, "plus-addresses are allowed: siblings and real people use them");
+  const throwaway = await apiFrom("198.51.100.33", "POST", "auth/signup", {
+    json: { name: "Bot", email: "x@yopmail.com", password: "a-long-password", accountType: "member" },
+  });
+  assert.equal(throwaway.status, 200);
+  const pending = (await (await api("GET", "admin/pending", { cookie: adminCookie() })).json()) as Array<{ email: string; flags: string[] }>;
+  const flagsOf = (email: string) => pending.find((p) => p.email === email)?.flags;
+  assert.deepEqual(flagsOf("kai.tan@gmail.com"), []);
+  assert.deepEqual(flagsOf("kaitan+2@gmail.com"), ["Same inbox as kai.tan@gmail.com"]);
+  assert.deepEqual(flagsOf("x@yopmail.com"), ["Throwaway email domain"]);
+});
+
+test("one free trial per inbox for self sign-ups, while a parent's children keep their own", () => {
+  const add = (email: string, parentId = "") => {
+    const id = newId("u");
+    db()
+      .prepare("INSERT INTO users (id, name, email, email_canonical, password_hash, role, status, parent_id, created_at) VALUES (?, 'T', ?, ?, 'x', 'member', 'active', ?, ?)")
+      .run(id, email, canonicalEmail(email), parentId, Date.now());
+    startTrial(id);
+    return (db().prepare("SELECT trial_ends_at FROM users WHERE id = ?").get(id) as { trial_ends_at: number }).trial_ends_at;
+  };
+  assert.ok(add("trial.taker@gmail.com") > 0);
+  assert.equal(add("trialtaker+again@gmail.com"), 0, "the same inbox doesn't get a second trial");
+  const parent = newId("u");
+  db().prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'P', ?, 'x', 'parent', 'active', ?)").run(parent, `${parent}@test.sg`, Date.now());
+  assert.ok(add("family+kid1@test.sg", parent) > 0);
+  assert.ok(add("family+kid2@test.sg", parent) > 0, "siblings on one +tagged inbox each get a trial");
+});
+
+test("the admin panel stays locked until two-step sign-in is on, when that's required", async () => {
+  await withEnv({ ADMIN_REQUIRE_2FA: "1" }, async () => {
+    const cookie = adminCookie();
+    const locked = await api("GET", "admin/usage", { cookie });
+    assert.equal(locked.status, 403);
+    assert.equal(((await locked.json()) as { code: string }).code, "admin-2fa-required");
+    const me = (await (await api("GET", "me", { cookie })).json()) as { twoFactorRequired?: boolean; twoFactor: boolean };
+    assert.equal(me.twoFactorRequired, true, "the admin can still reach their account to set it up");
+    // With the app code on, the panel opens, and the code can't be switched off again.
+    const admin = db().prepare("SELECT id FROM users WHERE role = 'admin'").get() as { id: string };
+    db().prepare("UPDATE users SET totp_secret = ? WHERE id = ?").run(encrypt(newTotpSecret()), admin.id);
+    try {
+      assert.equal((await api("GET", "admin/usage", { cookie })).status, 200);
+      const off = await api("POST", "me/2fa/disable", { cookie, json: { password: process.env.ADMIN_PASSWORD } });
+      assert.equal(off.status, 400);
+    } finally {
+      db().prepare("UPDATE users SET totp_secret = '' WHERE id = ?").run(admin.id);
+    }
+  });
+});
+
+test("admin sign-ins last hours, not a month", () => {
+  const admin = db().prepare("SELECT id FROM users WHERE role = 'admin'").get() as { id: string };
+  assert.match(startSession(admin.id), /Max-Age=43200;|Max-Age=43200$/);
+  assert.match(startSession(addStudent()), /Max-Age=2592000/);
+});
+
+test("outside ADMIN_ALLOWED_IPS the admin API doesn't exist and the admin can't sign in", async () => {
+  await withEnv({ ADMIN_ALLOWED_IPS: "203.0.113.0/24, 2001:db8::1" }, async () => {
+    assert.equal(adminIpAllowed("203.0.113.77"), true);
+    assert.equal(adminIpAllowed("2001:db8::1"), true);
+    assert.equal(adminIpAllowed("198.51.100.1"), false);
+    assert.equal(adminIpAllowed("local"), false);
+    const cookie = adminCookie();
+    assert.equal((await apiFrom("198.51.100.1", "GET", "admin/usage", { cookie })).status, 404);
+    assert.equal((await apiFrom("203.0.113.5", "GET", "admin/usage", { cookie })).status, 200);
+    const login = (ip: string) => apiFrom(ip, "POST", "auth/login", { json: { email: "admin@test.sg", password: process.env.ADMIN_PASSWORD } });
+    const outside = await login("198.51.100.2");
+    assert.equal(outside.status, 401, "answers like a wrong password");
+    assert.equal(((await outside.json()) as { error: string }).error, "That email or password isn't right.");
+    assert.equal((await login("203.0.113.6")).status, 200);
+  });
+  await withEnv({ ADMIN_ALLOWED_IPS: "not-an-ip" }, () => {
+    assert.equal(adminIpAllowed("203.0.113.5"), false, "a list with only bad entries lets nobody in");
+  });
+  assert.equal(adminIpAllowed("198.51.100.1"), true, "no list: any address");
+});
+
+test("admin changes and sign-ins are logged, and a new address stands out", async () => {
+  const admin = db().prepare("SELECT id, email FROM users WHERE role = 'admin'").get() as { id: string; email: string };
+  db().prepare("DELETE FROM admin_log").run();
+  assert.equal(adminSignedIn(admin, "192.0.2.1", "password"), false, "the first sign-in ever has nothing to compare with");
+  assert.equal(adminSignedIn(admin, "192.0.2.1", "password"), false);
+  assert.equal(adminSignedIn(admin, "192.0.2.99", "password"), true, "a new address raises the alert");
+  await apiFrom("192.0.2.1", "PUT", "admin/spend", { cookie: adminCookie(), json: (await (await api("GET", "admin/spend", { cookie: adminCookie() })).json()) as object });
+  const log = (await (await api("GET", "admin/access-log", { cookie: adminCookie() })).json()) as Array<{ action: string; ip: string; who: string }>;
+  assert.equal(log[0].action, "PUT /admin/spend");
+  assert.equal(log[0].ip, "192.0.2.1");
+  assert.equal(log[0].who, admin.email);
+  assert.equal(log.filter((e) => e.action.startsWith("sign-in")).length, 3);
 });
