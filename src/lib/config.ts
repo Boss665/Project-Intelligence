@@ -58,7 +58,7 @@ export const QUESTION_IMAGE_TYPES = ".png,.jpg,.jpeg,.webp";
 /** Most pages (photos, or pages of a scanned PDF) read from one upload. */
 export const MAX_SCAN_PAGES = 20;
 /** The most questions one uploaded file can add. */
-export const MAX_QUESTIONS_PER_UPLOAD = 200;
+export const MAX_QUESTIONS_PER_UPLOAD = 500;
 
 /** Minutes a day a student can spend on the relax games (Star Catcher and the rest), counted on the server. */
 export const RELAX_MINUTES_PER_DAY = 15;
