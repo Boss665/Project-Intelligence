@@ -58,6 +58,12 @@ function allowList() {
   }
   // Every entry was bad: let nobody in rather than everybody.
   if (raw && !list) list = new BlockList();
+  if (raw && !process.env.CLIENT_IP_HEADER?.trim()) {
+    console.error(
+      "[admin] ADMIN_ALLOWED_IPS is set but CLIENT_IP_HEADER isn't. Behind Cloudflare every visitor then looks like a Cloudflare address, " +
+        "so the admin panel answers 404 to everyone. Set CLIENT_IP_HEADER as in DEPLOY.md step 10 first."
+    );
+  }
   cached = { raw, list, local };
   return cached;
 }

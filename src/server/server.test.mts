@@ -2558,3 +2558,31 @@ test("an upload's page images are deleted once its questions are all reviewed; t
     gateway.close();
   }
 });
+
+test("outside ADMIN_ALLOWED_IPS the admin pages are a plain 404; with CLIENT_IP_HEADER the visitor's real address gets in", async () => {
+  const { NextRequest } = await import("next/server");
+  const { proxy } = await import("../proxy");
+  const visit = (headers: Record<string, string>) =>
+    proxy(new NextRequest("https://home.nightfall-lightspeedai.xyz/admin", { headers: { host: "home.nightfall-lightspeedai.xyz", cookie: "sid=x", ...headers } }));
+  const before = { ips: process.env.ADMIN_ALLOWED_IPS, header: process.env.CLIENT_IP_HEADER };
+  try {
+    delete process.env.CLIENT_IP_HEADER;
+    delete process.env.ADMIN_ALLOWED_IPS;
+    assert.equal(visit({ "x-forwarded-for": "172.71.10.20" }).status, 200, "no allow-list: open");
+
+    process.env.ADMIN_ALLOWED_IPS = "213.35.114.162";
+    // Without CLIENT_IP_HEADER the app sees Cloudflare's address, so even the admin is refused.
+    const blocked = visit({ "x-forwarded-for": "172.71.10.20", "x-nightfall-client-ip": "213.35.114.162" });
+    assert.equal(blocked.status, 404);
+    assert.equal(blocked.headers.get("location"), null, "a plain 404, not a redirect");
+
+    process.env.CLIENT_IP_HEADER = "x-nightfall-client-ip";
+    assert.equal(visit({ "x-forwarded-for": "172.71.10.20", "x-nightfall-client-ip": "213.35.114.162" }).status, 200);
+    assert.equal(visit({ "x-forwarded-for": "172.71.10.20", "x-nightfall-client-ip": "198.51.100.9" }).status, 404);
+  } finally {
+    if (before.ips === undefined) delete process.env.ADMIN_ALLOWED_IPS;
+    else process.env.ADMIN_ALLOWED_IPS = before.ips;
+    if (before.header === undefined) delete process.env.CLIENT_IP_HEADER;
+    else process.env.CLIENT_IP_HEADER = before.header;
+  }
+});

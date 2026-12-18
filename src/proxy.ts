@@ -75,8 +75,9 @@ export function proxy(request: NextRequest) {
 
   // Outside ADMIN_ALLOWED_IPS the admin pages are an ordinary "not found", so they don't confirm a panel is there.
   // (The API refuses the same addresses on its own; this only keeps the screens quiet.)
+  // A plain 404 straight from here: a rewrite would run these rules again on the admin host and turn into a redirect.
   if (under(path, ADMIN_ONLY) && !adminIpAllowed(clientIp(request))) {
-    return NextResponse.rewrite(new URL("/not-found-admin", request.url), { status: 404 });
+    return new NextResponse("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
   }
 
   if (SITE_HOSTS.includes(hostname)) {

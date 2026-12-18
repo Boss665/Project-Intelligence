@@ -428,7 +428,7 @@ echo "ADMIN_ALLOWED_IPS=203.0.113.7" >> web.env   # your address (curl ifconfig.
 docker compose up -d web
 ```
 
-This trusts the address the app sees, so check that's really yours first: sign in, open Access log, and compare the address shown with `curl ifconfig.me` on your computer. Behind Cloudflare it's only right once `CLIENT_IP_HEADER` is set as in [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls); otherwise every visitor looks like a Cloudflare address and you'd lock yourself out. If that happens, remove the line from `web.env` over SSH and run `docker compose up -d web` again.
+This trusts the address the app sees, so check that's really yours first: sign in, open Access log, and compare the address shown with `curl ifconfig.me` on your computer. Behind Cloudflare it's only right once `CLIENT_IP_HEADER` is set as in [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls); otherwise every visitor looks like a Cloudflare address and you'd lock yourself out. If that happens, remove the line from `web.env` over SSH and run `docker compose up -d web` again. The app warns about this in its log (`docker compose logs web | grep '\[admin\]'`) when `ADMIN_ALLOWED_IPS` is set without `CLIENT_IP_HEADER`.
 
 Home addresses change now and then. A VPN with a fixed address (WireGuard on a small instance, or Tailscale) avoids that: allow the VPN's address instead. Restricting the admin port and SSH in the Oracle Cloud security list is done in the Oracle console, not here.
 
