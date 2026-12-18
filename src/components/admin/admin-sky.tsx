@@ -127,7 +127,7 @@ export function AdminSky() {
         });
 
         // Colour and light: these change with the page even with reduced motion.
-        tl.to(layer("dusk"), { opacity: 0.3 }, 0)
+        tl.to(layer("dusk"), { opacity: 0 }, 0)
           .to(layer("night"), { opacity: 1 }, 0)
           .to(layer("far"), { opacity: 1 }, 0)
           .to(layer("milky"), { opacity: 1, duration: 0.8 }, 0.2);
@@ -157,7 +157,7 @@ export function AdminSky() {
   );
 
   return (
-    <div ref={root} aria-hidden="true" className="admin-sky pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+    <div ref={root} aria-hidden="true" className="admin-sky pointer-events-none fixed inset-0 -z-10 transform-gpu overflow-hidden">
       <div data-sky="dusk" className="admin-sky-dusk absolute inset-0" />
       <div data-sky="night" className="admin-sky-night absolute inset-0 opacity-0" />
       <Layer name="milky" className="opacity-0">
