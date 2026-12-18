@@ -306,17 +306,17 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
   checkAccess(user);
   checkProduct(user, input.mode);
   const tier = pickTier(user, input.tier);
-  if (!tier.modelId.trim()) throw new HttpError(503, `${tier.name} isn't set up yet. Ask your admin to choose its model.`);
+  if (!tier.modelId.trim()) throw new HttpError(503, `${tier.name} isn't set up yet. Ask your admin to choose its model.`, "ai-tier-not-set-up");
 
   checkLimits(user.id, planOf(user));
   const spend = getSetting<SpendSettings>("spend");
   const monthlyLimit = Number(spend.monthlyLimit);
   if (spend.blockAtLimit && monthlyLimit > 0 && monthCost() >= monthlyLimit) {
-    throw new HttpError(503, "The app has reached its limit for this month. Please try again later or tell your admin.");
+    throw new HttpError(503, "The app has reached its limit for this month. Please try again later or tell your admin.", "ai-monthly-limit");
   }
 
   const chain = endpoints();
-  if (chain.length === 0) throw new HttpError(503, "The AI isn't connected yet. Ask your admin to add a gateway or provider key.");
+  if (chain.length === 0) throw new HttpError(503, "The AI isn't connected yet. Ask your admin to add a gateway or provider key.", "ai-not-connected");
 
   const images = input.images?.length ? input.images : null;
   const model = images ? visionModel(tier) : tier.modelId.trim();
@@ -352,9 +352,9 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
     }
   }
   if (images) {
-    throw new HttpError(502, "The AI couldn't read the page images. Check that the model for reading scanned papers (on the AI tiers page) can read images.");
+    throw new HttpError(502, "The AI couldn't read the page images. Check that the model for reading scanned papers (on the AI tiers page) can read images.", "ai-images-failed");
   }
-  throw new HttpError(502, "The AI couldn't answer just now. Please try again in a moment.");
+  throw new HttpError(502, "The AI couldn't answer just now. Please try again in a moment.", "ai-no-answer");
 }
 
 /* ---------- the private question writer ---------- */
@@ -421,5 +421,5 @@ export function parseJsonReply<T>(text: string): T {
       /* fall through */
     }
   }
-  throw new HttpError(502, "The AI's answer came back in the wrong shape. Please try again.");
+  throw new HttpError(502, "The AI's answer came back in the wrong shape. Please try again.", "ai-bad-reply");
 }

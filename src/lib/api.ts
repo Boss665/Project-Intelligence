@@ -160,9 +160,15 @@ async function call<T>(method: string, path: string, data?: unknown, quiet = fal
   if (!response.ok) {
     const problem = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
     redirectFor(response.status, problem.code);
-    const message = problem.error ?? "Something went wrong. Please try again.";
+    // No error from the app means the request was cut off on the way (a timeout, or the server restarting).
+    const message =
+      problem.error ??
+      (response.status === 502 || response.status === 503 || response.status === 504 || response.status === 524
+        ? "The server took too long or couldn't be reached. Please try again."
+        : "Something went wrong. Please try again.");
     if (method !== "GET" && !quiet && response.status !== 401 && typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent(ERROR_EVENT, { detail: message }));
+      // The code helps the admin find what happened: the app's own code, or the HTTP status.
+      window.dispatchEvent(new CustomEvent(ERROR_EVENT, { detail: `${message} (Error ${problem.code ?? response.status})` }));
     }
     // The server's code (e.g. "backup-code") rides along for screens that need it.
     throw Object.assign(new Error(message), { code: problem.code });

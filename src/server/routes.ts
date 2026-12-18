@@ -2319,6 +2319,6 @@ export async function handle(request: Request, segments: string[]): Promise<Resp
       return Response.json({ error: error.message, code: error.code }, { status: error.status });
     }
     console.error("[api]", error);
-    return Response.json({ error: "Something went wrong on the server. Please try again." }, { status: 500 });
+    return Response.json({ error: "Something went wrong on the server. Please try again.", code: "server-error" }, { status: 500 });
   }
 }

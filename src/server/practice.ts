@@ -309,6 +309,12 @@ export function mcqAnswerIndex(q: Pick<BankQuestion, "options" | "answer">): num
   return null;
 }
 
+/** The number a text is, if it is only a number (commas, a trailing full stop and spaces allowed); otherwise null. */
+function plainNumber(text: string | undefined): number | null {
+  const t = (text ?? "").trim().replace(/\.$/, "").replace(/(\d),(?=\d{3}\b)/g, "$1");
+  return /^[-+]?(\d+(\.\d+)?|\.\d+)$/.test(t) ? Number(t) : null;
+}
+
 /** Marks an answer without the AI where it's certain: MCQ, blanks and exact short answers. Null means the AI should mark it. */
 export function markInCode(q: BankQuestion, response: string): { marksGot: number; feedback: string } | null {
   if (!response.trim()) return { marksGot: 0, feedback: "No answer given." };
@@ -319,6 +325,9 @@ export function markInCode(q: BankQuestion, response: string): { marksGot: numbe
       ? { marksGot: q.marks, feedback: "Correct." }
       : { marksGot: 0, feedback: `Not quite: the answer is ${String.fromCharCode(65 + correct)}.` };
   }
+  // A model answer that is just a number: the same number is full marks, whatever the question type.
+  const key = plainNumber(q.answer);
+  if (key !== null && plainNumber(response) === key) return { marksGot: q.marks, feedback: "Correct." };
   if (q.type === "short" && q.answer) {
     const given = norm(response);
     const key = norm(q.answer);
