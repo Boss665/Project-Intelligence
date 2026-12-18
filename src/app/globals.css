@@ -383,23 +383,25 @@
 /*
   The admin sky (AdminSky): night falls as you scroll. The dusk layer is the
   last light on the horizon; the night layer is cool moonlight rising in the
-  corner and a darker zenith. Script crossfades the two with the page.
+  corner, a darker zenith and near-black ground. Script crossfades the two with the page.
 */
 .admin-sky {
   /* Its own base, so it fully covers the body's sky behind it. */
   background:
     radial-gradient(120% 60% at 50% -12%, oklch(0.42 0.13 292 / 0.2), transparent 62%),
+    linear-gradient(0deg, oklch(0.085 0.018 275), transparent 48%),
     var(--color-canvas);
 }
 .admin-sky-dusk {
   background:
-    radial-gradient(70% 20% at 50% 104%, oklch(0.84 0.145 80 / 0.09), transparent 70%),
-    radial-gradient(140% 62% at 50% 114%, oklch(0.42 0.13 292 / 0.42), oklch(0.26 0.09 285 / 0.16) 46%, transparent 74%);
+    radial-gradient(60% 14% at 50% 106%, oklch(0.84 0.145 80 / 0.07), transparent 70%),
+    radial-gradient(130% 42% at 50% 120%, oklch(0.42 0.13 292 / 0.3), oklch(0.26 0.09 285 / 0.1) 46%, transparent 74%);
 }
 .admin-sky-night {
   background:
     radial-gradient(70% 55% at 92% -10%, oklch(0.55 0.08 250 / 0.16), transparent 64%),
-    linear-gradient(180deg, oklch(0.1 0.022 275 / 0.5), transparent 55%);
+    linear-gradient(180deg, oklch(0.1 0.022 275 / 0.5), transparent 55%),
+    linear-gradient(0deg, oklch(0.06 0.016 275 / 0.9), transparent 45%);
 }
 
 /*
