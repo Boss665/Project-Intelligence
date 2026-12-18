@@ -122,6 +122,8 @@ export interface BankFilter {
   difficulty?: 1 | 2 | 3;
   status?: BankStatus;
   upload?: string;
+  /** A question's ID, as students see it. */
+  id?: string;
 }
 
 /* ---------- talking to the server ---------- */
@@ -437,6 +439,7 @@ export const addTemplate = (subject: string, level: string, template: unknown) =
 export const editTemplate = (id: string, template: unknown) => call<QuestionTemplate>("PUT", `/admin/templates/${id}`, { template });
 export const setTemplateStatus = (id: string, status: TemplateStatus) => call<{ status: TemplateStatus }>("POST", `/admin/templates/${id}/status`, { status });
 export const deleteTemplate = (id: string) => call<void>("DELETE", `/admin/templates/${id}`);
+export const addStarterTemplates = (subject: string, level: string) => call<{ added: number; skipped: number }>("POST", "/admin/templates/starter", { subject, level });
 export const writeTemplates = (input: { subject: string; level: string; topic: string; count: number; difficulty?: Difficulty; showExamples: boolean }) =>
   call<{ added: number; rejected: string[] }>("POST", "/admin/templates/write", input);
 export const fillFromTemplates = (input: { subject: string; level: string; topic?: string; perTemplate: number; reword: boolean }) =>

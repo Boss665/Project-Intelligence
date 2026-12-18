@@ -158,12 +158,27 @@ function ReportProblem({ sessionId, question }: { sessionId: string; question: P
     }
   }
 
-  if (sent) return <StatusNote tone="good">Thanks for telling us. Your teacher will check this question.</StatusNote>;
+  // The question's ID, so a student can quote it when something goes wrong; the admin finds it on the Question bank screen.
+  const id = (
+    <span className="ml-auto select-all font-mono text-[12px] text-muted" title="Quote this ID if something is wrong with the question">
+      ID {question.id}
+    </span>
+  );
+  if (sent)
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusNote tone="good">Thanks for telling us. Your teacher will check this question.</StatusNote>
+        {id}
+      </div>
+    );
   return (
     <>
-      <button type="button" className="inline-flex items-center gap-1.5 self-start text-[13px] text-muted underline-offset-2 hover:text-ink hover:underline" onClick={() => setOpen(true)}>
-        <Flag size={13} aria-hidden="true" /> Report a problem
-      </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="inline-flex items-center gap-1.5 text-[13px] text-muted underline-offset-2 hover:text-ink hover:underline" onClick={() => setOpen(true)}>
+          <Flag size={13} aria-hidden="true" /> Report a problem
+        </button>
+        {id}
+      </div>
       <Dialog open={open} onClose={() => setOpen(false)} title="Something wrong with this question?">
         <form
           className="flex flex-col gap-4"

@@ -898,6 +898,7 @@ function bankFilter(url: URL): bank.QuestionFilter {
     difficulty: difficulty ? bank.difficultyOf(difficulty) : undefined,
     status: status === "live" || status === "review" ? status : undefined,
     uploadId: get("upload"),
+    id: get("id"),
   };
 }
 
@@ -966,6 +967,12 @@ const setTemplateStatus: Handler = async ({ request, params }) =>
   templates.setTemplateStatus(params.id, oneOf((await body(request)).status, ["review", "live", "retired"] as const, "Pick a status."));
 
 const deleteTemplate: Handler = ({ params }) => templates.deleteTemplate(params.id);
+
+/** The built-in starter templates for a level, waiting for review. */
+const addStarterTemplates: Handler = async ({ request }) => {
+  const input = await body(request);
+  return templates.addStarterTemplates(text(input.subject, 60), text(input.level, 60));
+};
 
 /** The frontier model (the Pro tier) writes templates for a topic, waiting for review. */
 const writeTemplates: Handler = async ({ request, user }) => {
@@ -2200,6 +2207,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/admin/templates", "admin", listTemplates],
   ["POST", "/admin/templates", "admin", addTemplate],
   ["POST", "/admin/templates/write", "admin", writeTemplates],
+  ["POST", "/admin/templates/starter", "admin", addStarterTemplates],
   ["POST", "/admin/templates/fill", "admin", fillFromTemplates],
   ["PUT", "/admin/templates/:id", "admin", editTemplate],
   ["DELETE", "/admin/templates/:id", "admin", deleteTemplate],

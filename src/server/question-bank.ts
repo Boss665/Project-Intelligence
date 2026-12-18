@@ -11,7 +11,7 @@ import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { MAX_QUESTIONS_PER_UPLOAD, MAX_SCAN_PAGES, QUESTION_FILE_TYPES, QUESTION_IMAGE_TYPES } from "@/lib/config";
 import { primaryTopics } from "@/lib/syllabus-primary";
-import type { BankCoverage, BankQuestion, BankSource, BankStatus, Difficulty, QuestionType, QuestionUpload } from "@/lib/types";
+import type { BankCoverage, BankQuestion, BankSource, BankStatus, Difficulty, QuestionType, QuestionUpload, TierId } from "@/lib/types";
 import { cleanQuestion } from "@/lib/worksheet";
 import { generate, generatePrivately, parseJsonReply, privateWriter } from "./ai";
 import { HttpError, type UserRow } from "./auth";
@@ -496,7 +496,7 @@ const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
  */
 export async function writeQuestionsWithAI(
   user: UserRow,
-  want: { subject: string; level: string; topics: string[]; count: number; difficulty?: Difficulty; type?: QuestionType | "any"; status?: BankStatus }
+  want: { subject: string; level: string; topics: string[]; count: number; difficulty?: Difficulty; type?: QuestionType | "any"; status?: BankStatus; tier?: TierId }
 ): Promise<BankQuestion[]> {
   const count = Math.max(1, Math.min(20, want.count));
   const topics = want.topics.filter(Boolean);
@@ -516,6 +516,7 @@ export async function writeQuestionsWithAI(
   }));
   const reply = await (privately ? generatePrivately : generate)(user, {
     mode: "worksheets",
+    ...(want.tier ? { tier: want.tier } : {}),
     subject: want.subject,
     level: want.level,
     maxReplyTokens: READ_REPLY_TOKENS,
@@ -609,6 +610,14 @@ export interface QuestionFilter {
   difficulty?: Difficulty;
   status?: BankStatus;
   uploadId?: string;
+  /** A question's ID, as students see it; "q_" may be left off. */
+  id?: string;
+}
+
+/** A question ID as typed by the admin: trimmed, lower case, with its "q_" put back if left off. */
+export function questionId(typed: string) {
+  const id = typed.trim().toLowerCase().replace(/^#/, "");
+  return id.startsWith("q_") ? id : `q_${id}`;
 }
 
 /** Bank questions matching every filter given, newest first. */
@@ -626,6 +635,7 @@ export function listQuestions(filter: QuestionFilter = {}, limit = 500): BankQue
   add("difficulty", filter.difficulty);
   add("status", filter.status);
   add("upload_id", filter.uploadId);
+  if (filter.id) add("id", questionId(filter.id));
   const sql = `SELECT * FROM questions ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id LIMIT ?`;
   return (db().prepare(sql).all(...args, limit) as unknown as QuestionRow[]).map(toQuestion);
 }

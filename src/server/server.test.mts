@@ -1405,6 +1405,11 @@ test("a drill uses the bank first, hides answers, marks as you go and moves topi
     assert.ok(drill.questions.every((q) => !("answer" in q) && !("explanation" in q)), "answers aren't sent before marking");
     assert.ok(drill.questions.every((q) => q.topic === "Fractions"), "AI questions keep the bank's topic name");
     assert.equal(gateway.requests.length, 1);
+    // The AI's questions are used in this drill and kept in the bank for the admin to review; the Standard tier wrote them.
+    const written = drill.questions.filter((q) => String(q.text).startsWith("AI question")).map((q) => q.id as string);
+    assert.equal(written.length, 3);
+    for (const id of written) assert.equal((db().prepare("SELECT status FROM questions WHERE id = ?").get(id) as { status: string }).status, "review");
+    assert.equal((db().prepare("SELECT tier FROM usage WHERE mode = 'worksheets' ORDER BY created_at DESC LIMIT 1").get() as { tier: string }).tier, "standard");
 
     // MCQ is marked in code: no AI call.
     const answer = (await (await api("POST", `practice/sessions/${drill.id}/answer`, { cookie: student, json: { questionId: mcq, response: "2" } })).json()) as {
@@ -2460,4 +2465,60 @@ test("admin changes and sign-ins are logged, and a new address stands out", asyn
   assert.equal(log[0].ip, "192.0.2.1");
   assert.equal(log[0].who, admin.email);
   assert.equal(log.filter((e) => e.action.startsWith("sign-in")).length, 3);
+});
+
+test("starter Primary Maths templates all make questions, and the admin adds a level's set once", async () => {
+  const { STARTER_TEMPLATES } = await import("./starter-templates");
+  const { cleanSpec, makeQuestion } = await import("./templates");
+  for (const { level, spec } of STARTER_TEMPLATES) {
+    const clean = cleanSpec(spec);
+    assert.equal(typeof clean, "object", `${level}: ${spec.text}`);
+    for (let i = 0; i < 20; i++) {
+      const made = makeQuestion(clean as Exclude<typeof clean, string>);
+      assert.doesNotMatch(made.text + made.answer + made.explanation, /NaN|undefined|Infinity|[{}]/, `${level}: ${spec.text}`);
+    }
+  }
+  for (const level of ["Primary 1", "Primary 2", "Primary 3", "Primary 4", "Primary 5", "Primary 6"]) {
+    assert.ok(STARTER_TEMPLATES.filter((s) => s.level === level).length >= 18, `${level} has a full set`);
+  }
+
+  const admin = adminCookie();
+  const add = async () => (await (await api("POST", "admin/templates/starter", { cookie: admin, json: { subject: "Mathematics", level: "Primary 6" } })).json()) as { added: number; skipped: number };
+  const first = await add();
+  assert.equal(first.added, STARTER_TEMPLATES.filter((s) => s.level === "Primary 6").length);
+  assert.deepEqual(await add(), { added: 0, skipped: first.added }, "adding again doesn't make copies");
+  const listed = (await (await api("GET", "admin/templates?subject=Mathematics&level=Primary%206", { cookie: admin })).json()) as Array<{ status: string }>;
+  assert.ok(listed.length >= first.added && listed.every((t) => t.status === "review"), "they wait for review");
+  assert.equal((await api("POST", "admin/templates/starter", { cookie: admin, json: { subject: "Science", level: "Primary 6" } })).status, 400);
+  assert.equal((await api("POST", "admin/templates/starter", { cookie: cookieFor(addStudent()), json: { subject: "Mathematics", level: "Primary 6" } })).status, 403);
+});
+
+test("answers with units, money and fractions are marked in code; unclear ones go to the AI", async () => {
+  const { compareAnswers } = await import("../lib/answer-check");
+  const same = (key: string, response: string) => compareAnswers(key, response)?.same ?? null;
+  assert.equal(same("19.6", "19.60"), true);
+  assert.equal(same("24 cm", "24"), true);
+  assert.equal(same("110 cm²", "110cm^2"), true);
+  assert.equal(same("$3.50", "3.5"), true);
+  assert.equal(same("9 ℓ", "9 litres"), true);
+  assert.equal(same("x = 4", "4"), true);
+  assert.equal(same("1 2/5", "1 2/5"), true);
+  assert.equal(same("19.6", "19.62"), false);
+  assert.equal(same("24 cm", "24 m"), null, "a different unit is for the AI");
+  assert.equal(same("1 2/5", "7/5"), null, "asked for a mixed number");
+  assert.equal(same("6/11", "12/22"), null, "not in its simplest form");
+  assert.equal(same("15x", "15"), null, "the letter can't be left off");
+  assert.equal(same("half past 7", "7:30"), null);
+});
+
+test("every question has an ID the admin can look up, with or without its q_", async () => {
+  const admin = adminCookie();
+  const id = await addLive(admin, "Primary 6", { topic: "Average", difficulty: 1, type: "short", text: "Find the average of 2 and 4.", marks: 1, answer: "3" });
+  assert.match(id, /^q_[0-9a-f]{16}$/);
+  const find = async (typed: string) =>
+    (await (await api("GET", `admin/questions?id=${encodeURIComponent(typed)}`, { cookie: admin })).json()) as Array<{ id: string }>;
+  assert.deepEqual((await find(id)).map((q) => q.id), [id]);
+  assert.deepEqual((await find(` ${id.slice(2).toUpperCase()} `)).map((q) => q.id), [id]);
+  assert.deepEqual(await find("q_0000000000000000"), []);
+  assert.equal((await api("GET", `admin/questions?id=${id}`, { cookie: cookieFor(addStudent()) })).status, 403);
 });

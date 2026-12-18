@@ -287,6 +287,7 @@ New students start on the **Free trial** plan: 3 days, with one usage limit that
 
 **Question templates (best for maths).** A template is a question pattern whose numbers change every time, such as "{name} had ${a} and spent {b}% of it…". The app works out each answer from the template's formula, so answers are always right and questions cost nothing to make. Under **Question templates**:
 
+0. **Starter templates (Primary Maths):** with Mathematics and a Primary level picked, press **Add starter templates**. It adds about three ready-made templates for each topic in that level's syllabus (142 in all, Primary 1 to 6), every one checked to work. They wait for review like any other template, and pressing it again adds no copies.
 1. **Write templates:** pick a topic and press **Write templates**. The model set for the **Pro** tier on **AI tiers** writes them, so set Pro to your strongest (frontier) model. It's only told the subject, level and topic, unless you tick the box to show it up to 4 of your bank questions on that topic.
 2. **Check and approve:** each template shows 3 sample questions with their answers. **Approve** the good ones, **Reject** the rest, or **Edit** one (its JSON: blanks are `pick` from a list, `min`/`max`/`step` ranges or `calc` formulas; `rules` keep numbers sensible). A template that can't make questions can't be approved.
 3. **Use them:** drills that run short of bank questions now make new ones from approved templates before any AI is asked. **Make questions from templates** adds a batch straight to the bank; tick **Reword** to have your private question writer vary the wording. A rewording that changes any number is thrown away, so the worked-out answer always fits. **Retire** stops a template; the questions it made stay.
@@ -306,7 +307,11 @@ Once it's saved:
 - **Generate more like these** writes up to 20 questions at a time on a topic. The writer is shown a few of the bank's questions on that topic and writes new ones that test the same skills, with different numbers and situations. They wait in review, so check each answer before approving. On a home computer a batch can take a few minutes.
 - When a drill or test paper needs more questions than the bank has, the private writer writes them too, never the shared AI. If the writer is off or can't be reached, the drill just has fewer questions.
 
-Without a private writer, the shared AI tops up short drills from the topic name alone, and no bank question is sent to it. Reading uploaded papers still uses the shared AI.
+Without a private writer, the shared AI tops up short drills from the topic name alone, using the **Standard** tier, and no bank question is sent to it. Reading uploaded papers still uses the shared AI.
+
+Questions the AI writes to top up a drill (private writer or shared AI) are used in that drill and kept in the bank under **Waiting for review**, marked **AI-written**. Other students only get them once you approve them.
+
+**Question IDs.** Every question has an ID such as `q_1a2b3c4d5e6f7a8b`. Students see it under each question, next to **Report a problem**. Paste it into **Find a question** at the top of the Question bank screen to see the question, its answer and where it came from, take it out of drills for review, or remove it.
 
 **Reports from students.** Every practice question has a **Report a problem** link: the answer is wrong, the question isn't clear, a typo, or something else, with a note. Reports show under **Reported by students** at the top of the Question bank screen. **Fix it** lets you edit the question and its answer, **Remove question** deletes it, and **Nothing wrong** closes the reports. When 3 different students report the same question, it's taken out of drills until you fix it or press **Nothing wrong**.
 

@@ -26,6 +26,7 @@ import { getPublishedPaper, paperQuestions } from "./papers";
 import { award, awardStreak, balance, owns, sessionPoints, streak, unlockPaper } from "./points";
 import { liveCandidates, writeQuestionsWithAI } from "./question-bank";
 import { questionsFromTemplates } from "./templates";
+import { compareAnswers } from "@/lib/answer-check";
 import { EARN, band } from "@/lib/shop";
 
 const DAY_MS = 86_400_000;
@@ -171,8 +172,11 @@ export function topicMastery(user: UserRow, subject: string): TopicMastery[] {
     .prepare("SELECT topic, score, attempts, last_seen FROM topic_mastery WHERE user_id = ? AND subject = ?")
     .all(user.id, subject) as Array<{ topic: string; score: number; attempts: number; last_seen: number }>;
   const bankTopics = db()
-    .prepare("SELECT DISTINCT topic FROM questions WHERE subject = ? AND level = ? AND status = 'live'")
-    .all(subject, user.level) as Array<{ topic: string }>;
+    // Approved templates' topics count too, so a topic can be drilled before the bank has questions on it.
+    .prepare(
+      "SELECT DISTINCT topic FROM questions WHERE subject = ? AND level = ? AND status = 'live' UNION SELECT DISTINCT topic FROM question_templates WHERE subject = ? AND level = ? AND status = 'live'"
+    )
+    .all(subject, user.level, subject, user.level) as Array<{ topic: string }>;
   const byTopic = new Map<string, TopicMastery>();
   for (const { topic } of bankTopics) byTopic.set(topic, { topic, score: null, attempts: 0, lastSeen: null });
   for (const r of rows) byTopic.set(r.topic, { topic: r.topic, score: Math.round(r.score), attempts: r.attempts, lastSeen: r.last_seen });
@@ -263,7 +267,18 @@ export async function startDrill(user: UserRow, subject: string, chosen: string[
   const missing = count - picked.length;
   if (missing > 0) {
     try {
-      picked.push(...(await writeQuestionsWithAI(user, { subject, level: user.level, topics, count: missing, difficulty: targetDifficulty(weakest?.score ?? null) })));
+      // Written by the Standard tier, used in this drill, and kept in the bank waiting for the admin's review.
+      picked.push(
+        ...(await writeQuestionsWithAI(user, {
+          subject,
+          level: user.level,
+          topics,
+          count: missing,
+          difficulty: targetDifficulty(weakest?.score ?? null),
+          status: "review",
+          tier: planOf(user).tiers.includes("standard") ? "standard" : undefined,
+        }))
+      );
     } catch (error) {
       // A drill with fewer questions is still useful; with none, say why.
       if (picked.length === 0) throw error;
@@ -309,12 +324,6 @@ export function mcqAnswerIndex(q: Pick<BankQuestion, "options" | "answer">): num
   return null;
 }
 
-/** The number a text is, if it is only a number (commas, a trailing full stop and spaces allowed); otherwise null. */
-function plainNumber(text: string | undefined): number | null {
-  const t = (text ?? "").trim().replace(/\.$/, "").replace(/(\d),(?=\d{3}\b)/g, "$1");
-  return /^[-+]?(\d+(\.\d+)?|\.\d+)$/.test(t) ? Number(t) : null;
-}
-
 /** Marks an answer without the AI where it's certain: MCQ, blanks and exact short answers. Null means the AI should mark it. */
 export function markInCode(q: BankQuestion, response: string): { marksGot: number; feedback: string } | null {
   if (!response.trim()) return { marksGot: 0, feedback: "No answer given." };
@@ -325,9 +334,11 @@ export function markInCode(q: BankQuestion, response: string): { marksGot: numbe
       ? { marksGot: q.marks, feedback: "Correct." }
       : { marksGot: 0, feedback: `Not quite: the answer is ${String.fromCharCode(65 + correct)}.` };
   }
-  // A model answer that is just a number: the same number is full marks, whatever the question type.
-  const key = plainNumber(q.answer);
-  if (key !== null && plainNumber(response) === key) return { marksGot: q.marks, feedback: "Correct." };
+  // A model answer that is one number, fraction or amount (like "24 cm" or "$3.50"): the same value is full marks, whatever the question type.
+  const compared = q.answer ? compareAnswers(q.answer, response) : null;
+  if (compared?.same) return { marksGot: q.marks, feedback: "Correct." };
+  // A template's answer is worked out in code, so a different value is certainly wrong.
+  if (compared && q.source === "template" && q.type === "short") return { marksGot: 0, feedback: `Not quite: the answer is ${q.answer}.` };
   if (q.type === "short" && q.answer) {
     const given = norm(response);
     const key = norm(q.answer);

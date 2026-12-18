@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Eye, FileUp, Flag, Plus, Sparkles, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
+import { Check, Eye, FileUp, Flag, Plus, Search, Sparkles, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { useRef, useState, type DragEvent, type FormEvent } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, CardTitle, EmptyState, ErrorNote, List, ListRow, LoadingRows, Page, PageHeader, Section, StatusNote, Tag } from "@/components/ui/core";
@@ -11,6 +11,7 @@ import { Dialog } from "@/components/ui/overlay";
 import {
   QUESTION_TEMPLATE_URL,
   addBankQuestion,
+  addStarterTemplates,
   bankCoverage,
   generateBankQuestions,
   getQuestionWriter,
@@ -98,6 +99,7 @@ export function QuestionBankScreen() {
           <LevelPicker all value={level} onChange={setLevel} />
         </div>
       </Card>
+      <FindQuestionCard onChange={refresh} />
       <ReportsSection onChange={refresh} />
       <UploadCard subject={subject} level={level} onDone={refresh} />
       <GenerateCard subject={subject} level={level} onDone={refresh} />
@@ -106,6 +108,97 @@ export function QuestionBankScreen() {
       <BankSection subject={subject} level={level} onChange={refresh} />
       <WriterCard />
     </Page>
+  );
+}
+
+const SOURCE_LABEL: Record<BankQuestion["source"], string> = { upload: "From a file", ai: "AI-written", template: "From a template", bank: "Typed in" };
+
+/** A question's ID, as students see it under each question. */
+function QuestionIdTag({ id }: { id: string }) {
+  return <span className="ml-auto select-all font-mono text-[12px] text-muted">{id}</span>;
+}
+
+/* ---------- finding a question by its ID ---------- */
+
+function FindQuestionCard({ onChange }: { onChange: () => void }) {
+  const [typed, setTyped] = useState("");
+  const [id, setId] = useState("");
+  const filter: BankFilter = { id };
+  const { data, error, isLoading, mutate } = useSWR(id ? keys.bank(filter) : null, () => listBankQuestions(filter));
+  const found = data?.[0];
+  const [busy, setBusy] = useState(false);
+  const changed = () => {
+    void mutate();
+    onChange();
+  };
+
+  async function run(work: () => Promise<unknown>) {
+    setBusy(true);
+    try {
+      await work();
+      changed();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardTitle description="Students see each question's ID under it, next to Report a problem. Paste one here to see the question, its answer and where it came from.">
+        Find a question
+      </CardTitle>
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setId(typed.trim());
+        }}
+      >
+        <Field label="Question ID" className="min-w-[220px] flex-1">
+          <Input value={typed} placeholder="q_1a2b3c4d5e6f7a8b" className="font-mono" onChange={(e) => setTyped(e.target.value)} />
+        </Field>
+        <Button type="submit" disabled={!typed.trim()}>
+          <Search size={15} aria-hidden="true" /> Find
+        </Button>
+      </form>
+      {error && <ErrorNote>Couldn&apos;t look that up.</ErrorNote>}
+      {isLoading && <LoadingRows count={1} />}
+      {id && data && !found && <EmptyState>No question has the ID {id}. It may have been removed.</EmptyState>}
+      {found && found.status === "review" && <ReviewCard key={found.id} question={found} onChange={changed} />}
+      {found && found.status === "live" && (
+        <Card className="gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Tag tone="good">In drills</Tag>
+            <Tag>
+              {found.subject} · {found.level}
+            </Tag>
+            <Tag>{found.topic}</Tag>
+            <Tag>{DIFFICULTY_LABEL[found.difficulty]}</Tag>
+            <Tag tone="info">{SOURCE_LABEL[found.source]}</Tag>
+            <QuestionIdTag id={found.id} />
+          </div>
+          <QuestionBody question={found} />
+          <p className="text-[14px]">
+            <span className="text-muted">Answer: </span>
+            {found.answer || "(none)"}
+          </p>
+          {found.explanation && (
+            <p className="text-[14px]">
+              <span className="text-muted">Explanation: </span>
+              {found.explanation}
+            </p>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button size="sm" variant="quiet" disabled={busy} onClick={() => void run(() => deleteBankQuestion(found.id))}>
+              <Trash2 size={15} aria-hidden="true" /> Remove question
+            </Button>
+            <Button size="sm" disabled={busy} onClick={() => void run(() => editBankQuestion(found.id, { status: "review" }))}>
+              Take out of drills for review
+            </Button>
+          </div>
+        </Card>
+      )}
+    </Card>
   );
 }
 
@@ -321,9 +414,8 @@ function ReviewCard({ question, onChange }: { question: BankQuestion; onChange: 
     <Card className="gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <Tag>{TYPE_LABEL[question.type]}</Tag>
-        <Tag tone="info">
-          {question.page ? `Scan · page ${question.page}` : question.source === "upload" ? "From a file" : question.source === "ai" ? "AI-written" : "Typed in"}
-        </Tag>
+        <Tag tone="info">{question.page ? `Scan · page ${question.page}` : SOURCE_LABEL[question.source]}</Tag>
+        <QuestionIdTag id={question.id} />
         {question.unclear && (
           <Tag tone="warn">
             <TriangleAlert size={13} className="mr-1" aria-hidden="true" /> Hard to read
@@ -459,7 +551,7 @@ function BankSection({ subject, level, onChange }: { subject: string; level: str
             <ListRow
               key={q.id}
               title={q.text.replace(/\*\*/g, "")}
-              meta={`${q.topic} · ${DIFFICULTY_LABEL[q.difficulty]} · ${TYPE_LABEL[q.type]} · ${q.marks} mark${q.marks === 1 ? "" : "s"}`}
+              meta={`${q.topic} · ${DIFFICULTY_LABEL[q.difficulty]} · ${TYPE_LABEL[q.type]} · ${q.marks} mark${q.marks === 1 ? "" : "s"} · ${q.id}`}
             >
               <Button size="sm" variant="quiet" aria-label="Delete question" onClick={() => void remove(q.id)}>
                 <Trash2 size={15} aria-hidden="true" />
@@ -619,8 +711,9 @@ function ReportCard({ reported, onChange }: { reported: ReportedQuestion; onChan
           {q.subject} · {q.level}
         </Tag>
         <Tag>{q.topic}</Tag>
-        <Tag tone="info">{q.source === "ai" ? "AI-written" : q.source === "upload" ? "From a file" : "Typed in"}</Tag>
+        <Tag tone="info">{SOURCE_LABEL[q.source]}</Tag>
         {reported.pulled && <Tag tone="danger">Taken out of drills</Tag>}
+        <QuestionIdTag id={q.id} />
       </div>
       <ul className="flex flex-col gap-1.5 text-[14px]">
         {reported.reports.slice(0, 10).map((r) => (
@@ -861,6 +954,7 @@ function TemplatesSection({ subject, level, onChange }: { subject: string; level
           <option key={t} value={t} />
         ))}
       </datalist>
+      {subject === "Mathematics" && /^Primary [1-6]$/.test(level) && <StarterTemplatesCard subject={subject} level={level} onDone={changed} />}
       <WriteTemplatesCard subject={subject} level={level} onDone={changed} />
       {live.length > 0 && <FillCard subject={subject} level={level} topics={[...new Set(live.map((t) => t.topic))].sort()} onDone={changed} />}
       {error && <ErrorNote>Couldn&apos;t load the templates.</ErrorNote>}
@@ -874,6 +968,43 @@ function TemplatesSection({ subject, level, onChange }: { subject: string; level
         </div>
       )}
     </Section>
+  );
+}
+
+/** Adds the app's ready-made Primary Maths templates for this level, waiting for review. */
+function StarterTemplatesCard({ subject, level, onDone }: { subject: string; level: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ text: string; bad?: boolean }>({ text: "" });
+
+  async function add() {
+    setBusy(true);
+    try {
+      const done = await addStarterTemplates(subject, level);
+      setStatus(
+        done.added
+          ? { text: `Added ${done.added} template${done.added === 1 ? "" : "s"} to check below.${done.skipped ? ` ${done.skipped} were already here.` : ""}` }
+          : { text: "All of this level's starter templates are already here." }
+      );
+      onDone();
+    } catch (e) {
+      setStatus({ text: e instanceof Error ? e.message : "Couldn't add them.", bad: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardTitle description="About three templates a topic, written for this level's syllabus and checked to work. They wait below for you to approve, like any other template.">
+        Starter templates for {level} Maths
+      </CardTitle>
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <StatusNote tone={status.bad ? "bad" : "good"}>{status.text}</StatusNote>
+        <Button variant="primary" disabled={busy} onClick={() => void add()}>
+          <Plus size={15} aria-hidden="true" /> {busy ? "Adding…" : "Add starter templates"}
+        </Button>
+      </div>
+    </Card>
   );
 }
 

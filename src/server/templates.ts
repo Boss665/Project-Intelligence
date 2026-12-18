@@ -16,6 +16,7 @@ import { HttpError, type UserRow } from "./auth";
 import { newId } from "./crypto";
 import { db } from "./db";
 import { bankExamples, difficultyOf, getQuestion, insertQuestions, type QuestionDraft } from "./question-bank";
+import { startersFor } from "./starter-templates";
 
 /** Tries at finding numbers that keep every rule, before a template is judged unusable. */
 const TRIES = 400;
@@ -242,6 +243,27 @@ export function deleteTemplate(id: string) {
   const row = getTemplate(id);
   if (row.status !== "review") throw new HttpError(400, "Only templates waiting for review can be deleted. Retire an approved one instead.");
   db().prepare("DELETE FROM question_templates WHERE id = ?").run(id);
+}
+
+/**
+ * Adds the built-in starter templates for a level (Primary Mathematics),
+ * waiting for review. Ones already added, by their question text, are skipped.
+ */
+export function addStarterTemplates(subject: string, level: string) {
+  const starters = startersFor(subject, level);
+  if (starters.length === 0) throw new HttpError(400, `There are no starter templates for ${subject} · ${level}.`);
+  const have = new Set(
+    (db().prepare("SELECT spec FROM question_templates WHERE subject = ? AND level = ?").all(subject, level) as Array<{ spec: string }>).map(
+      (row) => (JSON.parse(row.spec) as TemplateSpec).text
+    )
+  );
+  let added = 0;
+  for (const spec of starters) {
+    if (have.has(spec.text)) continue;
+    insertTemplate(spec, subject, level, "review");
+    added++;
+  }
+  return { added, skipped: starters.length - added };
 }
 
 /* ---------- the frontier model writes templates ---------- */
