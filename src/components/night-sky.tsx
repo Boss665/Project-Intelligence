@@ -85,7 +85,7 @@ export function NightSky({
 }
 
 /** A small seeded random number generator, so the sky is the same on every render. */
-function mulberry32(seed: number) {
+export function mulberry32(seed: number) {
   let a = seed;
   return () => {
     a |= 0;
