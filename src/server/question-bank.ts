@@ -336,6 +336,28 @@ async function removePages(files: string[]) {
   await Promise.all(files.map((f) => rm(pagePath(f), { force: true })));
 }
 
+/**
+ * Page images are only for checking questions against the page while they
+ * wait for review. Once none of an upload's questions are waiting, its page
+ * images are deleted; the questions themselves stay.
+ */
+export function releaseReviewedPages() {
+  const conn = db();
+  const done = conn
+    .prepare(
+      "SELECT id, page_files FROM question_uploads u WHERE page_files != '[]' AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.upload_id = u.id AND q.status = 'review')"
+    )
+    .all() as Array<{ id: string; page_files: string }>;
+  if (done.length === 0) return 0;
+  const clear = conn.prepare("UPDATE question_uploads SET page_files = '[]' WHERE id = ?");
+  const files = done.flatMap((row) => {
+    clear.run(row.id);
+    return JSON.parse(row.page_files) as string[];
+  });
+  removePages(files).catch((error) => console.error("[bank] Couldn't delete page images:", error instanceof Error ? error.message : error));
+  return files.length;
+}
+
 /** One uploaded page image, for checking a question against what was on the paper. */
 export function pageImage(uploadId: string, page: number) {
   const row = db().prepare("SELECT page_files FROM question_uploads WHERE id = ?").get(uploadId) as { page_files: string } | undefined;
@@ -664,6 +686,7 @@ export function editQuestion(id: string, changes: Record<string, unknown>) {
   db()
     .prepare("UPDATE questions SET topic = ?, difficulty = ?, type = ?, data = ?, status = ?, updated_at = ? WHERE id = ?")
     .run(draft.topic, draft.difficulty, draft.type, dataOf(draft), status, Date.now(), id);
+  releaseReviewedPages();
   return getQuestion(id)!;
 }
 
@@ -673,6 +696,7 @@ export function setStatus(ids: string[], status: BankStatus) {
   const now = Date.now();
   let changed = 0;
   for (const id of ids.slice(0, 500)) changed += Number(update.run(status, now, id).changes);
+  releaseReviewedPages();
   return { changed };
 }
 
@@ -680,10 +704,13 @@ export function deleteQuestions(ids: string[]) {
   const remove = db().prepare("DELETE FROM questions WHERE id = ?");
   let removed = 0;
   for (const id of ids.slice(0, 500)) removed += Number(remove.run(id).changes);
+  releaseReviewedPages();
   return { removed };
 }
 
 export function listUploads(): QuestionUpload[] {
+  // Also tidies uploads reviewed before page images were deleted after review.
+  releaseReviewedPages();
   const rows = db()
     .prepare(
       "SELECT u.*, (SELECT COUNT(*) FROM questions q WHERE q.upload_id = u.id AND q.status = 'review') AS pending FROM question_uploads u ORDER BY u.created_at DESC LIMIT 100"

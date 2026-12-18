@@ -2522,3 +2522,39 @@ test("every question has an ID the admin can look up, with or without its q_", a
   assert.deepEqual(await find("q_0000000000000000"), []);
   assert.equal((await api("GET", `admin/questions?id=${id}`, { cookie: cookieFor(addStudent()) })).status, 403);
 });
+
+test("an upload's page images are deleted once its questions are all reviewed; the questions stay", async () => {
+  const gateway = await fakeVisionGateway(() => ({
+    questions: [
+      { topic: "Plants", type: "open", text: "Why do plants need water?", marks: 2, page: 1 },
+      { topic: "Plants", type: "open", text: "Name a part of a flower.", marks: 1, page: 2 },
+    ],
+  }));
+  try {
+    const admin = newAdminCookie();
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array([0xff, 0xd8, 0xff])], "scan1.jpg"));
+    form.append("file", new File([new Uint8Array([0xff, 0xd8, 0xff])], "scan2.jpg"));
+    form.set("subject", "Science");
+    form.set("level", "Primary 4");
+    const upload = (await (await api("POST", "admin/question-uploads", { cookie: admin, form })).json()) as { id: string; pages: number };
+    assert.equal(upload.pages, 2);
+    const page = () => api("GET", `admin/question-uploads/${upload.id}/pages/1`, { cookie: admin });
+    assert.equal((await page()).status, 200);
+
+    const waiting = (await (await api("GET", `admin/questions?upload=${upload.id}`, { cookie: admin })).json()) as Array<{ id: string }>;
+    assert.equal(waiting.length, 2);
+    // One approved, one still waiting: the pages are kept for checking it.
+    await api("POST", "admin/questions/review", { cookie: admin, json: { action: "approve", ids: [waiting[0].id] } });
+    assert.equal((await page()).status, 200);
+    // The last one rejected: nothing waits, so the page images go.
+    await api("POST", "admin/questions/review", { cookie: admin, json: { action: "reject", ids: [waiting[1].id] } });
+    assert.equal((await page()).status, 404);
+    const listed = (await (await api("GET", "admin/question-uploads", { cookie: admin })).json()) as Array<{ id: string; pages: number }>;
+    assert.equal(listed.find((u) => u.id === upload.id)?.pages, 0);
+    const kept = (await (await api("GET", `admin/questions?upload=${upload.id}`, { cookie: admin })).json()) as Array<{ id: string; status: string }>;
+    assert.deepEqual(kept.map((q) => [q.id, q.status]), [[waiting[0].id, "live"]]);
+  } finally {
+    gateway.close();
+  }
+});

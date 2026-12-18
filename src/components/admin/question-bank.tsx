@@ -431,7 +431,12 @@ function ReviewCard({ question, onChange }: { question: BankQuestion; onChange: 
       {showPage && question.page && (
         <a href={questionPageUrl(question.uploadId, question.page)} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-xl border border-line bg-canvas">
           {/* eslint-disable-next-line @next/next/no-img-element -- an admin-only image from the API, not a static asset */}
-          <img src={questionPageUrl(question.uploadId, question.page)} alt={`Page ${question.page} of the uploaded paper`} loading="lazy" className="max-h-[520px] w-full object-contain" />
+          <img
+            src={questionPageUrl(question.uploadId, question.page)}
+            alt={`Page ${question.page} of the uploaded paper. Its image was deleted once the upload's questions were reviewed.`}
+            loading="lazy"
+            className="max-h-[520px] w-full object-contain"
+          />
         </a>
       )}
       <QuestionBody question={question} />
