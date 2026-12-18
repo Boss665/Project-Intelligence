@@ -73,10 +73,14 @@
 
   body {
     /* A faint dusk glow along the top edge, like the sky just after sunset. */
-    background:
+    /* Longhands, not the `background:` shorthand: Lightning CSS emits a
+       lab() fallback copy of a shorthand after the attachment line, which
+       resets it to `scroll` and makes the glow repeat every viewport height. */
+    background-color: var(--color-canvas);
+    background-image:
       radial-gradient(120% 60% at 50% -12%, oklch(0.42 0.13 292 / 0.22), transparent 62%),
-      radial-gradient(60% 40% at 100% 0%, oklch(0.84 0.145 80 / 0.05), transparent 70%),
-      var(--color-canvas);
+      radial-gradient(60% 40% at 100% 0%, oklch(0.84 0.145 80 / 0.05), transparent 70%);
+    background-repeat: no-repeat;
     background-attachment: fixed;
     color: var(--color-ink);
     font-family: var(--font-sans);
