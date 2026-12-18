@@ -860,7 +860,7 @@ test("the free trial has no Tutoring; Contributor keeps access after the trial a
   }
 });
 
-test("the test launch: Lite only, no payments, sign-up by email, Primary levels only", async () => {
+test("the test launch: Lite and Standard only, no payments, sign-up by email, Primary levels only", async () => {
   process.env.NEXT_PUBLIC_TEST_LAUNCH = "1";
   const gateway = await fakeGateway();
   try {
@@ -872,7 +872,8 @@ test("the test launch: Lite only, no payments, sign-up by email, Primary levels 
     const cookie = cookieFor(student);
     const send = (tier: string) => api("POST", "chat", { cookie, json: { mode: "chat", tier, text: "Hi" } });
     assert.equal((await send("lite")).status, 200);
-    const soon = await send("standard");
+    assert.equal((await send("standard")).status, 200, "Standard is out");
+    const soon = await send("pro");
     assert.equal(soon.status, 403);
     assert.equal(((await soon.json()) as { code: string }).code, "tier-coming-soon");
     assert.equal((await api("POST", "chat", { cookie: adminCookie(), json: { mode: "chat", tier: "pro", text: "Hi" } })).status, 200, "the admin can still test every tier");

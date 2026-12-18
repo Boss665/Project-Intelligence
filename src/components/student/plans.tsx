@@ -14,7 +14,7 @@ import { planIncludes } from "@/lib/products";
 import { cn } from "@/lib/cn";
 import type { CurrentUser, Plan, PromoResult } from "@/lib/types";
 
-/** "Lite AI" plus the plan's tiers that are coming soon: "Lite AI (Standard and Pro coming soon)". */
+/** "Lite AI" plus the plan's tiers that are coming soon: "Lite, Standard AI (Pro coming soon)". */
 export function tierLine(plan: Plan, tierName: (id: string) => string) {
   const soon = comingSoonTiers();
   const now = plan.tiers.filter((t) => !soon.includes(t)).map(tierName);

@@ -341,6 +341,8 @@ export function markInCode(q: BankQuestion, response: string): { marksGot: numbe
 async function markWithAI(user: UserRow, subject: string, level: string, items: Array<{ q: BankQuestion; response: string }>) {
   const reply = await generate(user, {
     mode: "worksheets",
+    // Marking uses the Standard tier; a plan without it (none with drills today) uses its default tier.
+    tier: planOf(user).tiers.includes("standard") ? "standard" : undefined,
     subject,
     level,
     maxReplyTokens: 4000,

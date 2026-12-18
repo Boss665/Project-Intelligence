@@ -108,7 +108,7 @@ export function stageOfLevel(level: string): SchoolStageId | null {
 /* ---------- test launch ---------- */
 
 /**
- * The test launch. While it's on: only the Lite AI tier (Standard and Pro show
+ * The test launch. While it's on: the Lite and Standard AI tiers only (Pro shows
  * as "Coming soon"), no payments, new accounts by email request instead of the
  * sign-up form, and Study for Primary 1–6 only (Secondary and JC show as
  * "Coming soon"). The admin can still use every tier.
@@ -125,7 +125,7 @@ export const ACCESS_EMAIL = `contact@${MAIN_DOMAIN}`;
 
 /** AI tiers that are "Coming soon" right now. */
 export function comingSoonTiers(): string[] {
-  return testLaunch() ? ["standard", "pro"] : [];
+  return testLaunch() ? ["pro"] : [];
 }
 
 /** School stages students can pick right now; the others show as "Coming soon". */

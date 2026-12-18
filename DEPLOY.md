@@ -454,7 +454,7 @@ Everything saved stays in the `web-data` volume across rebuilds. If the database
 
 ## Ending the test launch
 
-The app ships in **test launch** mode (`testLaunch()` in `src/lib/config.ts`): only the Lite AI tier (Standard and Pro show as "Coming soon"; the admin can still use them), no payments, no sign-up form (people email `contact@nightfall-lightspeedai.xyz` and you make their account), and Study for Primary 1 to 6 only (Secondary and JC show as "Coming soon").
+The app ships in **test launch** mode (`testLaunch()` in `src/lib/config.ts`): the Lite and Standard AI tiers only (Pro shows as "Coming soon"; the admin can still use them), no payments, no sign-up form (people email `contact@nightfall-lightspeedai.xyz` and you make their account), and Study for Primary 1 to 6 only (Secondary and JC show as "Coming soon").
 
 While it's on, you make accounts by hand: when someone emails, open **Users & access → Add an account**, pick student, parent or chat member, and send them the email and password you chose (they can change it with Forgot password). Their free trial starts at once and still runs out, so give testers more time with **+30 days** on Users & access, or put them on the **Contributor** plan.
 
