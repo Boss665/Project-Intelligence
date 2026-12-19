@@ -1,7 +1,8 @@
 "use client";
 
-import { ArrowLeft, Check, Gem, Lock } from "lucide-react";
+import { ArrowLeft, Check, Gem, Hourglass, Lock, Ticket } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, EmptyState, ErrorNote, List, ListRow, LoadingRows, Page, PageHeader, Tag } from "@/components/ui/core";
@@ -10,6 +11,7 @@ import { Dialog } from "@/components/ui/overlay";
 import { buyItem, equipItem, getShop, keys, listStudentPapers, unlockPaper } from "@/lib/api";
 import type { ShopKind } from "@/lib/shop";
 import type { ShopEntry, StudentPaper } from "@/lib/types";
+import { Badge, frameStyle } from "./cosmetics";
 
 type Tab = "cosmetics" | "boosts" | "games" | "papers";
 
@@ -21,12 +23,21 @@ const TABS: Array<{ value: Tab; label: string }> = [
 ];
 
 const KINDS: Record<Exclude<Tab, "papers">, ShopKind[]> = {
-  cosmetics: ["accent", "frame", "title"],
+  cosmetics: ["accent", "frame", "title", "badge"],
   boosts: ["ai_credit", "limit_reset"],
-  games: ["game_pass"],
+  games: ["game_pass", "relax_time"],
 };
 
-const SLOT_NAMES: Partial<Record<ShopKind, string>> = { accent: "Avatar colours", frame: "Avatar frames", title: "Titles" };
+const SLOT_NAMES: Partial<Record<ShopKind, string>> = {
+  accent: "Avatar colours",
+  frame: "Avatar frames",
+  title: "Titles",
+  badge: "Name badges",
+  game_pass: "Revision rounds",
+  relax_time: "Break time",
+};
+
+const COSMETIC_KINDS: ShopKind[] = ["accent", "frame", "title", "badge"];
 
 function until(ms: number) {
   return new Date(ms).toLocaleString("en-SG", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -35,7 +46,9 @@ function until(ms: number) {
 export function ShopScreen() {
   const { data, error, isLoading, mutate } = useSWR(keys.shop, getShop);
   const { mutate: refresh } = useSWRConfig();
-  const [tab, setTab] = useState<Tab>("cosmetics");
+  // A link can open a section, e.g. /practice/shop?tab=games.
+  const asked = useSearchParams().get("tab");
+  const [tab, setTab] = useState<Tab>(() => TABS.find((t) => t.value === asked)?.value ?? "cosmetics");
   const [buying, setBuying] = useState<ShopEntry | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -117,7 +130,7 @@ export function ShopScreen() {
           )}
           {tab === "games" && (
             <p className="text-[13px] text-muted">
-              Without a pass, each game round costs a few points.{" "}
+              Without a pass, each revision round costs a few points. Extra break time is added to today&apos;s game time and runs out at midnight.{" "}
               <Link className="text-accent hover:underline" href="/practice/games">
                 Go to the games
               </Link>
@@ -153,16 +166,22 @@ export function ShopScreen() {
 
 function Preview({ item }: { item: ShopEntry }) {
   if (item.kind === "accent") return <span aria-hidden="true" className="size-10 rounded-full ring-2 ring-white/10" style={{ background: item.value }} />;
-  if (item.kind === "frame") {
-    const color = "var(--color-accent)";
-    const style =
-      item.value === "dashed"
-        ? { outline: `2px dashed ${color}`, outlineOffset: 2 }
-        : item.value === "double"
-          ? { boxShadow: `0 0 0 1.5px ${color}, 0 0 0 3.5px var(--color-panel), 0 0 0 5px ${color}` }
-          : { boxShadow: `0 0 0 2px ${color}, 0 0 14px 2px ${color}` };
-    return <span aria-hidden="true" className="size-10 rounded-full bg-[linear-gradient(150deg,var(--color-dusk),var(--color-dusk-deep))]" style={style} />;
-  }
+  if (item.kind === "frame")
+    return (
+      <span
+        aria-hidden="true"
+        className="size-10 rounded-full bg-[linear-gradient(150deg,var(--color-dusk),var(--color-dusk-deep))]"
+        style={frameStyle(undefined, item.value, "var(--color-panel)")}
+      />
+    );
+  if (item.kind === "badge")
+    return (
+      <span aria-hidden="true" className="flex items-center gap-1.5 text-[13px] text-muted">
+        Your name <Badge value={item.value} size={18} />
+      </span>
+    );
+  if (item.kind === "relax_time") return <Hourglass size={24} className="text-accent" aria-hidden="true" />;
+  if (item.kind === "game_pass") return <Ticket size={24} className="text-accent" aria-hidden="true" />;
   if (item.kind === "title")
     return (
       <span aria-hidden="true" className="flex flex-col leading-tight">
@@ -186,7 +205,7 @@ function ItemCard({
   onBuy: () => void;
   onWear: (on: boolean) => void;
 }) {
-  const cosmetic = item.kind === "accent" || item.kind === "frame" || item.kind === "title";
+  const cosmetic = COSMETIC_KINDS.includes(item.kind);
   const short = balance < item.cost;
   return (
     <Card className="gap-3">

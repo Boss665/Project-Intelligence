@@ -618,11 +618,12 @@ export interface PointEntry {
   at: number;
 }
 
-/** Equipped cosmetics, as their values: a colour, a frame style and a title. */
+/** Equipped cosmetics, as their values: a colour, a frame style, a title and a badge name. */
 export interface Cosmetics {
   accent?: string;
   frame?: string;
   title?: string;
+  badge?: string;
 }
 
 export interface PointsSummary {
@@ -654,14 +655,16 @@ export interface ShopState {
   fiveHourResettable?: boolean;
 }
 
-export type GameId = "recall-rush" | "match-up" | "number-sprint";
+export type GameId = "recall-rush" | "match-up" | "number-sprint" | "fact-or-fib" | "tip-the-scales";
 
 /** One prompt in a game round, without its answer. */
 export interface GamePrompt {
   id: string;
   prompt: string;
-  /** Recall Rush: four choices to pick from. */
+  /** Recall Rush: four choices to pick from; Fact or Fib and Tip the Scales: two. */
   choices?: string[];
+  /** Fact or Fib: the meaning shown with the term, which may be a fib. */
+  claim?: string;
 }
 
 export interface GameRound {
@@ -706,7 +709,7 @@ export interface GamesState {
   unlimited?: boolean;
 }
 
-export type RelaxGameId = "star-catcher" | "star-pairs" | "comet";
+export type RelaxGameId = "star-catcher" | "star-pairs" | "comet" | "teacup-tower" | "otter-dive" | "greenhouse";
 
 /** Today's game time: relax games stop when it runs out, until tomorrow. */
 export interface RelaxTime {
@@ -717,6 +720,8 @@ export interface RelaxTime {
 }
 
 export interface RelaxState extends RelaxTime {
+  /** Minutes of extra break time bought for today, already in limitSeconds. */
+  extraMinutes: number;
   games: Array<{ id: RelaxGameId; name: string; description: string; best: number | null }>;
 }
 

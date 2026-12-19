@@ -1,6 +1,34 @@
 "use client";
 
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cloud, Coffee, Hourglass, Moon, Orbit, Pause, Play, Rocket, Sparkles, Star, Sun, Telescope, Trophy } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Bean,
+  Cloud,
+  Clover,
+  Coffee,
+  Fish,
+  Flower,
+  Flower2,
+  Hourglass,
+  Leaf,
+  Moon,
+  Orbit,
+  Pause,
+  Play,
+  Rocket,
+  Sparkles,
+  Sprout,
+  Star,
+  Sun,
+  Telescope,
+  TreeDeciduous,
+  TreePine,
+  Trees,
+  Trophy,
+} from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -13,7 +41,14 @@ import type { RelaxGameId } from "@/lib/types";
 /** How often a game in play tells the server it's still going. The server counts at most 20s per beat. */
 const BEAT_MS = 10_000;
 
-const ICONS: Record<RelaxGameId, typeof Star> = { "star-catcher": Star, "star-pairs": Sparkles, comet: Rocket };
+const ICONS: Record<RelaxGameId, typeof Star> = {
+  "star-catcher": Star,
+  "star-pairs": Sparkles,
+  comet: Rocket,
+  "teacup-tower": Coffee,
+  "otter-dive": Fish,
+  greenhouse: Sprout,
+};
 
 export function minutesLeft(seconds: number) {
   const m = Math.floor(seconds / 60);
@@ -38,8 +73,9 @@ export function RelaxSection() {
             <>Just for fun: no revision, no points. Students get {data.limitSeconds / 60} minutes of game time a day; as an admin you have no limit, so you can playtest.</>
           ) : (
             <>
-              Just for fun: no revision, no points. You get {data.limitSeconds / 60} minutes of game time a day
-              {out ? ", and today's is used up. Back tomorrow!" : ` (${minutesLeft(data.leftSeconds)} left today).`}
+              Just for fun: no revision, no points. You get {data.limitSeconds / 60 - data.extraMinutes} minutes of game time a day
+              {data.extraMinutes > 0 && `, plus ${data.extraMinutes} extra today from the shop`}
+              {out ? ", and today's is used up. Back tomorrow, or get a longer break in the shop." : ` (${minutesLeft(data.leftSeconds)} left today).`}
             </>
           )}
         </p>
@@ -208,7 +244,7 @@ export function RelaxPlayScreen() {
     [sendBeat, mutate],
   );
 
-  const Game = id === "star-catcher" ? StarCatcher : id === "star-pairs" ? StarPairs : Comet;
+  const Game = GAMES[id] ?? Comet;
 
   return (
     <Page>
@@ -276,14 +312,20 @@ export function RelaxPlayScreen() {
   );
 }
 
+const HOW_TO: Record<RelaxGameId, string> = {
+  "star-catcher": "Move with your mouse, finger, or the arrow keys. Gold stars are 1 point, big white ones 5. A meteor costs a life; you have three.",
+  "star-pairs": "Tap two cards to turn them over. Matching pairs stay up. Fewer moves, higher score.",
+  comet: "Steer with the arrow keys, WASD, a swipe, or the buttons under the sky. The edges wrap around. Each bit of stardust is 10 points.",
+  "teacup-tower":
+    "Tap, click, or press Space to set the sliding cup down. Each cup is 1 point; a perfect drop is 2, and three perfect drops in a row widen the cup again. Miss the stack completely and the tower's done.",
+  "otter-dive":
+    "Hold your finger, the mouse button, Space or the down arrow to dive; let go and the otter floats up. Each gap is 1 point, each pearl 3. Bump into rock or kelp and the dive's over.",
+  greenhouse:
+    "Slide every pot at once with the arrow keys, WASD, a swipe, or the buttons. Two of the same plant meet and grow into the next one, and the bigger it grows, the more it scores. It ends when the bench is full and nothing can move.",
+};
+
 function HowTo({ game }: { game: RelaxGameId }) {
-  const text =
-    game === "star-catcher"
-      ? "Move with your mouse, finger, or the arrow keys. Gold stars are 1 point, big white ones 5. A meteor costs a life; you have three."
-      : game === "star-pairs"
-        ? "Tap two cards to turn them over. Matching pairs stay up. Fewer moves, higher score."
-        : "Steer with the arrow keys, WASD, a swipe, or the buttons under the sky. The edges wrap around. Each bit of stardust is 10 points.";
-  return <p className="text-[14px] text-muted">{text}</p>;
+  return <p className="text-[14px] text-muted">{HOW_TO[game]}</p>;
 }
 
 function TimeUp() {
@@ -291,13 +333,16 @@ function TimeUp() {
     <div className="flex flex-col items-start gap-3 rounded-xl border border-line px-4 py-5" role="status">
       <Coffee size={22} aria-hidden="true" className="text-accent" />
       <p className="font-display text-lg font-semibold">That&apos;s your game time for today</p>
-      <p className="text-[14px] text-muted">Nice break. The games will be back tomorrow. Ready for a bit more study?</p>
+      <p className="text-[14px] text-muted">Nice break. The games will be back tomorrow, or you can spend points on a longer break. Ready for a bit more study?</p>
       <div className="flex flex-wrap gap-2">
         <ButtonLink href="/practice" variant="primary" size="sm">
           Back to Practice
         </ButtonLink>
         <ButtonLink href="/" size="sm">
           Study
+        </ButtonLink>
+        <ButtonLink href="/practice/shop?tab=games" size="sm" variant="quiet">
+          Longer break
         </ButtonLink>
       </div>
     </div>
@@ -309,6 +354,15 @@ interface GameProps {
   onScore: (score: number) => void;
   onEnd: (score: number) => void;
 }
+
+const GAMES: Record<RelaxGameId, (props: GameProps) => React.ReactNode> = {
+  "star-catcher": StarCatcher,
+  "star-pairs": StarPairs,
+  comet: Comet,
+  "teacup-tower": TeacupTower,
+  "otter-dive": OtterDive,
+  greenhouse: Greenhouse,
+};
 
 /* ---------- shared canvas bits ---------- */
 
@@ -739,6 +793,540 @@ function Comet({ paused, onScore, onEnd }: GameProps) {
           turn(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up");
         }}
       />
+      <div className="grid grid-cols-3 gap-1 self-center sm:hidden">
+        <span />
+        {pad("up", ArrowUp, "Up")}
+        <span />
+        {pad("left", ArrowLeft, "Left")}
+        {pad("down", ArrowDown, "Down")}
+        {pad("right", ArrowRight, "Right")}
+      </div>
+    </div>
+  );
+}
+
+/** Dims a canvas game and says it's paused. */
+function drawPaused(ctx: CanvasRenderingContext2D) {
+  ctx.fillStyle = "rgba(10,10,25,0.55)";
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = WHITE;
+  ctx.font = "600 22px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("Paused", W / 2, H / 2);
+}
+
+/** Keeps a game's props in a ref, so its animation loop always sees the latest. */
+function useLive(props: GameProps) {
+  const live = useRef(props);
+  useEffect(() => {
+    live.current = props;
+  });
+  return live;
+}
+
+/* ---------- Teacup Tower ---------- */
+
+const CUP_H = 26;
+const CUP_COLORS = ["#f2c6b4", "#b9d8c2", "#c9c1ef", "#f4dd9b", "#a9cbe8", "#efb3c4"];
+
+interface Cup {
+  x: number;
+  w: number;
+}
+
+function drawCup(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, color: string) {
+  // Saucer, cup body and a handle on the right.
+  ctx.fillStyle = "rgba(255,255,255,0.75)";
+  ctx.beginPath();
+  ctx.roundRect(x - 3, y + CUP_H - 5, w + 6, 5, 2.5);
+  ctx.fill();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.roundRect(x, y + 2, w, CUP_H - 7, [3, 3, 9, 9]);
+  ctx.fill();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(x + w, y + 10, 5, -Math.PI / 2, Math.PI / 2);
+  ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,0.35)";
+  ctx.fillRect(x + 4, y + 5, Math.max(0, w - 8), 3);
+}
+
+function TeacupTower({ paused, onScore, onEnd }: GameProps) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const live = useLive({ paused, onScore, onEnd });
+  const state = useRef({
+    stack: [{ x: W / 2 - 80, w: 160 }] as Cup[],
+    moving: { x: 0, w: 160, dir: 1 },
+    falling: [] as Array<Cup & { y: number; vy: number; color: string }>,
+    camera: 0,
+    score: 0,
+    perfect: 0,
+    over: false,
+  });
+
+  function drop() {
+    const s = state.current;
+    if (live.current.paused || s.over) return;
+    const top = s.stack[s.stack.length - 1];
+    const m = s.moving;
+    const y = H - 40 - s.stack.length * CUP_H;
+    const color = CUP_COLORS[s.stack.length % CUP_COLORS.length];
+    // A near-perfect drop snaps into place, and a run of them widens the cup again.
+    if (Math.abs(m.x - top.x) < 5) {
+      s.perfect += 1;
+      const w = Math.min(160, top.w + (s.perfect >= 3 ? 8 : 0));
+      s.stack.push({ x: top.x - (w - top.w) / 2, w });
+      s.score += 2;
+    } else {
+      s.perfect = 0;
+      const left = Math.max(m.x, top.x);
+      const right = Math.min(m.x + m.w, top.x + top.w);
+      if (right - left <= 0) {
+        s.falling.push({ x: m.x, w: m.w, y, vy: 0, color });
+        s.over = true;
+        live.current.onEnd(s.score);
+        return;
+      }
+      // Whatever overhangs breaks off and falls.
+      if (m.x < left) s.falling.push({ x: m.x, w: left - m.x, y, vy: 0, color });
+      if (m.x + m.w > right) s.falling.push({ x: right, w: m.x + m.w - right, y, vy: 0, color });
+      s.stack.push({ x: left, w: right - left });
+      s.score += 1;
+    }
+    live.current.onScore(s.score);
+    const next = s.stack[s.stack.length - 1];
+    // The next cup slides in from alternate sides.
+    s.moving = s.stack.length % 2 ? { x: 0, w: next.w, dir: 1 } : { x: W - next.w, w: next.w, dir: -1 };
+  }
+
+  useArrowKeys((key) => {
+    if (key === " " || key === "Enter" || key === "ArrowDown") drop();
+  });
+
+  useEffect(() => {
+    const ctx = canvas.current?.getContext("2d");
+    if (!ctx) return;
+    const s = state.current;
+    let last = performance.now();
+    let frame = 0;
+    const loop = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (!live.current.paused) {
+        if (!s.over) {
+          const speed = 150 + Math.min(260, s.stack.length * 9);
+          const m = s.moving;
+          m.x += m.dir * speed * dt;
+          if (m.x > W - m.w) m.dir = -1;
+          if (m.x < 0) m.dir = 1;
+        }
+        for (const f of s.falling) {
+          f.vy += 900 * dt;
+          f.y += f.vy * dt;
+        }
+        s.falling = s.falling.filter((f) => f.y + s.camera < H + 60);
+        const want = Math.max(0, s.stack.length * CUP_H - 170);
+        s.camera += (want - s.camera) * Math.min(1, dt * 5);
+      }
+
+      // The café: warm wall, a window at night, and the counter.
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, "#3a2620");
+      g.addColorStop(1, "#24171a");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "rgba(255,214,150,0.08)";
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.arc(80 + i * 160, 34, 60, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = "#f6cf86";
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.arc(80 + i * 160, 30, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.save();
+      ctx.translate(0, s.camera);
+      ctx.fillStyle = "#5a3a2c";
+      ctx.fillRect(0, H - 40 + CUP_H, W, 400);
+      ctx.fillStyle = "#7a5040";
+      ctx.fillRect(0, H - 40 + CUP_H, W, 5);
+      s.stack.forEach((c, i) => drawCup(ctx, c.x, H - 40 - i * CUP_H, c.w, CUP_COLORS[i % CUP_COLORS.length]));
+      if (!s.over) drawCup(ctx, s.moving.x, H - 40 - s.stack.length * CUP_H, s.moving.w, CUP_COLORS[s.stack.length % CUP_COLORS.length]);
+      for (const f of s.falling) drawCup(ctx, f.x, f.y, f.w, f.color);
+      ctx.restore();
+      ctx.fillStyle = WHITE;
+      ctx.font = "600 15px sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(`${s.stack.length - 1} cups`, 14, H - 12);
+      if (s.perfect >= 2) {
+        ctx.fillStyle = GOLD;
+        ctx.fillText(`Perfect ×${s.perfect}`, 14, 22);
+      }
+      if (live.current.paused && !s.over) drawPaused(ctx);
+      frame = requestAnimationFrame(loop);
+    };
+    frame = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(frame);
+  }, [live]);
+
+  return <GameCanvas canvasRef={canvas} label="Teacup Tower: stack the sliding teacups" onPointerDown={drop} />;
+}
+
+/* ---------- Otter Dive ---------- */
+
+interface Kelp {
+  x: number;
+  /** Top of the gap, from the surface. */
+  gap: number;
+  passed: boolean;
+  pearl: boolean;
+}
+
+const OTTER_X = 110;
+const GAP = 124;
+const KELP_W = 46;
+
+function OtterDive({ paused, onScore, onEnd }: GameProps) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const live = useLive({ paused, onScore, onEnd });
+  const holding = useRef({ pointer: false, keys: false });
+  const state = useRef({ y: H / 2, vy: 0, kelp: [] as Kelp[], next: 0, t: 0, score: 0, over: false, bubbles: [] as Array<{ x: number; y: number; r: number }> });
+
+  useEffect(() => {
+    const isDive = (k: string) => k === " " || k === "ArrowDown" || k === "s" || k === "S";
+    const down = (e: KeyboardEvent) => {
+      if (!isDive(e.key)) return;
+      e.preventDefault();
+      holding.current.keys = true;
+    };
+    const up = (e: KeyboardEvent) => {
+      if (isDive(e.key)) holding.current.keys = false;
+    };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+    };
+  }, []);
+
+  useEffect(() => {
+    const ctx = canvas.current?.getContext("2d");
+    if (!ctx) return;
+    const s = state.current;
+    s.bubbles = Array.from({ length: 18 }, () => ({ x: Math.random() * W, y: Math.random() * H, r: 1 + Math.random() * 3 }));
+    let last = performance.now();
+    let frame = 0;
+    const SURFACE = 30;
+    const FLOOR = H - 24;
+
+    const loop = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (!live.current.paused && !s.over) {
+        s.t += dt;
+        const speed = 140 + Math.min(110, s.t * 2.5);
+        // The otter floats up on its own; holding makes it dive.
+        const diving = holding.current.pointer || holding.current.keys;
+        s.vy += (diving ? 620 : -430) * dt;
+        s.vy = Math.max(-260, Math.min(300, s.vy));
+        s.y += s.vy * dt;
+        if (s.y < SURFACE + 12) {
+          s.y = SURFACE + 12;
+          s.vy = 0;
+        }
+        if (s.y > FLOOR - 12) {
+          s.y = FLOOR - 12;
+          s.vy = 0;
+        }
+        s.next -= dt * speed;
+        if (s.next <= 0) {
+          const gap = SURFACE + 30 + Math.random() * (FLOOR - SURFACE - GAP - 60);
+          s.kelp.push({ x: W + KELP_W, gap, passed: false, pearl: Math.random() < 0.45 });
+          s.next = 230;
+        }
+        for (const k of s.kelp) k.x -= speed * dt;
+        s.kelp = s.kelp.filter((k) => k.x > -KELP_W * 2);
+        for (const k of s.kelp) {
+          const overlapX = OTTER_X + 16 > k.x - KELP_W / 2 && OTTER_X - 16 < k.x + KELP_W / 2;
+          if (overlapX && (s.y - 10 < k.gap || s.y + 10 > k.gap + GAP)) {
+            s.over = true;
+            live.current.onEnd(s.score);
+          }
+          if (k.pearl && Math.abs(k.x - OTTER_X) < 18 && Math.abs(k.gap + GAP / 2 - s.y) < 22) {
+            k.pearl = false;
+            s.score += 3;
+            live.current.onScore(s.score);
+          }
+          if (!k.passed && k.x + KELP_W / 2 < OTTER_X - 16) {
+            k.passed = true;
+            s.score += 1;
+            live.current.onScore(s.score);
+          }
+        }
+        for (const b of s.bubbles) {
+          b.y -= (20 + b.r * 10) * dt;
+          b.x -= speed * 0.3 * dt;
+          if (b.y < SURFACE) b.y = FLOOR;
+          if (b.x < 0) b.x = W;
+        }
+      }
+
+      // Water, light from the surface, the seabed.
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, "#1f6f8b");
+      g.addColorStop(1, "#0b2236");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "rgba(190,235,255,0.25)";
+      ctx.fillRect(0, 0, W, SURFACE);
+      ctx.fillStyle = "rgba(255,255,255,0.05)";
+      for (let i = 0; i < 4; i++) {
+        const x = ((i * 150 - s.t * 12) % (W + 150)) + 60;
+        ctx.beginPath();
+        ctx.moveTo(x, SURFACE);
+        ctx.lineTo(x + 40, SURFACE);
+        ctx.lineTo(x - 30, H);
+        ctx.lineTo(x - 90, H);
+        ctx.fill();
+      }
+      ctx.strokeStyle = "rgba(255,255,255,0.35)";
+      for (const b of s.bubbles) {
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#c9b27a";
+      ctx.fillRect(0, FLOOR, W, H - FLOOR);
+
+      for (const k of s.kelp) {
+        // Rock hanging from above, kelp swaying up from the seabed.
+        ctx.fillStyle = "#4a4560";
+        ctx.beginPath();
+        ctx.roundRect(k.x - KELP_W / 2, SURFACE, KELP_W, k.gap - SURFACE, [0, 0, 14, 14]);
+        ctx.fill();
+        ctx.fillStyle = "#2f8f55";
+        ctx.beginPath();
+        ctx.roundRect(k.x - KELP_W / 2 + 6, k.gap + GAP, KELP_W - 12, FLOOR - k.gap - GAP, [14, 14, 0, 0]);
+        ctx.fill();
+        ctx.fillStyle = "#47b06d";
+        for (let y = k.gap + GAP + 14; y < FLOOR; y += 22) {
+          const sway = Math.sin(s.t * 3 + y / 20) * 4;
+          ctx.beginPath();
+          ctx.ellipse(k.x - 12 + sway, y, 10, 5, -0.5, 0, Math.PI * 2);
+          ctx.ellipse(k.x + 12 + sway, y + 10, 10, 5, 0.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (k.pearl) {
+          ctx.fillStyle = "#fbf7ee";
+          ctx.beginPath();
+          ctx.arc(k.x, k.gap + GAP / 2, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "rgba(255,255,255,0.9)";
+          ctx.beginPath();
+          ctx.arc(k.x - 2, k.gap + GAP / 2 - 2, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // The otter, tilted the way it's swimming.
+      ctx.save();
+      ctx.translate(OTTER_X, s.y);
+      ctx.rotate(Math.max(-0.5, Math.min(0.5, s.vy / 500)));
+      ctx.fillStyle = "#8a5a3b";
+      ctx.beginPath();
+      ctx.ellipse(-6, 0, 20, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(-28, 2, 10, 4, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#e3c9a4";
+      ctx.beginPath();
+      ctx.ellipse(-4, 4, 13, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#8a5a3b";
+      ctx.beginPath();
+      ctx.arc(14, -3, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#e3c9a4";
+      ctx.beginPath();
+      ctx.arc(19, -1, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#1a1a1a";
+      ctx.beginPath();
+      ctx.arc(16, -6, 1.8, 0, Math.PI * 2);
+      ctx.arc(22, -2, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      if (s.t < 3 && !s.over) {
+        ctx.fillStyle = WHITE;
+        ctx.font = "600 16px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Hold to dive, let go to float", W / 2, H / 2 + 80);
+      }
+      if (live.current.paused && !s.over) drawPaused(ctx);
+      frame = requestAnimationFrame(loop);
+    };
+    frame = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(frame);
+  }, [live]);
+
+  const letGo = () => {
+    holding.current.pointer = false;
+  };
+  return (
+    <GameCanvas
+      canvasRef={canvas}
+      label="Otter Dive: hold to dive through the kelp"
+      onPointerDown={() => {
+        holding.current.pointer = true;
+      }}
+      onPointerUp={letGo}
+      onPointerLeave={letGo}
+      onPointerCancel={letGo}
+    />
+  );
+}
+
+/* ---------- Greenhouse ---------- */
+
+const PLANTS: Array<{ name: string; Icon: typeof Star; bg: string; fg: string }> = [
+  { name: "Seed", Icon: Bean, bg: "#5b4636", fg: "#f1dfc6" },
+  { name: "Sprout", Icon: Sprout, bg: "#3f5e3a", fg: "#d6f0c2" },
+  { name: "Fern", Icon: Leaf, bg: "#2f6b45", fg: "#d2f5dc" },
+  { name: "Clover", Icon: Clover, bg: "#2d7a5e", fg: "#d8fbe9" },
+  { name: "Daisy", Icon: Flower, bg: "#c9a227", fg: "#2b2208" },
+  { name: "Rose", Icon: Flower2, bg: "#c0506a", fg: "#fff0f3" },
+  { name: "Pine", Icon: TreePine, bg: "#21573f", fg: "#e1f7ea" },
+  { name: "Oak", Icon: TreeDeciduous, bg: "#3d6a2a", fg: "#eefbe0" },
+  { name: "Grove", Icon: Trees, bg: "#e0b84f", fg: "#2a1f05" },
+];
+const SIDE = 4;
+
+/** Slides one row towards its start, growing equal neighbours once. Tiers are 1-based; 0 is empty. */
+export function slideRow(row: number[]) {
+  const tiles = row.filter(Boolean);
+  const out: number[] = [];
+  let gained = 0;
+  for (let i = 0; i < tiles.length; i++) {
+    if (tiles[i] === tiles[i + 1] && tiles[i] < PLANTS.length) {
+      out.push(tiles[i] + 1);
+      gained += 2 ** (tiles[i] + 1);
+      i++;
+    } else out.push(tiles[i]);
+  }
+  while (out.length < row.length) out.push(0);
+  return { row: out, gained };
+}
+
+function moveGrid(grid: number[], dir: Dir) {
+  const next = [...grid];
+  let gained = 0;
+  for (let line = 0; line < SIDE; line++) {
+    // The cells of this line, in the order they slide towards.
+    const cells = Array.from({ length: SIDE }, (_, i) => {
+      if (dir === "left") return line * SIDE + i;
+      if (dir === "right") return line * SIDE + (SIDE - 1 - i);
+      if (dir === "up") return i * SIDE + line;
+      return (SIDE - 1 - i) * SIDE + line;
+    });
+    const slid = slideRow(cells.map((c) => grid[c]));
+    cells.forEach((c, i) => (next[c] = slid.row[i]));
+    gained += slid.gained;
+  }
+  return { grid: next, gained, moved: next.some((v, i) => v !== grid[i]) };
+}
+
+function plant(grid: number[]) {
+  const empty = grid.flatMap((v, i) => (v ? [] : [i]));
+  if (empty.length === 0) return grid;
+  const next = [...grid];
+  next[empty[Math.floor(Math.random() * empty.length)]] = Math.random() < 0.9 ? 1 : 2;
+  return next;
+}
+
+function Greenhouse({ paused, onScore, onEnd }: GameProps) {
+  const [game, setGame] = useState(() => ({ grid: plant(plant(Array(SIDE * SIDE).fill(0))), score: 0, over: false }));
+  const live = useLive({ paused, onScore, onEnd });
+
+  function move(dir: Dir) {
+    if (paused) return;
+    setGame((g) => {
+      if (g.over) return g;
+      const m = moveGrid(g.grid, dir);
+      if (!m.moved) return g;
+      const grid = plant(m.grid);
+      const stuck = (["up", "down", "left", "right"] as Dir[]).every((d) => !moveGrid(grid, d).moved);
+      return { grid, score: g.score + m.gained, over: stuck };
+    });
+  }
+
+  // Tell the page about the score, and the end, after the grid changes.
+  useEffect(() => {
+    live.current.onScore(game.score);
+    if (game.over) window.setTimeout(() => live.current.onEnd(game.score), 600);
+  }, [game.score, game.over, live]);
+
+  useArrowKeys((key) => {
+    const k = key.toLowerCase();
+    const dir: Dir | undefined = ({ arrowup: "up", w: "up", arrowdown: "down", s: "down", arrowleft: "left", a: "left", arrowright: "right", d: "right" } as Record<string, Dir>)[k];
+    if (dir) move(dir);
+  });
+
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const best = Math.max(...game.grid);
+  const pad = (d: Dir, Icon: typeof ArrowUp, label: string) => (
+    <Button size="sm" aria-label={label} className="w-12" onClick={() => move(d)}>
+      <Icon size={16} aria-hidden="true" />
+    </Button>
+  );
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <p className="text-[13px] text-muted">
+        Best plant so far: <span className="font-medium text-ink">{PLANTS[best - 1]?.name ?? "—"}</span>
+        {best < PLANTS.length && <> · next up: {PLANTS[best]?.name}</>}
+      </p>
+      <div
+        className={cn("grid w-full max-w-[400px] touch-none grid-cols-4 gap-2 rounded-2xl bg-[#3b2a20] p-2 select-none", paused && "opacity-50")}
+        role="grid"
+        aria-label="Greenhouse potting bench"
+        onPointerDown={(e) => (swipe.current = { x: e.clientX, y: e.clientY })}
+        onPointerUp={(e) => {
+          const from = swipe.current;
+          swipe.current = null;
+          if (!from) return;
+          const dx = e.clientX - from.x;
+          const dy = e.clientY - from.y;
+          if (Math.max(Math.abs(dx), Math.abs(dy)) < 20) return;
+          move(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up");
+        }}
+      >
+        {game.grid.map((tier, i) => {
+          const p = PLANTS[tier - 1];
+          return (
+            <div
+              key={i}
+              role="gridcell"
+              aria-label={p ? p.name : "Empty pot"}
+              className="flex aspect-square flex-col items-center justify-center gap-0.5 rounded-xl transition-colors duration-150"
+              style={{ background: p ? p.bg : "rgba(255,255,255,0.06)", color: p?.fg }}
+            >
+              {p && (
+                <>
+                  <p.Icon size={30} aria-hidden="true" />
+                  <span className="text-[11px] font-medium">{p.name}</span>
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
       <div className="grid grid-cols-3 gap-1 self-center sm:hidden">
         <span />
         {pad("up", ArrowUp, "Up")}

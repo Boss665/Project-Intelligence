@@ -1,7 +1,8 @@
 /**
- * Three short games built on the student's own revision: Recall Rush (their
- * flashcards, quick-fire), Match Up (pair terms with meanings) and Number
- * Sprint (mental arithmetic for their level).
+ * Short games built on the student's own revision: Recall Rush (their
+ * flashcards, quick-fire), Match Up (pair terms with meanings), Fact or Fib
+ * (spot the cards with the wrong meaning), Number Sprint (mental arithmetic
+ * for their level) and Tip the Scales (pick the bigger of two sums).
  *
  * The server builds each round and keeps its answers; the student only
  * gets the prompts, and the server scores what comes back, using its own
@@ -22,7 +23,28 @@ const GAMES: Array<{ id: GameId; name: string; description: string; seconds: num
   { id: "recall-rush", name: "Recall Rush", description: "60 seconds of quick-fire questions from your flashcards. Pick the right answer before time runs out.", seconds: 60 },
   { id: "match-up", name: "Match Up", description: "Pair six terms with their meanings, against the clock.", seconds: 90 },
   { id: "number-sprint", name: "Number Sprint", description: "60 seconds of mental arithmetic, set for your level.", seconds: 60 },
+  {
+    id: "fact-or-fib",
+    name: "Fact or Fib",
+    description: "You're the detective: each card's meaning is either true or a fib swapped in from another card. Call it fast, but a wrong call costs you.",
+    seconds: 60,
+  },
+  {
+    id: "tip-the-scales",
+    name: "Tip the Scales",
+    description: "A market trader's scales: two sums, one on each pan. Pick the heavier side before the stall closes.",
+    seconds: 45,
+  },
 ];
+
+/** Points scored per right answer, and taken off per wrong one, in the games where guessing pays. */
+const SCORING: Record<GameId, { right: number; wrong: number }> = {
+  "recall-rush": { right: 10, wrong: 0 },
+  "match-up": { right: 10, wrong: 0 },
+  "number-sprint": { right: 5, wrong: 0 },
+  "fact-or-fib": { right: 10, wrong: 5 },
+  "tip-the-scales": { right: 5, wrong: 3 },
+};
 
 /** Extra seconds allowed for the network before a finish counts as late. */
 const GRACE_MS = 15_000;
@@ -156,6 +178,39 @@ function numberSprint(user: UserRow) {
   return { prompts, answers, source: `arithmetic for ${user.level || "your level"}` };
 }
 
+/** Each card with its own meaning or, about half the time, another card's: Fact (0) or Fib (1). */
+function factOrFib(user: UserRow) {
+  const { pairs: all, source } = pairs(user);
+  const answers: Record<string, string> = {};
+  const prompts: GamePrompt[] = [];
+  for (let i = 0; i < 30; i++) {
+    const card = all[i % all.length];
+    const others = all.filter((c) => c.back.trim().toLowerCase() !== card.back.trim().toLowerCase());
+    const fib = others.length > 0 && Math.random() < 0.5;
+    const shown = fib ? others[rand(0, others.length - 1)].back : card.back;
+    const id = `p${i}`;
+    answers[id] = fib ? "1" : "0";
+    prompts.push({ id, prompt: clip(card.front, 300), claim: clip(shown, 200), choices: ["Fact", "Fib"] });
+  }
+  return { prompts, answers, source };
+}
+
+/** Two sums for the level that never weigh the same: Left (0) or Right (1) is heavier. */
+function tipTheScales(user: UserRow) {
+  const rank = Math.max(0, LEVELS.indexOf(user.level));
+  const answers: Record<string, string> = {};
+  const prompts: GamePrompt[] = [];
+  for (let i = 0; prompts.length < 60 && i < 500; i++) {
+    const a = sum(rank);
+    const b = sum(rank);
+    if (a.answer === b.answer) continue;
+    const id = `p${prompts.length}`;
+    answers[id] = a.answer > b.answer ? "0" : "1";
+    prompts.push({ id, prompt: "Which side is heavier?", choices: [a.prompt, b.prompt] });
+  }
+  return { prompts, answers, source: `sums for ${user.level || "your level"}` };
+}
+
 function gameOf(id: string) {
   const game = GAMES.find((g) => g.id === id);
   if (!game) throw new HttpError(404, "Game not found.");
@@ -166,7 +221,15 @@ function gameOf(id: string) {
 export function startGame(user: UserRow, gameId: string): GameRound {
   const game = gameOf(gameId);
   const built: { prompts: GamePrompt[]; answers: Record<string, string>; source: string; matches?: GameRound["matches"] } =
-    game.id === "recall-rush" ? recallRush(user) : game.id === "match-up" ? matchUp(user) : numberSprint(user);
+    game.id === "recall-rush"
+      ? recallRush(user)
+      : game.id === "match-up"
+        ? matchUp(user)
+        : game.id === "fact-or-fib"
+          ? factOrFib(user)
+          : game.id === "tip-the-scales"
+            ? tipTheScales(user)
+            : numberSprint(user);
   const id = newId("gm");
   const now = Date.now();
   const round: GameRound = {
@@ -216,7 +279,10 @@ export function finishGame(user: UserRow, roundId: string, given: Record<string,
     return String(v) === answers[k];
   }).length;
   const total = round.game === "match-up" ? round.prompts.length : responses.length;
-  let score = correct * (round.game === "number-sprint" ? 5 : 10);
+  // An empty answer (a Match Up pair taken back) is not a wrong one.
+  const wrong = responses.filter(([, v]) => String(v).trim() !== "").length - correct;
+  const rule = SCORING[round.game];
+  let score = Math.max(0, correct * rule.right - wrong * rule.wrong);
   // Match Up: finishing them all early earns a time bonus.
   if (round.game === "match-up" && correct === round.prompts.length) score += Math.max(0, Math.round((round.seconds * 1000 - elapsed) / 3000));
 

@@ -3,16 +3,16 @@
 import { ArrowUpRight, BookOpen, Bookmark, ChevronDown, ChevronRight, CreditCard, FileText, Globe, GraduationCap, KeyRound, LifeBuoy, LogOut, Menu, MessageCircle, PanelLeft, ShieldCheck, SlidersHorizontal, SquarePen, Trash2, User, UserPen, UserX, X, Target, Flame, Gem, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { type CSSProperties, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Brand } from "@/components/brand";
 import { ProgressBar } from "@/components/ui/core";
 import { deleteChat, getChat, getMe, getMyUsage, getPoints, go, keys, listChats, signOut, type Site } from "@/lib/api";
-import type { Cosmetics } from "@/lib/types";
 import { CHAT_NAME, CHAT_URL, STUDY_URL } from "@/lib/config";
 import { CHAT_KEEP_DAYS, formatReset } from "@/lib/limits";
 import { chatStore, generalChatStore, useChatMessages } from "@/lib/chat-store";
 import { cn } from "@/lib/cn";
+import { Badge, frameStyle } from "./cosmetics";
 import { useMyPlan } from "@/lib/use-plan";
 import { DeleteAccountDialog } from "@/components/delete-account";
 import { TwoFactorDialog } from "@/components/two-factor";
@@ -409,17 +409,6 @@ function useMyPoints() {
   return useSWR(me?.role === "student" || me?.role === "admin" ? keys.points : null, getPoints, { refreshInterval: 120_000 }).data;
 }
 
-/** The ring an equipped accent colour and frame draw around the avatar. */
-function frameStyle(c: Cosmetics | undefined): CSSProperties | undefined {
-  if (!c?.accent && !c?.frame) return undefined;
-  const color = c.accent ?? "var(--color-accent)";
-  const gap = "var(--color-canvas)";
-  if (c.frame === "dashed") return { outline: `2px dashed ${color}`, outlineOffset: 2 };
-  if (c.frame === "double") return { boxShadow: `0 0 0 1.5px ${color}, 0 0 0 3.5px ${gap}, 0 0 0 5px ${color}` };
-  if (c.frame === "glow") return { boxShadow: `0 0 0 2px ${color}, 0 0 14px 2px ${color}` };
-  return { boxShadow: `0 0 0 2px ${gap}, 0 0 0 3.5px ${color}` };
-}
-
 /** Points and the streak, linking to the shop. */
 function PointsRow({ onNavigate }: { onNavigate: () => void }) {
   const points = useMyPoints();
@@ -461,7 +450,7 @@ function Avatar({ size = "md" }: { size?: "md" | "lg" }) {
         "flex shrink-0 items-center justify-center rounded-full bg-[linear-gradient(150deg,var(--color-dusk),var(--color-dusk-deep))] font-display text-[13px] font-semibold text-ink ring-1 ring-white/15",
         size === "lg" ? "size-11" : "size-[34px]"
       )}
-      style={frameStyle(points?.cosmetics)}
+      style={frameStyle(points?.cosmetics.accent, points?.cosmetics.frame)}
     >
       {initials || <User size={16} />}
     </span>
@@ -470,13 +459,17 @@ function Avatar({ size = "md" }: { size?: "md" | "lg" }) {
 
 function UserRow() {
   const { data: me } = useSWR(keys.me, getMe);
-  const title = useMyPoints()?.cosmetics.title;
+  const worn = useMyPoints()?.cosmetics;
+  const title = worn?.title;
   const { plan } = useMyPlan();
   return (
     <div className="mt-1 flex min-h-[52px] items-center gap-3 px-2 font-medium">
       <Avatar />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate">{me?.name ?? "…"}</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate">{me?.name ?? "…"}</span>
+          <Badge value={worn?.badge} />
+        </span>
         {plan && (
           <span className="truncate text-xs font-normal text-muted">
             {me?.role === "admin" ? "Admin" : me?.access.kind === "trial" ? (plan.id === "trial" ? "Free trial" : `${plan.name} trial`) : `${plan.name} plan`}

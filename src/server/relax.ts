@@ -15,18 +15,27 @@ import type { RelaxGameId, RelaxPlay, RelaxState, RelaxTime } from "@/lib/types"
 import { HttpError, type UserRow } from "./auth";
 import { newId } from "./crypto";
 import { db } from "./db";
+import { relaxBonusMinutes } from "./points";
 import { startOf } from "./time";
 
 export const RELAX_GAMES: Array<{ id: RelaxGameId; name: string; description: string }> = [
   { id: "star-catcher", name: "Star Catcher", description: "Catch the falling stars, dodge the meteors. It gets faster the longer you last." },
   { id: "star-pairs", name: "Star Pairs", description: "Turn over cards two at a time and find all eight pairs in as few moves as you can." },
   { id: "comet", name: "Comet", description: "Steer a comet around the sky, collect stardust and grow your tail. Don't hit yourself." },
+  { id: "teacup-tower", name: "Teacup Tower", description: "The café's busiest hour: stack the sliding teacups as high as you can. Whatever overhangs is lost." },
+  { id: "otter-dive", name: "Otter Dive", description: "A curious otter floats up through the kelp forest. Hold to dive, slip through the gaps and grab the pearls." },
+  { id: "greenhouse", name: "Greenhouse", description: "Slide the pots along the potting bench. Two of the same grow into the next plant, from a seed all the way up to a grove." },
 ];
 
 /** The client beats every 10 seconds; a longer gap only counts this much. */
 export const MAX_GAP_MS = 20_000;
 
 const LIMIT_MS = RELAX_MINUTES_PER_DAY * 60_000;
+
+/** Today's limit: the daily minutes, plus any extra break time bought in the shop for today. */
+function limitMs(userId: string, now: number) {
+  return LIMIT_MS + relaxBonusMinutes(userId, now) * 60_000;
+}
 
 function usedToday(userId: string, now: number) {
   const row = db()
@@ -37,8 +46,8 @@ function usedToday(userId: string, now: number) {
 
 function time(user: Pick<UserRow, "id" | "role">, now: number): RelaxTime {
   if (user.role === "admin") return { limitSeconds: LIMIT_MS / 1000, leftSeconds: LIMIT_MS / 1000, unlimited: true };
-  const userId = user.id;
-  return { limitSeconds: LIMIT_MS / 1000, leftSeconds: Math.max(0, Math.floor((LIMIT_MS - usedToday(userId, now)) / 1000)) };
+  const limit = limitMs(user.id, now);
+  return { limitSeconds: limit / 1000, leftSeconds: Math.max(0, Math.floor((limit - usedToday(user.id, now)) / 1000)) };
 }
 
 export function relaxState(user: UserRow, now = Date.now()): RelaxState {
@@ -47,6 +56,7 @@ export function relaxState(user: UserRow, now = Date.now()): RelaxState {
     .all(user.id) as Array<{ game: string; best: number }>;
   return {
     ...time(user, now),
+    extraMinutes: user.role === "admin" ? 0 : relaxBonusMinutes(user.id, now),
     games: RELAX_GAMES.map((g) => ({ ...g, best: bests.find((b) => b.game === g.id)?.best ?? null })),
   };
 }
@@ -67,7 +77,7 @@ export function beat(user: UserRow, playId: string, score: unknown, now = Date.n
     | { last_seen: number; score: number | null }
     | undefined;
   if (!row) throw new HttpError(404, "Game not found.");
-  const room = user.role === "admin" ? MAX_GAP_MS : Math.max(0, LIMIT_MS - usedToday(user.id, now));
+  const room = user.role === "admin" ? MAX_GAP_MS : Math.max(0, limitMs(user.id, now) - usedToday(user.id, now));
   const add = Math.max(0, Math.min(now - row.last_seen, MAX_GAP_MS, room));
   const s = typeof score === "number" && Number.isFinite(score) ? Math.max(0, Math.min(Math.round(score), 1_000_000)) : null;
   conn

@@ -1739,6 +1739,70 @@ test("Recall Rush and Match Up use the student's flashcards", async () => {
   assert.equal(result.score, 60 + 20, "all six, with 60 seconds left: a 20-point time bonus");
 });
 
+test("Fact or Fib and Tip the Scales: two choices, and a wrong call costs points", async () => {
+  const userId = addLevelStudent("Primary 4");
+  const student = cookieFor(userId);
+  givePoints(userId, 50);
+  const words = ["cell", "atom", "organ", "tissue", "gene", "virus", "enzyme"];
+  saveItem(userId, "study", { id: newId("set"), title: "Biology", subject: "Science", kind: "flashcards", cards: words.map((w) => ({ front: `What is a ${w}?`, back: `Meaning of ${w}` })) } as never);
+
+  const fib = (await (await api("POST", "games/fact-or-fib/start", { cookie: student })).json()) as {
+    id: string;
+    prompts: Array<{ id: string; prompt: string; claim: string; choices: string[] }>;
+  };
+  assert.equal(fib.prompts.length, 30);
+  assert.ok(fib.prompts.every((p) => p.claim && p.choices.join() === "Fact,Fib"));
+  // Call 10 right and 2 wrong: 10 × 10 − 2 × 5.
+  const call = (p: (typeof fib.prompts)[number], right: boolean) => {
+    const fact = p.claim === `Meaning of ${/a (\w+)\?/.exec(p.prompt)![1]}`;
+    return [p.id, String(fact === right ? 0 : 1)];
+  };
+  const calls = Object.fromEntries([...fib.prompts.slice(0, 10).map((p) => call(p, true)), ...fib.prompts.slice(10, 12).map((p) => call(p, false))]);
+  db().prepare("UPDATE practice_sessions SET started_at = ? WHERE id = ?").run(Date.now() - 40_000, fib.id);
+  const fibResult = (await (await api("POST", `games/rounds/${fib.id}/finish`, { cookie: student, json: { answers: calls } })).json()) as { correct: number; score: number };
+  assert.deepEqual([fibResult.correct, fibResult.score], [10, 90]);
+
+  const scales = (await (await api("POST", "games/tip-the-scales/start", { cookie: student })).json()) as {
+    id: string;
+    seconds: number;
+    prompts: Array<{ id: string; choices: string[] }>;
+  };
+  assert.equal(scales.seconds, 45);
+  assert.ok(scales.prompts.length >= 30 && scales.prompts.every((p) => p.choices.length === 2));
+  assert.ok(!JSON.stringify(scales).includes("answer"), "the answers stay on the server");
+  const solve = (p: string) => Function(`return ${p.replace("×", "*").replace("÷", "/").replace("−", "-").replace(/(\d+)% of (\d+)/, "$1*$2/100").replace(/(\d+)²/, "$1*$1")}`)() as number;
+  const heavier = (p: { choices: string[] }) => (solve(p.choices[0]) > solve(p.choices[1]) ? "0" : "1");
+  // All wrong never goes below zero.
+  const wrong = Object.fromEntries(scales.prompts.slice(0, 5).map((p) => [p.id, heavier(p) === "0" ? "1" : "0"]));
+  const right = Object.fromEntries(scales.prompts.slice(5, 15).map((p) => [p.id, heavier(p)]));
+  db().prepare("UPDATE practice_sessions SET started_at = ? WHERE id = ?").run(Date.now() - 30_000, scales.id);
+  const scalesResult = (await (await api("POST", `games/rounds/${scales.id}/finish`, { cookie: student, json: { answers: { ...wrong, ...right } } })).json()) as {
+    correct: number;
+    score: number;
+  };
+  assert.deepEqual([scalesResult.correct, scalesResult.score], [10, 10 * 5 - 5 * 3]);
+});
+
+test("extra break time from the shop adds to today's game time only, and badges are worn like other cosmetics", async () => {
+  const { RELAX_MINUTES_PER_DAY } = await import("../lib/config");
+  const { relaxBonusMinutes } = await import("./points");
+  const userId = addLevelStudent("Primary 4");
+  const student = cookieFor(userId);
+  givePoints(userId, 500);
+  assert.equal((await api("POST", "shop/relax-10/buy", { cookie: student })).status, 200);
+  assert.equal((await api("POST", "shop/relax-30/buy", { cookie: student })).status, 200, "top-ups add up");
+  const state = (await (await api("GET", "relax", { cookie: student })).json()) as { limitSeconds: number; leftSeconds: number; extraMinutes: number };
+  assert.equal(state.extraMinutes, 40);
+  assert.equal(state.limitSeconds, (RELAX_MINUTES_PER_DAY + 40) * 60);
+  assert.equal(state.leftSeconds, (RELAX_MINUTES_PER_DAY + 40) * 60);
+  assert.equal(relaxBonusMinutes(userId, Date.now() + DAY), 0, "it's gone tomorrow");
+
+  assert.equal((await api("POST", "shop/badge-fish/buy", { cookie: student })).status, 200);
+  const points = (await (await api("GET", "points", { cookie: student })).json()) as { balance: number; cosmetics: { badge?: string } };
+  assert.equal(points.cosmetics.badge, "fish", "a first badge goes on straight away");
+  assert.equal(points.balance, 500 - 40 - 100 - 70);
+});
+
 test("relax games: time is counted on the server, gaps count 20s at most, and the day's limit stops play", async () => {
   const { RELAX_MINUTES_PER_DAY } = await import("../lib/config");
   const userId = addLevelStudent("Primary 4");
@@ -1746,7 +1810,7 @@ test("relax games: time is counted on the server, gaps count 20s at most, and th
   const limit = RELAX_MINUTES_PER_DAY * 60;
   const state = (await (await api("GET", "relax", { cookie: student })).json()) as { leftSeconds: number; limitSeconds: number; games: unknown[] };
   assert.equal(state.leftSeconds, limit);
-  assert.equal(state.games.length, 3);
+  assert.equal(state.games.length, 6);
   assert.equal((await api("POST", "relax/not-a-game/start", { cookie: student })).status, 404);
 
   const play = (await (await api("POST", "relax/comet/start", { cookie: student })).json()) as { id: string };
@@ -2622,6 +2686,8 @@ test("limit resets: an admin gives them, the student uses one, and they run out 
   // A 5-hour reset can't help once the day is used up; a full one clears it all.
   addUsage(id, 300_000, 0, Date.now() + 1);
   assert.match(((await (await api("POST", `me/resets/${second}/use`, { cookie })).json()) as { error: string }).error, /daily limit is used up/);
+  // The full reset must come after that usage (it only clears what came before it), so let the clock move on.
+  await new Promise((r) => setTimeout(r, 5));
   await api("POST", `admin/students/${id}/resets`, { cookie: admin, json: { kind: "full" } });
   const full = (await mine()).resets.find((r) => r.kind === "full")!;
   assert.equal((await api("POST", `me/resets/${full.id}/use`, { cookie })).status, 200);
