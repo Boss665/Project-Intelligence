@@ -14,10 +14,10 @@ export default function Page() {
   return (
     <PolicyPage
       title="Refund policy"
-      updated="12 December 2026"
+      updated="19 December 2026"
       intro={
         <p>
-          This policy covers payments for plans on {APP_NAME} and {CHAT_NAME}, run by {COMPANY_NAME}. It is part of our{" "}
+          This policy covers payments for plans and limit resets on {APP_NAME} and {CHAT_NAME}, run by {COMPANY_NAME}. It is part of our{" "}
           <Link href="/terms" className="underline underline-offset-2 hover:text-ink">
             Terms and Conditions
           </Link>
@@ -39,6 +39,10 @@ export default function Page() {
         <p>
           This applies to a subscription&apos;s first payment and to each renewal, counted from when that payment went through. Only the latest
           payment for an account can be refunded, and each payment only once.
+        </p>
+        <p>
+          A <strong>full limit reset</strong> bought on the Family page can be refunded within the same {HOURS} hours as long as it hasn&apos;t
+          been used yet. Buying a reset doesn&apos;t stop the plan payment before it from being refunded.
         </p>
       </PolicySection>
 
@@ -73,7 +77,7 @@ export default function Page() {
             within 5 to 10 working days, depending on your bank. If a refund can&apos;t go back the same way, we pay it back by PayNow.
           </li>
           <li>PayNow transfers are paid back by PayNow to the account they came from.</li>
-          <li>Once a payment is refunded, the days it added are taken off the account.</li>
+          <li>Once a payment is refunded, the days it added are taken off the account. Refunding a limit reset takes the reset back.</li>
           <li>Refunding a subscription payment also ends the subscription, so the card isn&apos;t charged again.</li>
         </ul>
       </PolicySection>
@@ -81,7 +85,8 @@ export default function Page() {
       <PolicySection n={5} title="What can't be refunded">
         <ul>
           <li>Payments outside the {HOURS}-hour window, or after more than {USAGE} of the usage has been used.</li>
-          <li>Points, shop items and AI boosts bought with points, which aren&apos;t paid for with money.</li>
+          <li>A limit reset that has been used, or that ran out unused 7 days after it was bought.</li>
+          <li>Points, shop items, AI boosts and 5-hour resets bought with points, and resets given by us or from a code, which aren&apos;t paid for with money.</li>
           <li>Accounts suspended for breaking the Terms and Conditions.</li>
         </ul>
         <p>
