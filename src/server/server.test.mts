@@ -1356,6 +1356,32 @@ test("MCQ answer keys are read as option text, a letter or a number; exact short
   assert.equal(markInCode(q, "")!.marksGot, 0);
 });
 
+test("a written answer that says the same as the key gets the mark in code: the option letter alone, the value alone, or the same number", async () => {
+  const { markInCode, sameAnswer } = await import("./practice");
+  const short = (answer: string) => ({ id: "q", type: "short", text: "Which is the total?", marks: 2, answer }) as Parameters<typeof markInCode>[0];
+  const got = (answer: string, response: string) => markInCode(short(answer), response)?.marksGot ?? null;
+  for (const response of ["A", "a", "(A)", "A.", "100", "A. 100", "a) 100", "(a) 100", "A:100"]) assert.equal(got("A. 100", response), 2, `"${response}" for "A. 100"`);
+  assert.equal(got("(B) 2/3", "b"), 2);
+  assert.equal(got("100", "A. 100"), 2, "a labelled answer whose value is the key");
+  assert.equal(got("1,000", "1000"), 2);
+  assert.equal(got("0.50", "0.5"), 2);
+  assert.equal(got("Kuala Lumpur", "kuala lumpur."), 2);
+  assert.equal(got("100 cm (to the nearest cm)", "100cm"), 2);
+
+  // Not the same: these are left for the AI, never marked wrong or right on a guess.
+  assert.equal(got("A. 100", "B"), null);
+  assert.equal(got("A. 100", "B. 100"), null, "a different letter never matches");
+  assert.equal(got("A. 100", "1000"), null);
+  assert.equal(got("a lot", "a"), null, "an article isn't an option letter");
+  assert.equal(got("5", "A.5"), null, "A.5 is not read as option A with the value 5");
+  assert.equal(sameAnswer("", "A"), false);
+
+  // A typed MCQ answer is read like the key: letter, letter and value, or the value.
+  const mcq = { id: "m", type: "mcq", text: "1/2 + 1/4?", marks: 1, options: ["1/4", "2/4", "3/4", "1"], answer: "C. 3/4" } as Parameters<typeof markInCode>[0];
+  for (const response of ["2", "C", "c. 3/4", "3/4"]) assert.equal(markInCode(mcq, response)!.marksGot, 1, `"${response}"`);
+  assert.equal(markInCode(mcq, "B")!.marksGot, 0);
+});
+
 test("a section's count splits by the difficulty mix and always adds up", async () => {
   const { splitByMix } = await import("./papers");
   assert.deepEqual(splitByMix(10, { easy: 40, medium: 40, hard: 20 }), { 1: 4, 2: 4, 3: 2 });
