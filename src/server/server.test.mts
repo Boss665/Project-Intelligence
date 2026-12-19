@@ -2137,6 +2137,54 @@ test("the private question writer writes every question, modelled on the bank, a
   }
 });
 
+test("an admin sends an AI-written question back to the AI with a note, and saves the fix only after seeing it", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.79" });
+  const level = "Primary 5";
+  const admin = newAdminCookie();
+  const wrong = { topic: "Fractions", difficulty: 2, type: "short", text: "What is 1/2 + 1/4?", marks: 1, answer: "2/3" };
+  const writer = await fakeWriter((call) =>
+    call === 1
+      ? { questions: [wrong] }
+      : { question: { ...wrong, topic: "fractions", answer: "3/4", explanation: "Change 1/2 to 2/4, then add." }, changes: "Corrected the answer to 3/4." }
+  );
+  setSetting("question_writer", { url: writer.url, keyEnc: null, keyLast4: null, model: "qwen" });
+  try {
+    assert.equal((await api("POST", "admin/questions/generate", { cookie: admin, json: { subject: "Mathematics", level, topic: "Fractions", count: 1 } })).status, 200);
+    const [ai] = (await (await api("GET", `admin/questions?subject=Mathematics&level=${encodeURIComponent(level)}&status=review`, { cookie: admin })).json()) as Array<{
+      id: string;
+      source: string;
+    }>;
+    assert.equal(ai.source, "ai");
+    const revise = (id: string, feedback: string, cookie = admin) => api("POST", `admin/questions/${id}/revise`, { cookie, json: { feedback } });
+
+    assert.equal((await revise(ai.id, "The answer is wrong", cookieFor(addStudent()))).status, 403);
+    assert.equal((await revise(ai.id, "   ")).status, 400, "a note is needed");
+    const typed = (await (
+      await api("POST", "admin/questions", { cookie: admin, json: { subject: "Mathematics", level, question: { ...wrong, text: "Typed in by the admin" } } })
+    ).json()) as { id: string };
+    assert.equal((await revise(typed.id, "The answer is wrong")).status, 400, "only AI-written questions go back to the AI");
+    assert.equal(writer.requests.length, 1);
+
+    const fixed = (await (await revise(ai.id, "The answer is wrong: it should be 3/4.")).json()) as {
+      question: { topic: string; answer: string; explanation: string };
+      changes: string;
+    };
+    assert.equal(writer.requests.length, 2, "the private writer that wrote it is asked");
+    assert.ok(writer.requests[1].text.includes("it should be 3/4") && writer.requests[1].text.includes("What is 1/2 + 1/4?"), "it sees the question and the note");
+    assert.equal(fixed.question.answer, "3/4");
+    assert.equal(fixed.question.topic, "Fractions", "the bank's topic name is kept");
+    assert.equal(fixed.changes, "Corrected the answer to 3/4.");
+    const answerOf = () => (JSON.parse((db().prepare("SELECT data FROM questions WHERE id = ?").get(ai.id) as { data: string }).data) as { answer: string }).answer;
+    assert.equal(answerOf(), "2/3", "nothing changes until the admin saves the fix");
+
+    assert.equal((await api("PATCH", `admin/questions/${ai.id}`, { cookie: admin, json: fixed.question })).status, 200);
+    assert.equal(answerOf(), "3/4");
+  } finally {
+    setSetting("question_writer", { url: "", keyEnc: null, keyLast4: null, model: "" });
+    writer.close();
+  }
+});
+
 test("students report a question; three reports take it out of drills until the admin fixes or dismisses it", async () => {
   const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.78" });
   const level = "Primary 1";

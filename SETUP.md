@@ -310,6 +310,8 @@ Without a private writer, the shared AI tops up short drills from the topic name
 
 **Reports from students.** Every practice question has a **Report a problem** link: the answer is wrong, the question isn't clear, a typo, or something else, with a note. Reports show under **Reported by students** at the top of the Question bank screen. **Fix it** lets you edit the question and its answer, **Remove question** deletes it, and **Nothing wrong** closes the reports. When 3 different students report the same question, it's taken out of drills until you fix it or press **Nothing wrong**.
 
+**Fix with AI.** Any question the AI wrote has a **Fix with AI** button: in the review queue, in the bank's list (the sparkle icon) and on student reports, where the students' notes start the message for you. Say what's wrong, and the AI that writes your questions (your private writer, if it's set up) sends back a corrected version. You see it next to the original with a line on what changed. **Use this version** saves it; **Ask again** tries once more with your note; **Keep the original** changes nothing. Questions from files or typed in by you don't have the button: edit those yourself.
+
 ## 10. Before you invite the pilot
 
 - [ ] The admin password in `web.env` is long and not used anywhere else.

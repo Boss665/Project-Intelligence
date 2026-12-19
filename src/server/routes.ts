@@ -914,6 +914,9 @@ const addBankQuestion: Handler = async ({ request }) => {
 
 const editBankQuestion: Handler = async ({ request, params }) => bank.editQuestion(params.id, await body(request));
 
+/** Sends an AI-written question back to the AI with the admin's note; returns its fix, unsaved. */
+const reviseBankQuestion: Handler = async ({ request, params, user }) => bank.reviseWithAI(user, params.id, text((await body(request)).feedback, 1000));
+
 const deleteBankQuestion: Handler = ({ params }) => {
   if (!bank.deleteQuestions([params.id]).removed) throw new HttpError(404, "Question not found.");
   reports.closeReportsFor([params.id]);
@@ -2208,6 +2211,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["PUT", "/admin/question-writer", "admin", putWriter],
   ["POST", "/admin/question-writer/test", "admin", testWriter],
   ["PATCH", "/admin/questions/:id", "admin", editBankQuestion],
+  ["POST", "/admin/questions/:id/revise", "admin", reviseBankQuestion],
   ["DELETE", "/admin/questions/:id", "admin", deleteBankQuestion],
   ["GET", "/admin/question-uploads", "admin", listBankUploads],
   ["POST", "/admin/question-uploads", "admin", uploadQuestions],
@@ -2243,6 +2247,7 @@ const HEAVY: Record<string, RateBucket> = {
   "POST /practice/sessions/:id/finish": "ai",
   "POST /admin/papers/:id/fill-ai": "ai",
   "POST /admin/questions/generate": "ai",
+  "POST /admin/questions/:id/revise": "ai",
   "POST /admin/templates/write": "ai",
   "POST /admin/templates/fill": "ai",
   "GET /practice/papers/:id/download": "files",
