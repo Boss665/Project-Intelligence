@@ -576,6 +576,56 @@ export async function generateForReview(user: UserRow, want: { subject: string; 
   return { added: written.length, modelledOn };
 }
 
+/**
+ * An admin's feedback on an AI-written question, sent back to the AI that
+ * writes the bank's questions (the private writer when it's set up, as when
+ * the question was written) for a corrected version. Nothing is saved here:
+ * the admin compares the fix with the original and saves it with editQuestion.
+ */
+export async function reviseWithAI(user: UserRow, id: string, feedback: string): Promise<{ question: QuestionDraft; changes: string }> {
+  const current = getQuestion(id);
+  if (!current) throw new HttpError(404, "Question not found.");
+  if (current.source !== "ai") throw new HttpError(400, "Only questions the AI wrote can be sent back to it. Edit this one yourself.");
+  const note = feedback.trim().slice(0, 1000);
+  if (!note) throw new HttpError(400, "Say what's wrong with the question first.");
+  const original = {
+    topic: current.topic,
+    difficulty: current.difficulty,
+    type: current.type,
+    text: current.text,
+    ...(current.options ? { options: current.options } : {}),
+    ...(current.parts ? { parts: current.parts } : {}),
+    marks: current.marks,
+    answer: current.answer,
+    explanation: current.explanation,
+  };
+  const reply = await (privateWriter() ? generatePrivately : generate)(user, {
+    mode: "worksheets",
+    subject: current.subject,
+    level: current.level,
+    maxReplyTokens: READ_REPLY_TOKENS,
+    instructions:
+      "OUTPUT FORMAT\nThe message has a practice question you wrote for the school's question bank, and a teacher's note on what's wrong with it. " +
+      "Rewrite the question so the note is fully dealt with. Keep everything the note doesn't ask you to change: the topic, difficulty, type, style and wording, " +
+      "unless the fix needs it. Work out the answer step by step before you write it, and check it against the question: the numbers, units and option must match exactly. " +
+      "Only use information the question gives.\n" +
+      "Question types: mcq = four options, exactly one correct; short = a one-line answer; structured = working or several parts; open = answered in sentences.\n" +
+      'Reply with only JSON, no other text: {"question": {"topic": "...", "difficulty": 2, "type": "mcq", "text": "...", "options": ["mcq only"], "parts": ["structured only"], ' +
+      '"marks": 2, "answer": "the correct answer with its unit; for mcq the correct option text; for written answers the marking points", ' +
+      '"explanation": "one or two lines on how to get the answer"}, "changes": "one or two plain sentences for the teacher on what you changed"}. ' +
+      "Don't number the options or parts. Describe any diagram in words inside the question.",
+    messages: [{ role: "user", text: `Subject: ${current.subject}\nLevel: ${current.level}\n\nThe question:\n${JSON.stringify(original)}\n\nThe teacher's note:\n${note}` }],
+  });
+  const parsed = parseJsonReply<{ question?: unknown; changes?: unknown }>(reply);
+  const draft = cleanDraft(parsed.question, current.topic);
+  if (typeof draft === "string") throw new HttpError(502, "The AI's fix couldn't be read. Please try again.");
+  return {
+    // Keep the topic name the bank already uses, so mastery keeps grouping it.
+    question: { ...draft, topic: draft.topic.toLowerCase() === current.topic.toLowerCase() ? current.topic : draft.topic },
+    changes: str(parsed.changes, 600),
+  };
+}
+
 /** Live questions matching a filter, least used first, then in random order. */
 export function liveCandidates(filter: { subject: string; level: string; topics?: string[]; difficulty?: Difficulty; type?: QuestionType | "any" }) {
   const where = ["subject = ?", "level = ?", "status = 'live'"];

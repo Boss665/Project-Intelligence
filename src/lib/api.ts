@@ -419,6 +419,13 @@ export const addBankQuestion = (subject: string, level: string, question: Partia
   call<BankQuestion>("POST", "/admin/questions", { subject, level, question });
 export const editBankQuestion = (id: string, changes: Partial<BankQuestion>) => call<BankQuestion>("PATCH", `/admin/questions/${id}`, changes);
 export const deleteBankQuestion = (id: string) => call<void>("DELETE", `/admin/questions/${id}`);
+/** Sends an AI-written question back to the AI with what's wrong; returns its fix, not yet saved. */
+export const reviseBankQuestion = (id: string, feedback: string) =>
+  call<{ question: Pick<BankQuestion, "type" | "text" | "options" | "parts" | "marks" | "topic" | "difficulty" | "answer" | "explanation">; changes: string }>(
+    "POST",
+    `/admin/questions/${id}/revise`,
+    { feedback }
+  );
 export const reviewBankQuestions = (action: "approve" | "reject", ids: string[]) =>
   call<{ changed?: number; removed?: number }>("POST", "/admin/questions/review", { action, ids });
 export const generateBankQuestions = (input: { subject: string; level: string; topic: string; count: number; difficulty?: Difficulty }) =>

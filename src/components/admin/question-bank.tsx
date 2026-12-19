@@ -31,6 +31,7 @@ import {
   listQuestionUploads,
   questionPageUrl,
   reviewBankQuestions,
+  reviseBankQuestion,
   undoQuestionUpload,
   uploadQuestions,
   type BankFilter,
@@ -286,7 +287,7 @@ function ReviewQueue({ subject, level, onChange }: { subject: string; level: str
       {data && data.length > 0 && (
         <div className="flex flex-col gap-3">
           {data.slice(0, 50).map((q) => (
-            <ReviewCard key={q.id} question={q} onChange={onChange} />
+            <ReviewCard key={`${q.id}:${q.text}:${q.answer}`} question={q} onChange={onChange} />
           ))}
           {data.length > 50 && <p className="text-[13px] text-muted">Showing the first 50. Approve or reject these to see the rest.</p>}
         </div>
@@ -302,6 +303,7 @@ function ReviewCard({ question, onChange }: { question: BankQuestion; onChange: 
   const [answer, setAnswer] = useState(question.answer);
   const [busy, setBusy] = useState(false);
   const [showPage, setShowPage] = useState(false);
+  const [fixing, setFixing] = useState(false);
 
   async function decide(approve: boolean) {
     setBusy(true);
@@ -355,7 +357,12 @@ function ReviewCard({ question, onChange }: { question: BankQuestion; onChange: 
       <Field label="Answer and marking points" hint={answer ? undefined : "No answer was found. Add one so the app can mark this question."}>
         <Textarea rows={2} value={answer} onChange={(e) => setAnswer(e.target.value)} />
       </Field>
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
+        {question.source === "ai" && (
+          <Button size="sm" variant="quiet" disabled={busy} className="mr-auto" onClick={() => setFixing(true)}>
+            <Sparkles size={15} aria-hidden="true" /> Fix with AI
+          </Button>
+        )}
         <Button size="sm" variant="quiet" disabled={busy} onClick={() => void decide(false)}>
           <X size={15} aria-hidden="true" /> Reject
         </Button>
@@ -363,11 +370,12 @@ function ReviewCard({ question, onChange }: { question: BankQuestion; onChange: 
           <Check size={15} aria-hidden="true" /> Approve
         </Button>
       </div>
+      <FixWithAI question={question} open={fixing} onClose={() => setFixing(false)} onSaved={onChange} />
     </Card>
   );
 }
 
-function QuestionBody({ question }: { question: BankQuestion }) {
+function QuestionBody({ question }: { question: Pick<BankQuestion, "text" | "options" | "parts"> }) {
   return (
     <div className="flex flex-col gap-2 text-[15px]">
       <Markdown>{question.text}</Markdown>
@@ -394,6 +402,7 @@ function QuestionBody({ question }: { question: BankQuestion }) {
 function BankSection({ subject, level, onChange }: { subject: string; level: string; onChange: () => void }) {
   const [topic, setTopic] = useState("");
   const [adding, setAdding] = useState(false);
+  const [fixing, setFixing] = useState<BankQuestion | null>(null);
   const { data: cover } = useSWR(keys.coverage(subject, level), () => bankCoverage(subject, level));
   const filter: BankFilter = { subject, level, status: "live", topic: topic || undefined };
   const { data, error, isLoading } = useSWR(keys.bank(filter), () => listBankQuestions(filter));
@@ -461,6 +470,11 @@ function BankSection({ subject, level, onChange }: { subject: string; level: str
               title={q.text.replace(/\*\*/g, "")}
               meta={`${q.topic} · ${DIFFICULTY_LABEL[q.difficulty]} · ${TYPE_LABEL[q.type]} · ${q.marks} mark${q.marks === 1 ? "" : "s"}`}
             >
+              {q.source === "ai" && (
+                <Button size="sm" variant="quiet" aria-label="Fix with AI" title="Fix with AI" onClick={() => setFixing(q)}>
+                  <Sparkles size={15} aria-hidden="true" />
+                </Button>
+              )}
               <Button size="sm" variant="quiet" aria-label="Delete question" onClick={() => void remove(q.id)}>
                 <Trash2 size={15} aria-hidden="true" />
               </Button>
@@ -468,6 +482,7 @@ function BankSection({ subject, level, onChange }: { subject: string; level: str
           ))}
         </List>
       )}
+      {fixing && <FixWithAI key={fixing.id} question={fixing} open onClose={() => setFixing(null)} onSaved={onChange} />}
       <Dialog open={adding} onClose={() => setAdding(false)} title={`Add a question · ${subject} · ${level}`}>
         {adding && (
           <AddQuestionForm
@@ -585,6 +600,7 @@ function ReportCard({ reported, onChange }: { reported: ReportedQuestion; onChan
   const [answer, setAnswer] = useState(q.answer);
   const [explanation, setExplanation] = useState(q.explanation);
   const [busy, setBusy] = useState(false);
+  const [fixing, setFixing] = useState(false);
 
   async function run(work: () => Promise<unknown>) {
     setBusy(true);
@@ -595,6 +611,12 @@ function ReportCard({ reported, onChange }: { reported: ReportedQuestion; onChan
       setBusy(false);
     }
   }
+
+  // The students' reports start the note to the AI; the admin can add to it.
+  const reportNote = reported.reports
+    .slice(0, 10)
+    .map((r) => `${REASON_LABEL[r.reason] ?? r.reason}${r.note ? `: ${r.note}` : ""}`)
+    .join("\n");
 
   const save = () =>
     run(async () => {
@@ -667,6 +689,11 @@ function ReportCard({ reported, onChange }: { reported: ReportedQuestion; onChan
         <Button size="sm" variant="quiet" disabled={busy} onClick={() => void run(() => resolveQuestionReports(q.id, "dismissed"))}>
           Nothing wrong
         </Button>
+        {q.source === "ai" && !editing && (
+          <Button size="sm" variant="quiet" disabled={busy} onClick={() => setFixing(true)}>
+            <Sparkles size={15} aria-hidden="true" /> Fix with AI
+          </Button>
+        )}
         {editing ? (
           <Button size="sm" variant="primary" disabled={busy || !text.trim()} onClick={() => void save()}>
             <Check size={15} aria-hidden="true" /> Save fix
@@ -677,7 +704,154 @@ function ReportCard({ reported, onChange }: { reported: ReportedQuestion; onChan
           </Button>
         )}
       </div>
+      <FixWithAI
+        question={q}
+        open={fixing}
+        initialNote={reportNote}
+        // A question the reports took out of drills goes back in once it's fixed.
+        extraChanges={reported.pulled ? { status: "live" } : undefined}
+        onClose={() => setFixing(false)}
+        onSaved={() => run(() => resolveQuestionReports(q.id, "fixed"))}
+      />
     </Card>
+  );
+}
+
+/* ---------- sending a question back to the AI that wrote it ---------- */
+
+type Fix = Awaited<ReturnType<typeof reviseBankQuestion>>;
+
+/**
+ * The admin says what's wrong with an AI-written question; the AI that writes
+ * the bank's questions sends back a fixed version. Nothing changes until the
+ * admin compares the two and picks "Use this version".
+ */
+function FixWithAI({
+  question,
+  open,
+  onClose,
+  onSaved,
+  initialNote = "",
+  extraChanges,
+}: {
+  question: BankQuestion;
+  open: boolean;
+  onClose: () => void;
+  onSaved: () => void | Promise<void>;
+  initialNote?: string;
+  extraChanges?: Partial<BankQuestion>;
+}) {
+  const [note, setNote] = useState(initialNote);
+  const [fix, setFix] = useState<Fix | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  async function ask(event?: FormEvent) {
+    event?.preventDefault();
+    if (!note.trim()) return;
+    setAsking(true);
+    try {
+      setFix(await reviseBankQuestion(question.id, note));
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  async function use() {
+    if (!fix) return;
+    setSaving(true);
+    try {
+      const f = fix.question;
+      await editBankQuestion(question.id, {
+        topic: f.topic,
+        difficulty: f.difficulty,
+        type: f.type,
+        text: f.text,
+        // Empty lists clear options or parts the fixed question no longer has.
+        options: f.options ?? [],
+        parts: f.parts ?? [],
+        marks: f.marks,
+        answer: f.answer,
+        explanation: f.explanation,
+        ...extraChanges,
+      });
+      await onSaved();
+      close();
+    } catch {
+      /* the message is shown by ErrorToast */
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function close() {
+    setFix(null);
+    setNote(initialNote);
+    onClose();
+  }
+
+  const after = fix?.question;
+  const meta = (q: Pick<BankQuestion, "topic" | "difficulty" | "type" | "marks">) =>
+    `${q.topic} · ${DIFFICULTY_LABEL[q.difficulty]} · ${TYPE_LABEL[q.type]} · ${q.marks} mark${q.marks === 1 ? "" : "s"}`;
+
+  return (
+    <Dialog open={open} onClose={close} title="Fix with AI" wide={Boolean(fix)}>
+      <div className={cn("grid gap-4", after && "md:grid-cols-2")}>
+        <div className="flex flex-col gap-2 rounded-xl border border-line p-4">
+          <span className="text-[13px] text-muted">{after ? "Now" : meta(question)}</span>
+          {after && <span className="text-[13px] text-muted">{meta(question)}</span>}
+          <QuestionBody question={question} />
+          <p className="text-[14px]">
+            <span className="text-muted">Answer: </span>
+            {question.answer || "(none)"}
+          </p>
+        </div>
+        {after && (
+          <div aria-live="polite" className="flex flex-col gap-2 rounded-xl border border-line-strong bg-raised p-4">
+            <span className="text-[13px] font-medium text-ink">The AI&apos;s fix</span>
+            <span className="text-[13px] text-muted">{meta(after)}</span>
+            <QuestionBody question={after} />
+            <p className="text-[14px]">
+              <span className="text-muted">Answer: </span>
+              {after.answer || "(none)"}
+            </p>
+            {after.explanation && (
+              <p className="text-[14px]">
+                <span className="text-muted">How to get it: </span>
+                {after.explanation}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+      {fix?.changes && (
+        <p className="text-[14px]">
+          <span className="text-muted">What changed: </span>
+          {fix.changes}
+        </p>
+      )}
+      <form onSubmit={(e) => void ask(e)} className="flex flex-col gap-3">
+        <Field label="What's wrong with it?" hint={fix ? "Not right yet? Add to the note and ask again." : "Say what to change, for example: the answer should be 3/4, or the numbers are too hard for P4."}>
+          <Textarea rows={3} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} required />
+        </Field>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {asking && <StatusNote>The AI is fixing it…</StatusNote>}
+          <Button type="button" size="sm" variant="quiet" disabled={saving} onClick={close}>
+            {fix ? "Keep the original" : "Cancel"}
+          </Button>
+          <Button type="submit" size="sm" variant={fix ? "ghost" : "primary"} disabled={asking || saving || !note.trim()}>
+            <Sparkles size={15} aria-hidden="true" /> {fix ? "Ask again" : "Send to the AI"}
+          </Button>
+          {fix && (
+            <Button type="button" size="sm" variant="primary" disabled={asking || saving} onClick={() => void use()}>
+              <Check size={15} aria-hidden="true" /> Use this version
+            </Button>
+          )}
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
