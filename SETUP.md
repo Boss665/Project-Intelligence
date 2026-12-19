@@ -119,7 +119,22 @@ For each of **Lite**, **Standard** and **Pro**:
 
 **Tier for new chats** is the tier a chat starts on. Press **Save changes** when done.
 
-A simple starting point that fits your plan: a fast, cheap model for Lite, a Sonnet-class model for Standard, and an Opus-class model for Pro.
+A simple starting point that fits your plan: a fast, cheap model for Lite, a stronger model for Standard, and your strongest for Pro (Pro also handles images and writes test templates).
+
+**Example with a credit reseller** (US$5 for 50M tokens, so a credit price of 0.10; each model's multiplier comes from the reseller's price list):
+
+| Tier | Model | Model multiplier | About per 1M tokens | Usage multiplier |
+| --- | --- | --- | --- | --- |
+| Lite | MiMo V2.6 Flash | 0.10 | US$0.010 | 1 |
+| Standard | DeepSeek V4.1 Flash 1214 | 0.19 | US$0.019 | 2 |
+| Pro | GLM 5.3 | 1.00 | US$0.10 | 10 |
+
+Set each **Usage multiplier** to roughly the tier's cost divided by Lite's, so the plan limits track what each message costs you. These replace the 1 / 3 / 6 defaults whenever your models' prices aren't in that ratio.
+
+**Student privacy.** These are children's study questions, so:
+- Don't use models priced at 0.00x (free endpoints, which often log or train on prompts), preview models, or "abliterated" models (their safety training is removed).
+- If you use OpenRouter as the backup provider, turn off prompt logging and training in its privacy settings, and where you can, restrict routing to providers that keep no prompts.
+- Check each provider's data policy in NewAPI before you offer a tier to students.
 
 ## 4. Check the system prompts
 
@@ -158,7 +173,7 @@ There are also two plans nobody buys. **Free trial** is what new students and ch
 | **AI tiers included** | Which tiers the plan can use. A student can see other tiers in the menu, marked with the plan that unlocks them, but can't use them. |
 | **Tools: Tutoring** | Whether the plan includes Tutoring. Off on the Free trial and Light. |
 | **Question bank practice** | Whether the plan includes topic drills from the question bank. Off on Light. |
-| **Peak-hour multiplier** | On weekdays from 5pm to 9pm, Singapore time, usage counts this many times over, on top of the tier multiplier. 1.5 on the Free trial, Light and Standard; 1 (none) on Plus and Contributor. |
+| **Peak-hour multiplier** | On weekdays from 3pm to 10pm, Singapore time, usage counts this many times over, on top of the tier multiplier. 1.5 on the Free trial, Light and Standard; 1 (none) on Plus and Contributor. |
 | **All test papers** | Off means the plan only sees L1 papers. You set a paper's level (L1, L2 or L3) on **Test papers**; papers made before levels existed are L2. Off on Light. |
 
 Press **Save plans**.
@@ -173,7 +188,7 @@ The starting limits are:
 | Plus | 1,000,000 | 1,600,000 | 4,000,000 | – |
 | Contributor | 1,000,000 | 1,600,000 | 4,000,000 | – |
 
-The daily limit is 40% of the week and the 5-hour limit 25%, so a long homework sitting isn't cut short. On Light and Standard, usage on weekdays from 5pm to 9pm counts 1.5x; Plus has no peak rate.
+The daily limit is 40% of the week and the 5-hour limit 25%, so a long homework sitting isn't cut short. On Light and Standard, usage on weekdays from 3pm to 10pm counts 1.5x; Plus has no peak rate.
 
 A typical message uses roughly 1,500 to 3,000 tokens, including the system prompt and the chat so far. Check the limits against your provider's prices before launch: a student who uses a full weekly limit on Pro every week can cost more than their plan brings in.
 

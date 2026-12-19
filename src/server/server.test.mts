@@ -1788,15 +1788,15 @@ test("Light gets the L1 papers only and no question bank drills; Standard gets b
   assert.notEqual(allowed.status, 403, "drills are in Standard");
 });
 
-test("weekday evenings (5pm to 9pm) count 1.5x on Light and Standard, not on Plus", async () => {
+test("weekday afternoons and evenings (3pm to 10pm) count 1.5x on Light and Standard, not on Plus", async () => {
   const { isPeakHour } = await import("./time");
   const { PEAK_HOURS } = await import("../lib/limits");
   // Singapore time (UTC+8). 2026-12-14 is a Monday; 2026-12-19 a Saturday.
   const at = (day: string, hour: number) => Date.parse(`${day}T${String(hour).padStart(2, "0")}:30:00+08:00`);
-  assert.equal(isPeakHour(at("2026-12-14", 16), PEAK_HOURS), false);
-  assert.equal(isPeakHour(at("2026-12-14", 17), PEAK_HOURS), true);
-  assert.equal(isPeakHour(at("2026-12-14", 20), PEAK_HOURS), true);
-  assert.equal(isPeakHour(at("2026-12-14", 21), PEAK_HOURS), false);
+  assert.equal(isPeakHour(at("2026-12-14", 14), PEAK_HOURS), false);
+  assert.equal(isPeakHour(at("2026-12-14", 15), PEAK_HOURS), true);
+  assert.equal(isPeakHour(at("2026-12-14", 21), PEAK_HOURS), true);
+  assert.equal(isPeakHour(at("2026-12-14", 22), PEAK_HOURS), false);
   assert.equal(isPeakHour(at("2026-12-19", 18), PEAK_HOURS), false, "not on weekends");
 
   const plans = getSetting<Array<{ id: string; peakMultiplier?: number; limits: Record<string, number> }>>("plans");

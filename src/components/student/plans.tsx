@@ -8,19 +8,18 @@ import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, Stat
 import { Input } from "@/components/ui/form";
 import { accessLabel } from "@/lib/access";
 import { applyPromoCode, checkPayment, getMe, getPlans, getTierSettings, keys } from "@/lib/api";
-import { ACCESS_EMAIL, CHAT_NAME, comingSoonTiers, paymentsOpen, signupOpen } from "@/lib/config";
+import { ACCESS_EMAIL, CHAT_NAME, paymentsOpen, signupOpen } from "@/lib/config";
 import { PEAK_HOURS, peakMultiplierOf } from "@/lib/limits";
 import { planIncludes } from "@/lib/products";
 import { cn } from "@/lib/cn";
 import type { CurrentUser, Plan, PromoResult } from "@/lib/types";
 
-/** "Lite AI" plus the plan's tiers that are coming soon: "Lite AI (Standard and Pro coming soon)". */
+/** Every tier the plan includes: "Lite AI", "Lite and Standard AI", "Lite, Standard and Pro AI". */
 export function tierLine(plan: Plan, tierName: (id: string) => string) {
-  const soon = comingSoonTiers();
-  const now = plan.tiers.filter((t) => !soon.includes(t)).map(tierName);
-  const later = plan.tiers.filter((t) => soon.includes(t)).map(tierName);
-  const base = now.length ? `${now.join(", ")} AI` : "AI";
-  return later.length ? `${base} (${later.join(" and ")} coming soon)` : base;
+  const names = plan.tiers.map(tierName);
+  if (!names.length) return "AI";
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  return `${list} AI`;
 }
 
 /** Shown on every Plans and Family page while payments are closed (the test launch). */

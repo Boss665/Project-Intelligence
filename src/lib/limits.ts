@@ -22,8 +22,8 @@ export const LIMIT_WINDOWS: ReadonlyArray<{ id: LimitWindow; label: string; ever
   { id: "total", label: "Trial total", every: "in total (never resets)" },
 ];
 
-/** Busy hours, in the app's time zone: weekdays from 5pm to 9pm, when most homework happens. */
-export const PEAK_HOURS = { start: 17, end: 21, label: "weekdays 5pm to 9pm" } as const;
+/** Busy hours, in the app's time zone: weekdays from 3pm to 10pm, when most homework happens. */
+export const PEAK_HOURS = { start: 15, end: 22, label: "weekdays 3pm to 10pm" } as const;
 
 /** A plan's peak-hour multiplier: 1 (none) unless set above 1. */
 export function peakMultiplierOf(plan: { peakMultiplier?: number } | undefined) {

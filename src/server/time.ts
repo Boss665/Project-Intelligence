@@ -22,7 +22,7 @@ function offsetMs(at: Date) {
 }
 
 /** Whether it's peak hours (PEAK_HOURS: weekday evenings) in the app's time zone. */
-export function isPeakHour(at = Date.now(), hours: { start: number; end: number } = { start: 17, end: 21 }) {
+export function isPeakHour(at = Date.now(), hours: { start: number; end: number } = { start: 15, end: 22 }) {
   const local = new Date(at + offsetMs(new Date(at)));
   const day = local.getUTCDay();
   const hour = local.getUTCHours();
