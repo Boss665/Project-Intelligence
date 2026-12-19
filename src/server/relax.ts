@@ -8,7 +8,7 @@
  * than MAX_GAP_MS, so a tab left in the background doesn't eat the day's
  * time (and a paused game, which stops beating, costs nothing). When the
  * day's time is gone, beats say so and the game stops; new plays are refused
- * until tomorrow.
+ * until tomorrow. Admins have no limit, so they can playtest.
  */
 import { RELAX_MINUTES_PER_DAY } from "@/lib/config";
 import type { RelaxGameId, RelaxPlay, RelaxState, RelaxTime } from "@/lib/types";
@@ -35,7 +35,9 @@ function usedToday(userId: string, now: number) {
   return row.used;
 }
 
-function time(userId: string, now: number): RelaxTime {
+function time(user: Pick<UserRow, "id" | "role">, now: number): RelaxTime {
+  if (user.role === "admin") return { limitSeconds: LIMIT_MS / 1000, leftSeconds: LIMIT_MS / 1000, unlimited: true };
+  const userId = user.id;
   return { limitSeconds: LIMIT_MS / 1000, leftSeconds: Math.max(0, Math.floor((LIMIT_MS - usedToday(userId, now)) / 1000)) };
 }
 
@@ -44,14 +46,14 @@ export function relaxState(user: UserRow, now = Date.now()): RelaxState {
     .prepare("SELECT game, MAX(score) AS best FROM relax_plays WHERE user_id = ? AND score IS NOT NULL GROUP BY game")
     .all(user.id) as Array<{ game: string; best: number }>;
   return {
-    ...time(user.id, now),
+    ...time(user, now),
     games: RELAX_GAMES.map((g) => ({ ...g, best: bests.find((b) => b.game === g.id)?.best ?? null })),
   };
 }
 
 export function startPlay(user: UserRow, gameId: string, now = Date.now()): RelaxPlay {
   if (!RELAX_GAMES.some((g) => g.id === gameId)) throw new HttpError(404, "Game not found.");
-  const left = time(user.id, now);
+  const left = time(user, now);
   if (left.leftSeconds <= 0) throw new HttpError(400, "That's all your game time for today. Back tomorrow!");
   const id = newId("rx");
   db().prepare("INSERT INTO relax_plays (id, user_id, game, started_at, last_seen) VALUES (?, ?, ?, ?, ?)").run(id, user.id, gameId, now, now);
@@ -65,11 +67,11 @@ export function beat(user: UserRow, playId: string, score: unknown, now = Date.n
     | { last_seen: number; score: number | null }
     | undefined;
   if (!row) throw new HttpError(404, "Game not found.");
-  const room = Math.max(0, LIMIT_MS - usedToday(user.id, now));
+  const room = user.role === "admin" ? MAX_GAP_MS : Math.max(0, LIMIT_MS - usedToday(user.id, now));
   const add = Math.max(0, Math.min(now - row.last_seen, MAX_GAP_MS, room));
   const s = typeof score === "number" && Number.isFinite(score) ? Math.max(0, Math.min(Math.round(score), 1_000_000)) : null;
   conn
     .prepare("UPDATE relax_plays SET used_ms = used_ms + ?, last_seen = ?, score = MAX(COALESCE(score, 0), COALESCE(?, score)) WHERE id = ?")
     .run(add, now, s, playId);
-  return time(user.id, now);
+  return time(user, now);
 }

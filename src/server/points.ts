@@ -13,7 +13,17 @@ import { localDay, startOf } from "./time";
 
 const DAY_MS = 86_400_000;
 
+/** What an admin's balance shows as: admins have unlimited points, to playtest the shop and games. */
+export const UNLIMITED_POINTS = 999_999;
+
+/** Admins spend nothing and play every game free. */
+export function isUnlimited(userId: string) {
+  const row = db().prepare("SELECT role FROM users WHERE id = ?").get(userId) as { role: string } | undefined;
+  return row?.role === "admin";
+}
+
 export function balance(userId: string) {
+  if (isUnlimited(userId)) return UNLIMITED_POINTS;
   const row = db().prepare("SELECT COALESCE(SUM(delta), 0) AS n FROM point_ledger WHERE user_id = ?").get(userId) as { n: number };
   return row.n;
 }
@@ -51,7 +61,8 @@ export function spend<T>(userId: string, cost: number, reason: string, ref: stri
   conn.exec("BEGIN IMMEDIATE");
   try {
     if (balance(userId) < cost) throw new HttpError(400, "You don't have enough points for that yet.");
-    if (cost > 0) {
+    // Admins have unlimited points: nothing is taken off.
+    if (cost > 0 && !isUnlimited(userId)) {
       conn
         .prepare("INSERT INTO point_ledger (user_id, delta, reason, ref, label, created_at) VALUES (?, ?, ?, ?, ?, ?)")
         .run(userId, -Math.round(cost), reason, ref, label.slice(0, 120), Date.now());
@@ -134,7 +145,7 @@ export function aiBoostPercent(userId: string, now = Date.now()) {
 }
 
 export function hasGamePass(userId: string, now = Date.now()) {
-  return owns(userId, "game-pass", now);
+  return isUnlimited(userId) || owns(userId, "game-pass", now);
 }
 
 /** The cosmetics a student has equipped, as their values. */
@@ -206,6 +217,7 @@ export function shopState(userId: string): ShopState {
   const rows = inventory(userId, now);
   return {
     balance: balance(userId),
+    ...(isUnlimited(userId) ? { unlimited: true } : {}),
     items: SHOP_ITEMS.map((item) => {
       const mine = rows.filter((r) => r.item_id === item.id);
       const until = mine.map((r) => r.expires_at ?? 0).reduce((a, b) => Math.max(a, b), 0);
@@ -222,6 +234,7 @@ export function summary(userId: string): PointsSummary {
   ).map((r): PointEntry => ({ delta: r.delta, reason: r.reason, label: r.label, at: r.created_at }));
   return {
     balance: balance(userId),
+    ...(isUnlimited(userId) ? { unlimited: true } : {}),
     earnedToday: earnedToday(userId),
     dailyCap: EARN.dailyCap,
     streak: streak(userId),

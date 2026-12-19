@@ -247,6 +247,7 @@ export function gamesState(user: UserRow): GamesState {
     balance: balance(user.id),
     playCost: GAME_PLAY_COST,
     passUntil: pass.until,
+    ...(user.role === "admin" ? { unlimited: true } : {}),
     earnedToday: earnedToday(user.id, true, now),
     dailyCap: EARN.gamesDailyCap,
   };

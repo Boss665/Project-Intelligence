@@ -34,8 +34,14 @@ export function RelaxSection() {
           Take a break
         </h2>
         <p className="text-[14px] text-muted">
-          Just for fun: no revision, no points. You get {data.limitSeconds / 60} minutes of game time a day
-          {out ? ", and today's is used up. Back tomorrow!" : ` (${minutesLeft(data.leftSeconds)} left today).`}
+          {data.unlimited ? (
+            <>Just for fun: no revision, no points. Students get {data.limitSeconds / 60} minutes of game time a day; as an admin you have no limit, so you can playtest.</>
+          ) : (
+            <>
+              Just for fun: no revision, no points. You get {data.limitSeconds / 60} minutes of game time a day
+              {out ? ", and today's is used up. Back tomorrow!" : ` (${minutesLeft(data.leftSeconds)} left today).`}
+            </>
+          )}
         </p>
       </div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3">
@@ -90,6 +96,8 @@ export function RelaxPlayScreen() {
 
   const active = phase === "playing" && !paused;
   const shownLeft = left ?? data?.leftSeconds ?? 0;
+  // Admins have no daily limit (the server still gets beats, but never runs them out).
+  const unlimited = Boolean(data?.unlimited);
 
   const begin = useCallback(async () => {
     setBusy(true);
@@ -160,13 +168,13 @@ export function RelaxPlayScreen() {
   // While playing: count down on screen, and beat the server every few seconds.
   useEffect(() => {
     if (!active) return;
-    const tick = window.setInterval(() => setLeft((l) => (l === null ? l : Math.max(0, l - 1))), 1000);
+    const tick = window.setInterval(() => setLeft((l) => (l === null || unlimited ? l : Math.max(0, l - 1))), 1000);
     const beat = window.setInterval(() => void sendBeat(), BEAT_MS);
     return () => {
       window.clearInterval(tick);
       window.clearInterval(beat);
     };
-  }, [active, sendBeat]);
+  }, [active, sendBeat, unlimited]);
 
   // The on-screen clock ran out: check with the server, which has the final say.
   useEffect(() => {
@@ -220,7 +228,8 @@ export function RelaxPlayScreen() {
               className={cn("inline-flex items-center gap-1.5 text-[14px] tabular-nums", shownLeft <= 60 ? "text-warn-ink" : "text-muted")}
               title="Game time left today"
             >
-              <Hourglass size={15} aria-hidden="true" /> {shownLeft > 0 ? `${minutesLeft(shownLeft)} left today` : "No game time left today"}
+              <Hourglass size={15} aria-hidden="true" />{" "}
+              {unlimited ? "No time limit (admin)" : shownLeft > 0 ? `${minutesLeft(shownLeft)} left today` : "No game time left today"}
             </span>
           </div>
 

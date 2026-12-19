@@ -625,6 +625,8 @@ export interface Cosmetics {
 
 export interface PointsSummary {
   balance: number;
+  /** Admins: unlimited points, to playtest the shop and games. */
+  unlimited?: boolean;
   earnedToday: number;
   dailyCap: number;
   streak: Streak;
@@ -644,6 +646,8 @@ export interface ShopState {
   items: ShopEntry[];
   /** False on plans whose limits a boost can't raise (a trial's total). */
   aiBoostable?: boolean;
+  /** Admins: unlimited points, to playtest the shop. */
+  unlimited?: boolean;
   /** False on plans with no 5-hour limit (Plus, a trial), where a 5-hour reset clears nothing. */
   fiveHourResettable?: boolean;
 }
@@ -696,6 +700,8 @@ export interface GamesState {
   passUntil: number | null;
   earnedToday: number;
   dailyCap: number;
+  /** Admins: every round free and unlimited points, to playtest. */
+  unlimited?: boolean;
 }
 
 export type RelaxGameId = "star-catcher" | "star-pairs" | "comet";
@@ -704,6 +710,8 @@ export type RelaxGameId = "star-catcher" | "star-pairs" | "comet";
 export interface RelaxTime {
   limitSeconds: number;
   leftSeconds: number;
+  /** Admins: no daily time limit, to playtest. */
+  unlimited?: boolean;
 }
 
 export interface RelaxState extends RelaxTime {

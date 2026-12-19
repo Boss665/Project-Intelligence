@@ -2733,3 +2733,28 @@ test("a parent buys a full reset through Stripe; it adds no days, and can be ref
     stripe.close();
   }
 });
+
+test("admins have unlimited points and game time, to playtest", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.85" });
+  const admin = newAdminCookie();
+  const points = (await (await api("GET", "points", { cookie: admin })).json()) as { unlimited: boolean };
+  assert.equal(points.unlimited, true);
+  // Bought with no points earned, and nothing taken off.
+  assert.equal((await api("POST", "shop/title-scholar/buy", { cookie: admin })).status, 200);
+  const shop = (await (await api("GET", "shop", { cookie: admin })).json()) as { unlimited: boolean; items: Array<{ id: string; owned: boolean }> };
+  assert.equal(shop.unlimited, true);
+  assert.equal(shop.items.find((i) => i.id === "title-scholar")!.owned, true);
+  // Revision rounds are free.
+  assert.equal((await api("POST", "games/number-sprint/start", { cookie: admin })).status, 200);
+  assert.equal(((await (await api("GET", "games", { cookie: admin })).json()) as { unlimited: boolean }).unlimited, true);
+
+  // No daily limit on the relax games, even with the day's time used.
+  const relax = (await (await api("GET", "relax", { cookie: admin })).json()) as { unlimited: boolean; leftSeconds: number };
+  assert.equal(relax.unlimited, true);
+  const adminId = (db().prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at DESC LIMIT 1").get() as { id: string }).id;
+  db().prepare("INSERT INTO relax_plays (id, user_id, game, started_at, last_seen, used_ms) VALUES (?, ?, 'comet', ?, ?, ?)").run(newId("rx"), adminId, Date.now(), Date.now(), 10 * HOUR);
+  assert.equal((await api("POST", "relax/comet/start", { cookie: admin })).status, 200);
+
+  // Students still pay.
+  assert.equal((await api("POST", "shop/title-scholar/buy", { cookie: cookieFor(addStudent()) })).status, 400);
+});

@@ -204,6 +204,8 @@ A free trial's total is never reset. Every reset lasts **7 days** from when the 
 
 A full reset a parent bought can be refunded under the usual policy while it's unused; the refund takes the reset back. Once used, it can't be refunded.
 
+**Playtesting as the admin.** Admin accounts have unlimited points (the balance shows "Unlimited"; anything in the shop or a locked paper costs nothing), every revision round in Games is free, and the relax games have no daily time limit. Students keep their normal points, costs and time limit.
+
 ### Free trials and parent payments
 
 **Screen: Payments.**

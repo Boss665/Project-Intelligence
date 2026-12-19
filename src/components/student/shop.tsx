@@ -66,7 +66,7 @@ export function ShopScreen() {
         actions={
           data && (
             <span className="inline-flex items-center gap-2 rounded-xl border border-line px-4 py-2 font-display text-xl font-semibold tabular-nums">
-              <Gem size={18} className="text-accent" aria-hidden="true" /> {data.balance.toLocaleString("en-SG")}
+              <Gem size={18} className="text-accent" aria-hidden="true" /> {data.unlimited ? "Unlimited" : data.balance.toLocaleString("en-SG")}
             </span>
           )
         }
@@ -129,7 +129,10 @@ export function ShopScreen() {
 
       <Dialog open={buying !== null} onClose={() => setBuying(null)} title={`Buy ${buying?.name ?? ""}?`}>
         <p className="text-[15px] text-ink/90">
-          {buying?.description} It costs {buying?.cost} points, leaving you {(data?.balance ?? 0) - (buying?.cost ?? 0)}.
+          {buying?.description}{" "}
+          {data?.unlimited
+            ? "It's free for admins, to playtest."
+            : `It costs ${buying?.cost} points, leaving you ${(data?.balance ?? 0) - (buying?.cost ?? 0)}.`}
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="quiet" onClick={() => setBuying(null)}>
@@ -140,7 +143,7 @@ export function ShopScreen() {
             disabled={busy !== null}
             onClick={() => buying && void run(buying.id, () => buyItem(buying.id)).then((ok) => ok && setBuying(null))}
           >
-            {busy ? "Buying…" : `Buy for ${buying?.cost} points`}
+            {busy ? "Buying…" : data?.unlimited ? "Get it" : `Buy for ${buying?.cost} points`}
           </Button>
         </div>
       </Dialog>
