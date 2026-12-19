@@ -297,7 +297,7 @@ function squeeze(text: string) {
 }
 
 /** An option letter at the start of an answer ("A. 100", "(b) 2/3", "C) cat", "D: 9") and what follows it. "A 100" or "a lot" has no label. */
-const OPTION_LABEL = /^(?:\(([a-f])\)|([a-f])(?:\)|\.(?!\d)|:))\s*(.*)$/is;
+const OPTION_LABEL = /^(?:\(([a-f])\)|([a-f])(?:\)|\.(?!\d)|:))\s*([\s\S]*)$/i;
 
 function splitLabel(text: string) {
   const m = OPTION_LABEL.exec(text.trim());
@@ -363,8 +363,10 @@ export function markInCode(q: BankQuestion, response: string): { marksGot: numbe
 
 /** Asks the AI to mark answers against their questions and model answers, in one request. */
 async function markWithAI(user: UserRow, subject: string, level: string, items: Array<{ q: BankQuestion; response: string }>) {
+  // Marking runs on the Standard tier and counts on the weekly limit only (see GenerateInput.marking).
   const reply = await generate(user, {
     mode: "worksheets",
+    marking: true,
     subject,
     level,
     maxReplyTokens: 4000,

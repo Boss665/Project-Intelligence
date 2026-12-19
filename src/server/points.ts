@@ -5,9 +5,10 @@
  * write transaction so two purchases at once can't overdraw.
  */
 import { COSMETIC_SLOTS, EARN, SHOP_ITEMS, shopItem, type CosmeticSlot } from "@/lib/shop";
-import type { Cosmetics, PointEntry, PointsSummary, ShopState, Streak } from "@/lib/types";
+import type { Cosmetics, PointEntry, PointsSummary, ResetKind, ShopState, Streak } from "@/lib/types";
 import { HttpError } from "./auth";
 import { db } from "./db";
+import { grantReset } from "./resets";
 import { localDay, startOf } from "./time";
 
 const DAY_MS = 86_400_000;
@@ -160,6 +161,11 @@ export function buyItem(userId: string, itemId: string) {
   if (cosmetic && owns(userId, item.id)) throw new HttpError(400, "You already have that.");
   const now = Date.now();
   spend(userId, item.cost, "shop", `${item.id}:${now}`, item.name, () => {
+    if (item.kind === "limit_reset") {
+      // A reset isn't kept in the inventory: it goes with the student's other resets (see ./resets.ts).
+      grantReset(userId, item.value as ResetKind, "points", `${item.id}:${now}`, now);
+      return;
+    }
     if (item.kind === "game_pass") {
       // A second pass adds its days on to the end of the one running.
       const current = inventory(userId, now).find((r) => r.item_id === item.id);

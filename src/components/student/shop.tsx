@@ -22,7 +22,7 @@ const TABS: Array<{ value: Tab; label: string }> = [
 
 const KINDS: Record<Exclude<Tab, "papers">, ShopKind[]> = {
   cosmetics: ["accent", "frame", "title"],
-  boosts: ["ai_credit"],
+  boosts: ["ai_credit", "limit_reset"],
   games: ["game_pass"],
 };
 
@@ -44,7 +44,7 @@ export function ShopScreen() {
     try {
       const state = await action();
       if (state && typeof state === "object" && "items" in state) await mutate(state as Awaited<ReturnType<typeof getShop>>, { revalidate: false });
-      await Promise.all([refresh(keys.points), refresh(keys.myUsage), refresh(keys.games)]);
+      await Promise.all([refresh(keys.points), refresh(keys.myUsage), refresh(keys.games), refresh(keys.myResets)]);
       return true;
     } catch {
       return false; // ErrorToast shows the reason
@@ -88,7 +88,11 @@ export function ShopScreen() {
                       key={item.id}
                       item={item}
                       balance={data.balance}
-                      busy={busy !== null || (item.kind === "ai_credit" && data.aiBoostable === false)}
+                      busy={
+                        busy !== null ||
+                        (item.kind === "ai_credit" && data.aiBoostable === false) ||
+                        (item.kind === "limit_reset" && data.fiveHourResettable === false)
+                      }
                       onBuy={() => setBuying(item)}
                       onWear={(on) => void run(item.id, () => equipItem(item.id, on))}
                     />
@@ -99,6 +103,16 @@ export function ShopScreen() {
           {tab === "boosts" && data.aiBoostable === false && (
             <p className="text-[13px] text-muted">
               AI boosts raise daily and 5-hour limits, which your current plan doesn&apos;t have, so they can&apos;t be bought yet.
+            </p>
+          )}
+          {tab === "boosts" && (
+            <p className="text-[13px] text-muted">
+              {data.fiveHourResettable === false
+                ? "Your plan has no 5-hour limit, so a 5-hour reset wouldn't clear anything. "
+                : "A reset you buy waits until you need it: use it within 7 days. "}
+              <Link className="text-accent hover:underline" href="/plans#resets">
+                Your resets
+              </Link>
             </p>
           )}
           {tab === "games" && (

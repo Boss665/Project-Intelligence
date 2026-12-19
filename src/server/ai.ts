@@ -242,6 +242,11 @@ export interface GenerateInput {
   images?: Array<{ type: string; bytes: Uint8Array }>;
   /** Longest reply, in tokens, instead of the tier's; for replies that must hold a whole list, like a paper's questions. */
   maxReplyTokens?: number;
+  /**
+   * Marking practice answers: always on the Standard tier (whatever the plan
+   * includes), and counted on the weekly limit and a trial's total only.
+   */
+  marking?: boolean;
 }
 
 /** The model that reads images: the admin's choice, else the Pro tier's model, else this tier's. */
@@ -302,13 +307,19 @@ export function checkProduct(user: UserRow, mode: Mode) {
   throw new HttpError(403, `Your plan doesn't include ${productName(product)}. Choose a plan that covers ${where} on the Plans page.`, "no-product");
 }
 
+/** The tier that marks practice answers: Standard, or the student's own if Standard is off or has no model. */
+function markingTier(user: UserRow): Tier {
+  const standard = getSetting<TierSettings>("tiers").tiers.find((t) => t.id === "standard");
+  return standard?.enabled && standard.modelId.trim() ? standard : pickTier(user);
+}
+
 async function answer(user: UserRow, input: GenerateInput): Promise<string> {
   checkAccess(user);
   checkProduct(user, input.mode);
-  const tier = pickTier(user, input.tier);
+  const tier = input.marking ? markingTier(user) : pickTier(user, input.tier);
   if (!tier.modelId.trim()) throw new HttpError(503, `${tier.name} isn't set up yet. Ask your admin to choose its model.`);
 
-  checkLimits(user.id, planOf(user));
+  checkLimits(user.id, planOf(user), { marking: input.marking });
   const spend = getSetting<SpendSettings>("spend");
   const monthlyLimit = Number(spend.monthlyLimit);
   if (spend.blockAtLimit && monthlyLimit > 0 && monthCost() >= monthlyLimit) {
@@ -327,8 +338,9 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
   const messages = images ? withImages(plain, images) : plain;
   const tierTokens = Number.parseInt(tier.maxReplyTokens, 10);
   const maxTokens = input.maxReplyTokens ?? (tierTokens > 0 ? tierTokens : DEFAULT_REPLY_TOKENS[tier.id]);
+  const marking = input.marking ? 1 : 0;
   const record = db().prepare(
-    "INSERT INTO usage (user_id, mode, tier, model, provider, tokens_in, tokens_out, cost, units, ok, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO usage (user_id, mode, tier, model, provider, tokens_in, tokens_out, cost, units, ok, created_at, marking) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const multiplier = multiplierOf(tier.usageMultiplier);
 
@@ -344,11 +356,11 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
       const now = Date.now();
       const peak = isPeakHour(now, PEAK_HOURS) ? peakMultiplierOf(planOf(user)) : 1;
       const units = tokens * multiplier * peak;
-      record.run(user.id, input.mode, tier.id, model, endpoint.name, reply.tokensIn, reply.tokensOut, cost, units, 1, now);
+      record.run(user.id, input.mode, tier.id, model, endpoint.name, reply.tokensIn, reply.tokensOut, cost, units, 1, now, marking);
       return reply.text;
     } catch (error) {
       console.error(`[ai] ${endpoint.name} failed:`, error instanceof Error ? error.message : error);
-      record.run(user.id, input.mode, tier.id, model, endpoint.name, 0, 0, 0, 0, 0, Date.now());
+      record.run(user.id, input.mode, tier.id, model, endpoint.name, 0, 0, 0, 0, 0, Date.now(), marking);
     }
   }
   if (images) {

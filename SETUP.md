@@ -170,10 +170,12 @@ The starting limits are:
 | Free trial | – | – | – | 150,000 |
 | Light | 125,000 | 200,000 | 500,000 | – |
 | Standard | 375,000 | 600,000 | 1,500,000 | – |
-| Plus | 1,000,000 | 1,600,000 | 4,000,000 | – |
-| Contributor | 1,000,000 | 1,600,000 | 4,000,000 | – |
+| Plus | – | 1,600,000 | 4,000,000 | – |
+| Contributor | – | 1,600,000 | 4,000,000 | – |
 
-The daily limit is 40% of the week and the 5-hour limit 25%, so a long homework sitting isn't cut short. On Light and Standard, usage on weekdays from 5pm to 9pm counts 1.5x; Plus has no peak rate.
+The daily limit is 40% of the week and the 5-hour limit 25%, so a long homework sitting isn't cut short. Plus (and Contributor) have no 5-hour limit. On Light and Standard, usage on weekdays from 5pm to 9pm counts 1.5x; Plus has no peak rate.
+
+**Marking practice answers** always runs on the Standard tier, whatever the student's plan includes (or their own tier if Standard is switched off or has no model). It counts on the weekly limit (and the free trial's total) only, never the 5-hour or daily ones, so a student who hits those can still hand in a paper. Answers the app can mark itself, such as MCQ letters and short answers that match the key, don't use the AI at all.
 
 A typical message uses roughly 1,500 to 3,000 tokens, including the system prompt and the chat so far. Check the limits against your provider's prices before launch: a student who uses a full weekly limit on Pro every week can cost more than their plan brings in.
 
@@ -186,6 +188,21 @@ When this version first starts, anyone on an earlier plan moves to the closest n
 Fill in **Code** (such as `WELCOME10`), **Discount (%)**, **Uses allowed** and **Expires**, then press **Add code**. In the list you can turn a code off and on, or delete it. Each student can use a code once, and the code stops working once its uses run out or it expires.
 
 Students see "Code applied: 10% off your next bill". The next time their parent chooses a plan, the amount comes out lower (for example "S$4.50 (10% off with WELCOME10)"). The code is used up once you confirm that payment; if the payment is cancelled or rejected, the discount stays for next time.
+
+### Limit resets
+
+A reset clears a student's limits when they hit one. There are two kinds:
+
+- **5-hour reset:** clears the 5-hour limit. Students buy it in the points shop (**Boosts**, 300 points). Plans with no 5-hour limit, like Plus, can't buy it.
+- **Full reset:** clears the 5-hour, daily and weekly limits. Parents buy it online on their **Family** page (a **Buy a full reset** button on each child's card, at the price under **Payments → Price of a full limit reset**, S$4 by default; blank stops sales; Stripe must be set up).
+
+A free trial's total is never reset. Every reset lasts **7 days** from when the student gets it; after that an unused one is gone. Students see and use theirs under **Limit resets** on their **Plans** page (the sidebar meter links there when a limit is full). The app won't let them waste one: it refuses if nothing it clears has been used, or if a 5-hour reset couldn't help because the day or week is used up too.
+
+**Giving resets:** on **Users & access**, press **Give resets** under a student's **Access**, pick 5-hour or full and how many (up to 10). The **Access** column shows how many unused resets each person has.
+
+**Reset codes** (on **Plans**, under the promo codes): a shared code with a kind and a number of uses, such as `EXAMWEEK`, full, 50 uses. Each student can enter a code once, under **Limit resets** on their Plans page, until its uses run out. Turn a code off or delete it in the list; resets already given from it stay.
+
+A full reset a parent bought can be refunded under the usual policy while it's unused; the refund takes the reset back. Once used, it can't be refunded.
 
 ### Free trials and parent payments
 
@@ -246,7 +263,7 @@ cd /opt/routing-stack && docker compose logs --tail=50 web | grep "\[ai\]"
 | "… isn't set up yet. Ask your admin to choose its model" | That tier has no **Model ID**. Do [part 3](#3-choose-a-model-for-each-ai-tier). |
 | "The AI couldn't answer just now" | The gateway and every provider failed. The log line shows why: `HTTP 401` is a wrong key, `HTTP 404` or "model not found" is a wrong **Model ID**, and a quota error means the app's NewAPI key has run out. |
 | "The app has reached its limit for this month" | The spend limit in [part 6](#6-set-a-monthly-spend-limit). |
-| "You've used your 5-hour / daily / weekly limit" | That plan's usage limits in [part 5](#plans). The message says when the student can send more. |
+| "You've used your 5-hour / daily / weekly limit" | That plan's usage limits in [part 5](#plans). The message says when the student can send more, or they can use a [limit reset](#limit-resets). |
 
 ## 8. Let students and parents in
 

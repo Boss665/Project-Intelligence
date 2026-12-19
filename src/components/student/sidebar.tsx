@@ -393,6 +393,11 @@ function UsageMeter() {
         );
       })}
       {windows.some((w) => w.boost) && <span className="text-xs text-accent">Your AI boost is adding to these limits</span>}
+      {windows.some((w) => w.window !== "total" && w.used >= w.limit) && (
+        <Link href="/plans#resets" className="text-xs text-accent underline-offset-2 hover:underline">
+          Use a limit reset
+        </Link>
+      )}
     </div>
   );
 }

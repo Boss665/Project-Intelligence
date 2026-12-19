@@ -6,13 +6,15 @@
  * The payer asks; the admin approves (Stripe payments are refunded through
  * Stripe, PayNow transfers by the admin) or declines. A refund takes back
  * the days that payment added, and ends the subscription it belongs to, if
- * any, so it isn't charged again.
+ * any, so it isn't charged again. A full limit reset can be refunded while
+ * it hasn't been used; the refund takes it back.
  */
 import { REFUND_POLICY, sgd } from "@/lib/refunds";
 import type { Plan, RefundOffer } from "@/lib/types";
 import { HttpError, type UserRow } from "./auth";
 import { billing, listPayments, type PaymentRow } from "./billing";
 import { db, getSetting } from "./db";
+import { resetUnused, revokeUnusedReset } from "./resets";
 import { endSubscription, refundStripePayment } from "./stripe";
 
 const HOUR_MS = 3_600_000;
@@ -54,18 +56,21 @@ export function refundCheck(row: Row, now = Date.now()) {
   const limit = allowance(row.plan_id);
   // With no limit to measure against, any use at all counts as over.
   const usedPercent = limit > 0 ? Math.round((used / limit) * 1000) / 10 : used > 0 ? 100 : 0;
+  // A limit reset bought later doesn't stop a plan payment being refunded.
   const newer = db()
-    .prepare("SELECT 1 FROM payments WHERE child_id = ? AND status = 'confirmed' AND id != ? AND COALESCE(decided_at, created_at) > ?")
+    .prepare("SELECT 1 FROM payments WHERE child_id = ? AND status = 'confirmed' AND kind != 'reset' AND id != ? AND COALESCE(decided_at, created_at) > ?")
     .get(row.child_id, row.id, since);
+  const reset = row.kind === "reset";
 
   let reason = "";
   if (row.status !== "confirmed") reason = "Only a payment that went through can be refunded.";
   else if (row.refund_status) reason = "A refund has already been asked for on this payment.";
   else if (now - since > REFUND_POLICY.windowHours * HOUR_MS) reason = `Refunds can only be asked for within ${REFUND_POLICY.windowHours} hours of paying.`;
-  else if (usedPercent > REFUND_POLICY.maxUsagePercent) reason = `More than ${REFUND_POLICY.maxUsagePercent}% of the plan's usage has been used (${usedPercent}%).`;
-  else if (newer) reason = "Only the latest payment for an account can be refunded.";
+  else if (reset && !resetUnused(row.id, now)) reason = "The limit reset has already been used.";
+  else if (!reset && usedPercent > REFUND_POLICY.maxUsagePercent) reason = `More than ${REFUND_POLICY.maxUsagePercent}% of the plan's usage has been used (${usedPercent}%).`;
+  else if (!reset && newer) reason = "Only the latest payment for an account can be refunded.";
   else if (refundCents <= 0) reason = `The payment is no more than the ${sgd(REFUND_POLICY.feeCents)} administrative fee.`;
-  return { eligible: reason === "", reason, paidCents: paid, refundCents, usedPercent };
+  return { eligible: reason === "", reason, paidCents: paid, refundCents, usedPercent: reset ? 0 : usedPercent };
 }
 
 /** The payer's recent payments and refunds, for the Family and Plans pages. */
@@ -123,6 +128,9 @@ export async function decideRefund(admin: UserRow, paymentId: string, action: "r
   if (action === "refund" && (row.method !== "stripe" || (!row.stripe_session && !row.stripe_payment_intent))) {
     throw new HttpError(400, `This was a PayNow transfer. Pay back ${sgd(row.refund_cents)} yourself, then mark it as paid back.`);
   }
+  if (row.kind === "reset" && !resetUnused(row.id, now)) {
+    throw new HttpError(400, "The limit reset was used after the refund was asked for, so it can't be refunded. Decline it instead.");
+  }
   // Claimed first, so two clicks can't refund twice.
   const claimed = db().prepare("UPDATE payments SET refund_status = 'processing' WHERE id = ? AND refund_status = 'requested'").run(row.id);
   if (claimed.changes === 0) throw new HttpError(409, "That refund is already being handled.");
@@ -138,7 +146,11 @@ export async function decideRefund(admin: UserRow, paymentId: string, action: "r
   db()
     .prepare("UPDATE payments SET refund_status = 'refunded', refund_ref = ?, refund_note = ?, refund_decided_at = ? WHERE id = ?")
     .run(refundRef, note, now, row.id);
-  // The refund takes back the days this payment added.
+  // The refund takes back what this payment bought: a reset not yet used, or the days it added.
+  if (row.kind === "reset") {
+    revokeUnusedReset(row.id, now);
+    return;
+  }
   const user = db().prepare("SELECT paid_until FROM users WHERE id = ?").get(row.child_id) as { paid_until: number } | undefined;
   if (user) {
     db().prepare("UPDATE users SET paid_until = ? WHERE id = ?").run(Math.max(now, user.paid_until - billing().paidDays * DAY_MS), row.child_id);

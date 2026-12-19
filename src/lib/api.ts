@@ -59,6 +59,9 @@ import type {
   QuestionUpload,
   ProviderDraft,
   QuestionMix,
+  MyResets,
+  ResetCode,
+  ResetKind,
   SpendSettings,
   Student,
   StudentProfile,
@@ -76,6 +79,7 @@ import type {
 export const keys = {
   me: "me",
   myUsage: "my-usage",
+  myResets: "my-resets",
   myBilling: "my-billing",
   chats: "chats",
   tiers: "tiers",
@@ -90,6 +94,7 @@ export const keys = {
   providers: "admin/providers",
   promptVersions: "admin/prompt-versions",
   promoCodes: "admin/promo-codes",
+  resetCodes: "admin/reset-codes",
   family: "family",
   parents: "admin/parents",
   payments: "admin/payments",
@@ -236,6 +241,8 @@ export type StartedPayment = Payment & { checkoutUrl: string | null };
 export const requestPayment = (childId: string, planId: string, method: PayMethod) =>
   call<StartedPayment>("POST", "/family/payments", { childId, planId, method });
 export const cancelPayment = (id: string) => call<void>("DELETE", `/family/payments/${id}`);
+/** Starts paying for a child's full limit reset; returns the Stripe page to send the parent to. */
+export const buyChildReset = (childId: string) => call<StartedPayment>("POST", "/family/resets", { childId });
 
 /* ---------- chat members: paying for themselves ---------- */
 
@@ -279,6 +286,10 @@ export const saveRegionAndLevel = (input: { region: string; level: string }) =>
 /** Saves the student's name and profile (nickname, course, interests, goals, style). */
 export const saveProfile = (input: { name: string; profile: StudentProfile }) => call<CurrentUser>("PATCH", "/me", input);
 export const getMyUsage = () => get<MyUsage>("/me/usage");
+export const getMyResets = () => get<MyResets>("/me/resets");
+/** Uses one of the student's limit resets now. */
+export const spendReset = (id: string) => call<MyResets>("POST", `/me/resets/${id}/use`, undefined, true);
+export const redeemResetCode = (code: string) => call<MyResets & { message: string }>("POST", "/me/resets/redeem", { code }, true);
 export const getTierSettings = () => get<TierSettings>("/tiers");
 export const getPlans = () => get<Plan[]>("/plans");
 
@@ -562,6 +573,14 @@ export function defaultPromptText(block: PromptBlock) {
 /* ---------- admin: plans and promo codes ---------- */
 
 export const savePlans = (plans: Plan[]) => call<Plan[]>("PUT", "/admin/plans", { plans });
+export const listResetCodes = () => get<ResetCode[]>("/admin/reset-codes");
+export const addResetCode = (input: { code: string; kind: ResetKind; usesAllowed: number; note: string }) =>
+  call<ResetCode>("POST", "/admin/reset-codes", input);
+export const setResetCodeActive = (id: string, active: boolean) => call<void>("PATCH", `/admin/reset-codes/${id}`, { active });
+export const deleteResetCode = (id: string) => call<void>("DELETE", `/admin/reset-codes/${id}`);
+export const giveResets = (studentId: string, kind: ResetKind, count: number) =>
+  call<{ ok: true }>("POST", `/admin/students/${studentId}/resets`, { kind, count });
+
 export const listPromoCodes = () => get<PromoCode[]>("/admin/promo-codes");
 
 export const addPromoCode = (input: Omit<PromoCode, "id" | "used" | "active">) =>

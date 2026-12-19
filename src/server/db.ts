@@ -7,6 +7,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DEFAULT_MULTIPLIERS } from "@/lib/limits";
+import { CONTRIBUTOR_PLAN } from "@/lib/products";
 import { DEFAULT_PROMPTS, PROMPT_BLOCKS } from "@/lib/prompts";
 import type { Plan, SpendSettings, TierId, TierSettings } from "@/lib/types";
 import { hashPassword, newId, verifyPassword } from "./crypto";
@@ -270,6 +271,35 @@ CREATE TABLE IF NOT EXISTS point_ledger (
   created_at INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS points_once ON point_ledger (user_id, reason, ref);
+-- Limit resets (see ./resets.ts): kind 'fiveHour' or 'full'; source 'points', 'payment', 'admin' or 'code'.
+CREATE TABLE IF NOT EXISTS limit_resets (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  source TEXT NOT NULL,
+  ref TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS limit_resets_by_user ON limit_resets (user_id, used_at);
+CREATE TABLE IF NOT EXISTS reset_codes (
+  id TEXT PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  kind TEXT NOT NULL,
+  uses_allowed INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reset_code_uses (
+  code_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  reset_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (code_id, user_id)
+);
 CREATE INDEX IF NOT EXISTS points_by_user ON point_ledger (user_id, created_at);
 CREATE TABLE IF NOT EXISTS inventory (
   user_id TEXT NOT NULL,
@@ -327,10 +357,12 @@ const DEFAULT_TIERS: TierSettings = {
  * src/lib/limits.ts). With Standard at 3x and Pro at 6x, a unit costs about
  * the same on either tier. Per day is 40% of the week and every 5 hours 25%,
  * so a long homework sitting isn't cut short; the weekly limit is what keeps
- * the cost down. On weekday evenings (PEAK_HOURS), usage on Light and
+ * the cost down. Plus has no 5-hour limit. On weekday evenings (PEAK_HOURS), usage on Light and
  * Standard counts 1.5x; Plus has no peak rate.
  */
 const windows = (weekly: number) => ({ fiveHour: weekly / 4, daily: (weekly * 2) / 5, weekly, total: 0 });
+/** Plus (and Contributor) have no 5-hour limit: only the day and the week. */
+const noFiveHour = (weekly: number) => ({ ...windows(weekly), fiveHour: 0 });
 const PEAK = 1.5;
 const STUDY: Plan["products"] = ["study"];
 const BOTH: Plan["products"] = ["study", "chat"];
@@ -343,9 +375,9 @@ export const DEFAULT_PLANS: Plan[] = [
   { id: "trial", name: "Free trial", price: "", limits: { fiveHour: 0, daily: 0, weekly: 0, total: 150_000 }, tiers: ["lite", "standard"], tutoring: false, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 2, products: BOTH },
   { id: "studylite", name: "Light", price: "S$6", limits: windows(500_000), tiers: ["lite"], tutoring: false, practice: false, allPapers: false, peakMultiplier: PEAK, openChats: 3, products: STUDY },
   { id: "standard", name: "Standard", price: "S$11", limits: windows(1_500_000), tiers: ["lite", "standard"], tutoring: true, practice: true, allPapers: true, peakMultiplier: PEAK, openChats: 6, products: BOTH },
-  { id: "plus", name: "Plus", price: "S$22", limits: windows(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
+  { id: "plus", name: "Plus", price: "S$22", limits: noFiveHour(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
   // Not sold: the admin's plan, which the admin can also give testers.
-  { id: "contributor", name: "Contributor", price: "", limits: windows(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
+  { id: "contributor", name: "Contributor", price: "", limits: noFiveHour(4_000_000), tiers: ALL_TIERS, tutoring: true, practice: true, allPapers: true, peakMultiplier: 1, openChats: 10, products: BOTH },
 ];
 
 /** SHA-256 of earlier default prompts, so untouched ones are swapped for the current text. */
@@ -582,6 +614,11 @@ function upgrade(conn: DatabaseSync) {
     );
   }
 
+  // Marking practice answers counts on the weekly limit (and a trial's total) only (Dec 2026).
+  if (!usageColumns.some((c) => c.name === "marking")) {
+    conn.exec("ALTER TABLE usage ADD COLUMN marking INTEGER NOT NULL DEFAULT 0");
+  }
+
   // Give each AI tier a usage multiplier.
   const tiersRow = conn.prepare("SELECT value FROM settings WHERE key = 'tiers'").get() as { value: string } | undefined;
   if (tiersRow) {
@@ -746,6 +783,18 @@ function upgrade(conn: DatabaseSync) {
       conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify(plans));
     }
     conn.prepare("INSERT INTO settings (key, value) VALUES ('pricing_v5', '1')").run();
+  }
+
+  // Plus has no 5-hour limit (Dec 2026), nor Contributor, which matches it.
+  if (!conn.prepare("SELECT 1 FROM settings WHERE key = 'plus_no_5h'").get()) {
+    const row = conn.prepare("SELECT value FROM settings WHERE key = 'plans'").get() as { value: string } | undefined;
+    if (row) {
+      const plans = (JSON.parse(row.value) as Plan[]).map((plan) =>
+        plan.id === "plus" || plan.id === CONTRIBUTOR_PLAN ? { ...plan, limits: { ...plan.limits, fiveHour: 0 } } : plan
+      );
+      conn.prepare("UPDATE settings SET value = ? WHERE key = 'plans'").run(JSON.stringify(plans));
+    }
+    conn.prepare("INSERT INTO settings (key, value) VALUES ('plus_no_5h', '1')").run();
   }
 }
 
