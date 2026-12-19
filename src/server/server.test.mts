@@ -1356,6 +1356,32 @@ test("MCQ answer keys are read as option text, a letter or a number; exact short
   assert.equal(markInCode(q, "")!.marksGot, 0);
 });
 
+test("a written answer that says the same as the key gets the mark in code: the option letter alone, the value alone, or the same number", async () => {
+  const { markInCode, sameAnswer } = await import("./practice");
+  const short = (answer: string) => ({ id: "q", type: "short", text: "Which is the total?", marks: 2, answer }) as Parameters<typeof markInCode>[0];
+  const got = (answer: string, response: string) => markInCode(short(answer), response)?.marksGot ?? null;
+  for (const response of ["A", "a", "(A)", "A.", "100", "A. 100", "a) 100", "(a) 100", "A:100"]) assert.equal(got("A. 100", response), 2, `"${response}" for "A. 100"`);
+  assert.equal(got("(B) 2/3", "b"), 2);
+  assert.equal(got("100", "A. 100"), 2, "a labelled answer whose value is the key");
+  assert.equal(got("1,000", "1000"), 2);
+  assert.equal(got("0.50", "0.5"), 2);
+  assert.equal(got("Kuala Lumpur", "kuala lumpur."), 2);
+  assert.equal(got("100 cm (to the nearest cm)", "100cm"), 2);
+
+  // Not the same: these are left for the AI, never marked wrong or right on a guess.
+  assert.equal(got("A. 100", "B"), null);
+  assert.equal(got("A. 100", "B. 100"), null, "a different letter never matches");
+  assert.equal(got("A. 100", "1000"), null);
+  assert.equal(got("a lot", "a"), null, "an article isn't an option letter");
+  assert.equal(got("5", "A.5"), null, "A.5 is not read as option A with the value 5");
+  assert.equal(sameAnswer("", "A"), false);
+
+  // A typed MCQ answer is read like the key: letter, letter and value, or the value.
+  const mcq = { id: "m", type: "mcq", text: "1/2 + 1/4?", marks: 1, options: ["1/4", "2/4", "3/4", "1"], answer: "C. 3/4" } as Parameters<typeof markInCode>[0];
+  for (const response of ["2", "C", "c. 3/4", "3/4"]) assert.equal(markInCode(mcq, response)!.marksGot, 1, `"${response}"`);
+  assert.equal(markInCode(mcq, "B")!.marksGot, 0);
+});
+
 test("a section's count splits by the difficulty mix and always adds up", async () => {
   const { splitByMix } = await import("./papers");
   assert.deepEqual(splitByMix(10, { easy: 40, medium: 40, hard: 20 }), { 1: 4, 2: 4, 3: 2 });
@@ -2137,6 +2163,54 @@ test("the private question writer writes every question, modelled on the bank, a
   }
 });
 
+test("an admin sends an AI-written question back to the AI with a note, and saves the fix only after seeing it", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.79" });
+  const level = "Primary 5";
+  const admin = newAdminCookie();
+  const wrong = { topic: "Fractions", difficulty: 2, type: "short", text: "What is 1/2 + 1/4?", marks: 1, answer: "2/3" };
+  const writer = await fakeWriter((call) =>
+    call === 1
+      ? { questions: [wrong] }
+      : { question: { ...wrong, topic: "fractions", answer: "3/4", explanation: "Change 1/2 to 2/4, then add." }, changes: "Corrected the answer to 3/4." }
+  );
+  setSetting("question_writer", { url: writer.url, keyEnc: null, keyLast4: null, model: "qwen" });
+  try {
+    assert.equal((await api("POST", "admin/questions/generate", { cookie: admin, json: { subject: "Mathematics", level, topic: "Fractions", count: 1 } })).status, 200);
+    const [ai] = (await (await api("GET", `admin/questions?subject=Mathematics&level=${encodeURIComponent(level)}&status=review`, { cookie: admin })).json()) as Array<{
+      id: string;
+      source: string;
+    }>;
+    assert.equal(ai.source, "ai");
+    const revise = (id: string, feedback: string, cookie = admin) => api("POST", `admin/questions/${id}/revise`, { cookie, json: { feedback } });
+
+    assert.equal((await revise(ai.id, "The answer is wrong", cookieFor(addStudent()))).status, 403);
+    assert.equal((await revise(ai.id, "   ")).status, 400, "a note is needed");
+    const typed = (await (
+      await api("POST", "admin/questions", { cookie: admin, json: { subject: "Mathematics", level, question: { ...wrong, text: "Typed in by the admin" } } })
+    ).json()) as { id: string };
+    assert.equal((await revise(typed.id, "The answer is wrong")).status, 400, "only AI-written questions go back to the AI");
+    assert.equal(writer.requests.length, 1);
+
+    const fixed = (await (await revise(ai.id, "The answer is wrong: it should be 3/4.")).json()) as {
+      question: { topic: string; answer: string; explanation: string };
+      changes: string;
+    };
+    assert.equal(writer.requests.length, 2, "the private writer that wrote it is asked");
+    assert.ok(writer.requests[1].text.includes("it should be 3/4") && writer.requests[1].text.includes("What is 1/2 + 1/4?"), "it sees the question and the note");
+    assert.equal(fixed.question.answer, "3/4");
+    assert.equal(fixed.question.topic, "Fractions", "the bank's topic name is kept");
+    assert.equal(fixed.changes, "Corrected the answer to 3/4.");
+    const answerOf = () => (JSON.parse((db().prepare("SELECT data FROM questions WHERE id = ?").get(ai.id) as { data: string }).data) as { answer: string }).answer;
+    assert.equal(answerOf(), "2/3", "nothing changes until the admin saves the fix");
+
+    assert.equal((await api("PATCH", `admin/questions/${ai.id}`, { cookie: admin, json: fixed.question })).status, 200);
+    assert.equal(answerOf(), "3/4");
+  } finally {
+    setSetting("question_writer", { url: "", keyEnc: null, keyLast4: null, model: "" });
+    writer.close();
+  }
+});
+
 test("students report a question; three reports take it out of drills until the admin fixes or dismisses it", async () => {
   const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.78" });
   const level = "Primary 1";
@@ -2459,4 +2533,249 @@ test("admin changes and sign-ins are logged, and a new address stands out", asyn
   assert.equal(log[0].ip, "192.0.2.1");
   assert.equal(log[0].who, admin.email);
   assert.equal(log.filter((e) => e.action.startsWith("sign-in")).length, 3);
+});
+
+/* ---------- marking on Standard, and limit resets ---------- */
+
+const { usageWindows } = await import("./limits");
+
+/** A student on a paid plan, with `units` of usage just now. */
+function paidStudent(planId: string, units = 0) {
+  const id = addStudent();
+  db().prepare("UPDATE users SET plan_id = ?, paid_until = ? WHERE id = ?").run(planId, Date.now() + 30 * DAY, id);
+  if (units) addUsage(id, units);
+  return id;
+}
+
+function addUsage(userId: string, units: number, marking = 0, at = Date.now() - 60_000) {
+  db()
+    .prepare("INSERT INTO usage (user_id, mode, tier, model, provider, ok, units, marking, created_at) VALUES (?, 'study', 'lite', 'm', 'p', 1, ?, ?, ?)")
+    .run(userId, units, marking, at);
+}
+
+function windowsOf(userId: string) {
+  const user = db().prepare("SELECT plan_id FROM users WHERE id = ?").get(userId) as { plan_id: string };
+  const plan = getSetting<Array<{ id: string }>>("plans").find((p) => p.id === user.plan_id)!;
+  return Object.fromEntries(usageWindows(userId, plan as never).map((w) => [w.window, w]));
+}
+
+test("Plus has no 5-hour limit", () => {
+  const plans = getSetting<Array<{ id: string; limits: { fiveHour: number; daily: number } }>>("plans");
+  assert.equal(plans.find((p) => p.id === "plus")!.limits.fiveHour, 0);
+  assert.ok(plans.find((p) => p.id === "plus")!.limits.daily > 0);
+  assert.ok(plans.find((p) => p.id === "standard")!.limits.fiveHour > 0);
+});
+
+test("marking runs on Standard whatever the plan, and only the weekly limit holds it back", async () => {
+  const gateway = await fakeGateway();
+  try {
+    // Light (Lite AI only), with the 5-hour and daily limits used up (125k and 200k of a 500k week).
+    const id = paidStudent("studylite", 210_000);
+    const user = db().prepare("SELECT * FROM users WHERE id = ?").get(id) as never;
+    const ask = { mode: "study" as const, messages: [{ role: "user" as const, text: "Hi" }] };
+    await assert.rejects(generate(user, ask), /5-hour limit|daily limit/);
+
+    assert.equal(await generate(user, { ...ask, mode: "worksheets", marking: true }), "Hello!");
+    const row = db().prepare("SELECT tier, marking, units FROM usage WHERE user_id = ? ORDER BY id DESC LIMIT 1").get(id) as { tier: string; marking: number; units: number };
+    assert.equal(row.tier, "standard", "marked on Standard, though Light doesn't include it");
+    assert.equal(row.marking, 1);
+    const w = windowsOf(id);
+    assert.equal(w.fiveHour.used, 210_000, "marking isn't counted on the 5-hour limit");
+    assert.equal(w.daily.used, 210_000, "nor on the daily one");
+    assert.equal(w.weekly.used, 210_000 + row.units, "but it is on the week");
+
+    // With the week used up, marking waits too.
+    addUsage(id, 300_000, 1);
+    await assert.rejects(generate(user, { ...ask, mode: "worksheets", marking: true }), /weekly limit/);
+  } finally {
+    gateway.close();
+  }
+});
+
+test("limit resets: an admin gives them, the student uses one, and they run out after 7 days", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.81" });
+  const admin = newAdminCookie();
+  // Standard: 375k every 5 hours, 600k a day, 1.5M a week.
+  const id = paidStudent("standard", 400_000);
+  const cookie = cookieFor(id);
+  const mine = async () => (await (await api("GET", "me/resets", { cookie })).json()) as { resets: Array<{ id: string; kind: string; source: string; expiresAt: number }>; usable: Record<string, boolean> };
+  assert.deepEqual((await mine()).resets, []);
+
+  assert.equal((await api("POST", `admin/students/${id}/resets`, { cookie: admin, json: { kind: "fiveHour", count: 2 } })).status, 200);
+  assert.equal((await api("POST", `admin/students/${id}/resets`, { cookie, json: { kind: "full" } })).status, 403, "students can't give themselves resets");
+  const given = await mine();
+  assert.equal(given.resets.length, 2);
+  assert.equal(given.resets[0].source, "admin");
+  assert.ok(Math.abs(given.resets[0].expiresAt - (Date.now() + 7 * DAY)) < 60_000, "a reset lasts 7 days");
+  assert.equal(given.usable.fiveHour, true);
+  const students = (await (await api("GET", "admin/students", { cookie: admin })).json()) as Array<{ id: string; resets: Record<string, number> }>;
+  assert.deepEqual(students.find((s) => s.id === id)!.resets, { fiveHour: 2, full: 0 });
+
+  assert.equal((await api("POST", `me/resets/${given.resets[0].id}/use`, { cookie })).status, 200);
+  assert.equal(windowsOf(id).fiveHour.used, 0, "the 5-hour window is clear");
+  assert.equal(windowsOf(id).daily.used, 400_000, "the day still counts");
+  assert.equal((await api("POST", `me/resets/${given.resets[0].id}/use`, { cookie })).status, 400, "used once");
+  const second = given.resets[1].id;
+  assert.match(((await (await api("POST", `me/resets/${second}/use`, { cookie })).json()) as { error: string }).error, /haven't used any/, "nothing to clear yet");
+  assert.equal((await api("POST", `me/resets/${second}/use`, { cookie: cookieFor(paidStudent("standard", 1000)) })).status, 404, "only your own");
+
+  // A 5-hour reset can't help once the day is used up; a full one clears it all.
+  addUsage(id, 300_000, 0, Date.now() + 1);
+  assert.match(((await (await api("POST", `me/resets/${second}/use`, { cookie })).json()) as { error: string }).error, /daily limit is used up/);
+  await api("POST", `admin/students/${id}/resets`, { cookie: admin, json: { kind: "full" } });
+  const full = (await mine()).resets.find((r) => r.kind === "full")!;
+  assert.equal((await api("POST", `me/resets/${full.id}/use`, { cookie })).status, 200);
+  const after = windowsOf(id);
+  assert.deepEqual([after.fiveHour.used, after.daily.used, after.weekly.used], [0, 0, 0]);
+
+  // Unused after 7 days: gone.
+  db().prepare("UPDATE limit_resets SET expires_at = ? WHERE id = ?").run(Date.now() - 1, second);
+  assert.equal((await mine()).resets.length, 0);
+  assert.equal((await api("POST", `me/resets/${second}/use`, { cookie })).status, 400);
+
+  // A trial's total is never reset.
+  const trial = addTrialStudent();
+  addUsage(trial, 1000);
+  await api("POST", `admin/students/${trial}/resets`, { cookie: admin, json: { kind: "full" } });
+  const trialReset = ((await (await api("GET", "me/resets", { cookie: cookieFor(trial) })).json()) as { resets: Array<{ id: string }> }).resets[0];
+  assert.match(((await (await api("POST", `me/resets/${trialReset.id}/use`, { cookie: cookieFor(trial) })).json()) as { error: string }).error, /free trial/);
+});
+
+test("a 5-hour reset bought with points, but not on a plan with no 5-hour limit", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.82" });
+  const id = paidStudent("standard");
+  givePoints(id, 350);
+  assert.equal((await api("POST", "shop/reset-5h/buy", { cookie: cookieFor(id) })).status, 200);
+  const resets = ((await (await api("GET", "me/resets", { cookie: cookieFor(id) })).json()) as { resets: Array<{ kind: string; source: string }> }).resets;
+  assert.deepEqual(resets.map((r) => [r.kind, r.source]), [["fiveHour", "points"]]);
+  assert.equal((db().prepare("SELECT SUM(delta) AS b FROM point_ledger WHERE user_id = ?").get(id) as { b: number }).b, 50);
+
+  const plus = paidStudent("plus");
+  givePoints(plus, 350);
+  const shop = (await (await api("GET", "shop", { cookie: cookieFor(plus) })).json()) as { fiveHourResettable: boolean };
+  assert.equal(shop.fiveHourResettable, false);
+  assert.equal((await api("POST", "shop/reset-5h/buy", { cookie: cookieFor(plus) })).status, 400);
+});
+
+test("a shared reset code: once per student, until its uses run out", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.83" });
+  const admin = newAdminCookie();
+  const made = await api("POST", "admin/reset-codes", { cookie: admin, json: { code: "examweek", kind: "full", usesAllowed: 2, note: "Exams" } });
+  assert.equal(made.status, 200);
+  const code = (await made.json()) as { id: string; code: string };
+  assert.equal(code.code, "EXAMWEEK");
+  assert.equal((await api("POST", "admin/reset-codes", { cookie: admin, json: { code: "EXAMWEEK", kind: "full", usesAllowed: 1 } })).status, 409);
+
+  const redeem = (userId: string, entered = "ExamWeek") => api("POST", "me/resets/redeem", { cookie: cookieFor(userId), json: { code: entered } });
+  const [a, b, c] = [paidStudent("standard"), paidStudent("standard"), paidStudent("standard")];
+  assert.equal((await redeem(a)).status, 200);
+  assert.match(((await (await redeem(a)).json()) as { error: string }).error, /already used/);
+  assert.equal((await redeem(b)).status, 200);
+  assert.match(((await (await redeem(c)).json()) as { error: string }).error, /no uses left/);
+  assert.equal((await redeem(c, "NOPE1234")).status, 404);
+  const codes = (await (await api("GET", "admin/reset-codes", { cookie: admin })).json()) as Array<{ used: number }>;
+  assert.equal(codes[0].used, 2);
+  const got = ((await (await api("GET", "me/resets", { cookie: cookieFor(a) })).json()) as { resets: Array<{ kind: string; source: string }> }).resets;
+  assert.deepEqual(got.map((r) => [r.kind, r.source]), [["full", "code"]]);
+
+  await api("PATCH", `admin/reset-codes/${code.id}`, { cookie: admin, json: { active: false } });
+  assert.match(((await (await redeem(c)).json()) as { error: string }).error, /switched off/);
+});
+
+test("a parent buys a full reset through Stripe; it adds no days, and can be refunded while unused", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.84" });
+  const stripe = await fakeStripe("reset");
+  try {
+    const parent = newId("u");
+    db().prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Pat', ?, 'x', 'parent', 'active', ?)").run(parent, `${parent}@test.sg`, Date.now());
+    const child = paidStudent("standard", 400_000);
+    db().prepare("UPDATE users SET parent_id = ? WHERE id = ?").run(parent, child);
+    const cookie = cookieFor(parent);
+    const until = (db().prepare("SELECT paid_until FROM users WHERE id = ?").get(child) as { paid_until: number }).paid_until;
+
+    const res = await api("POST", "family/resets", { cookie, json: { childId: child } });
+    assert.equal(res.status, 200);
+    const started = (await res.json()) as { id: string; checkoutUrl: string; planName: string };
+    assert.match(started.checkoutUrl, /^https:\/\/checkout\.test\//);
+    assert.equal(started.planName, "Full limit reset");
+    const form = stripe.opened.at(-1)!;
+    assert.equal(form.get("line_items[0][price_data][unit_amount]"), "400", "the default S$4");
+    assert.match(form.get("line_items[0][price_data][product_data][name]") ?? "", /Full limit reset/);
+    assert.equal((await api("POST", "family/resets", { cookie: cookieFor(addTrialStudent()), json: { childId: child } })).status, 403, "parents only");
+
+    const session = [...stripe.sessions.values()].find((s) => s.client_reference_id === started.id)!;
+    Object.assign(session, { status: "complete", payment_status: "paid" });
+    assert.equal(((await (await api("POST", `payments/${started.id}/check`, { cookie })).json()) as { status: string }).status, "confirmed");
+    const family = (await (await api("GET", "family", { cookie })).json()) as { children: Array<{ fullResets: number; resettable: boolean }> };
+    assert.equal(family.children[0].fullResets, 1);
+    assert.equal(family.children[0].resettable, true);
+    assert.equal((db().prepare("SELECT paid_until FROM users WHERE id = ?").get(child) as { paid_until: number }).paid_until, until, "no days added");
+
+    // Unused: refundable, less the fee, and the refund takes the reset back.
+    const offers = ((await (await api("GET", "family", { cookie })).json()) as { refunds: Array<{ payment: { id: string }; eligible: boolean; amount: string }> }).refunds;
+    const offer = offers.find((o) => o.payment.id === started.id)!;
+    assert.equal(offer.eligible, true);
+    assert.equal(offer.amount, "S$2");
+    assert.equal((await api("POST", `payments/${started.id}/refund`, { cookie })).status, 200);
+    assert.equal((await api("POST", `admin/payments/${started.id}/refund`, { cookie: newAdminCookie(), json: { action: "refund" } })).status, 200);
+    assert.equal(((await (await api("GET", "me/resets", { cookie: cookieFor(child) })).json()) as { resets: unknown[] }).resets.length, 0);
+
+    // Used: not refundable.
+    const again = (await (await api("POST", "family/resets", { cookie, json: { childId: child } })).json()) as { id: string };
+    Object.assign([...stripe.sessions.values()].find((s) => s.client_reference_id === again.id)!, { status: "complete", payment_status: "paid" });
+    await api("POST", `payments/${again.id}/check`, { cookie });
+    const reset = ((await (await api("GET", "me/resets", { cookie: cookieFor(child) })).json()) as { resets: Array<{ id: string }> }).resets[0];
+    assert.equal((await api("POST", `me/resets/${reset.id}/use`, { cookie: cookieFor(child) })).status, 200);
+    const refused = await api("POST", `payments/${again.id}/refund`, { cookie });
+    assert.equal(refused.status, 400);
+    assert.match(((await refused.json()) as { error: string }).error, /already been used/);
+  } finally {
+    stripe.close();
+  }
+});
+
+test("admins have unlimited points and game time, to playtest", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.85" });
+  const admin = newAdminCookie();
+  const points = (await (await api("GET", "points", { cookie: admin })).json()) as { unlimited: boolean };
+  assert.equal(points.unlimited, true);
+  // Bought with no points earned, and nothing taken off.
+  assert.equal((await api("POST", "shop/title-scholar/buy", { cookie: admin })).status, 200);
+  const shop = (await (await api("GET", "shop", { cookie: admin })).json()) as { unlimited: boolean; items: Array<{ id: string; owned: boolean }> };
+  assert.equal(shop.unlimited, true);
+  assert.equal(shop.items.find((i) => i.id === "title-scholar")!.owned, true);
+  // Revision rounds are free.
+  assert.equal((await api("POST", "games/number-sprint/start", { cookie: admin })).status, 200);
+  assert.equal(((await (await api("GET", "games", { cookie: admin })).json()) as { unlimited: boolean }).unlimited, true);
+
+  // No daily limit on the relax games, even with the day's time used.
+  const relax = (await (await api("GET", "relax", { cookie: admin })).json()) as { unlimited: boolean; leftSeconds: number };
+  assert.equal(relax.unlimited, true);
+  const adminId = (db().prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at DESC LIMIT 1").get() as { id: string }).id;
+  db().prepare("INSERT INTO relax_plays (id, user_id, game, started_at, last_seen, used_ms) VALUES (?, ?, 'comet', ?, ?, ?)").run(newId("rx"), adminId, Date.now(), Date.now(), 10 * HOUR);
+  assert.equal((await api("POST", "relax/comet/start", { cookie: admin })).status, 200);
+
+  // Students still pay.
+  assert.equal((await api("POST", "shop/title-scholar/buy", { cookie: cookieFor(addStudent()) })).status, 400);
+});
+
+test("bank questions get a short number ID, and the bank can be searched by it or by words", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.86" });
+  const admin = newAdminCookie();
+  const add = async (subject: string, text: string) =>
+    (await (await api("POST", "admin/questions", { cookie: admin, json: { subject, level: "Primary 3", question: { topic: "Shapes", difficulty: 1, type: "short", text, marks: 1, answer: "4" } } })).json()) as { id: string; number: number };
+  const first = await add("Mathematics", "How many sides does a square have?");
+  const second = await add("Science", "Name a 100% solid_shape.");
+  assert.ok(first.number > 0);
+  assert.equal(second.number, first.number + 1, "numbered in order");
+
+  const find = async (search: string) =>
+    ((await (await api("GET", `admin/questions?search=${encodeURIComponent(search)}`, { cookie: admin })).json()) as Array<{ id: string }>).map((q) => q.id);
+  for (const typed of [`Q-${second.number}`, `q${second.number}`, `#${second.number}`, String(second.number)]) {
+    assert.deepEqual(await find(typed), [second.id], `found by ${typed}, across subjects`);
+  }
+  assert.deepEqual(await find(first.id), [first.id], "by its full id");
+  assert.ok((await find("sides does a SQUARE")).includes(first.id), "by words, any case");
+  assert.deepEqual(await find("100% solid_"), [second.id], "% and _ are matched as typed");
+  assert.equal((await api("GET", "admin/questions?search=Q-1", { cookie: cookieFor(addStudent()) })).status, 403);
 });

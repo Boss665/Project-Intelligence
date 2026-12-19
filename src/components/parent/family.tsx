@@ -26,7 +26,7 @@ import { Field, Input, Segmented } from "@/components/ui/form";
 import { LevelPicker } from "@/components/ui/level-picker";
 import { Dialog } from "@/components/ui/overlay";
 import { accessLabel, accessTone, formatDay } from "@/lib/access";
-import { addChild, cancelPayment, getFamily, getMe, getPlans, go, keys, linkChild, requestPayment, signOut, type PayMethod } from "@/lib/api";
+import { addChild, buyChildReset, cancelPayment, getFamily, getMe, getPlans, go, keys, linkChild, requestPayment, signOut, type PayMethod } from "@/lib/api";
 import { PaymentReturnNote, PaymentsClosedNote } from "@/components/student/plans";
 import { paymentsOpen } from "@/lib/config";
 import { planIncludes } from "@/lib/products";
@@ -102,6 +102,7 @@ export function FamilyScreen() {
           plans={plans ?? []}
           onChoosePlan={() => setPaying({ child })}
           onShowPayment={(payment) => setPaying({ child, payment })}
+          resetPrice={data?.online ? (data.billing.resetPrice ?? "") : ""}
         />
       ))}
 
@@ -141,14 +142,28 @@ function ChildCard({
   plans,
   onChoosePlan,
   onShowPayment,
+  resetPrice,
 }: {
   child: FamilyChild;
   plans: Plan[];
   onChoosePlan: () => void;
   onShowPayment: (payment: Payment) => void;
+  /** The price of a full reset when they're on sale online; "" otherwise. */
+  resetPrice: string;
 }) {
   const { mutate } = useSWRConfig();
   const [busy, setBusy] = useState(false);
+  const [buyingReset, setBuyingReset] = useState(false);
+
+  async function buyReset() {
+    setBuyingReset(true);
+    try {
+      const started = await buyChildReset(child.id);
+      if (started.checkoutUrl) window.location.assign(started.checkoutUrl);
+    } catch {
+      setBuyingReset(false); // ErrorToast shows the reason
+    }
+  }
   const plan = plans.find((p) => p.id === child.planId);
   const waiting = child.waitingPayment;
   const ended = child.access.kind === "ended";
@@ -205,6 +220,20 @@ function ChildCard({
                 </div>
               );
             })}
+        </div>
+      )}
+
+      {child.status === "active" && child.resettable && (resetPrice && paymentsOpen() ? true : child.fullResets > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+          <p className="max-w-[60ch] text-[14px] text-muted">
+            A full reset clears {child.name}&apos;s 5-hour, daily and weekly limits when they use it, within 7 days of getting it.
+            {child.fullResets > 0 && <span className="text-ink"> They have {child.fullResets} unused.</span>}
+          </p>
+          {resetPrice && paymentsOpen() && (
+            <Button onClick={() => void buyReset()} disabled={buyingReset}>
+              {buyingReset ? "Opening…" : `Buy a full reset · ${resetPrice}`}
+            </Button>
+          )}
         </div>
       )}
 

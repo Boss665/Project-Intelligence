@@ -30,6 +30,7 @@ export const DEFAULT_BILLING: BillingSettings = {
   payNowNumber: "",
   note: "We confirm payments within one working day.",
   manualPayNow: true,
+  resetPrice: "S$4",
 };
 
 export function billing(): BillingSettings {
@@ -150,7 +151,7 @@ export interface PaymentRow {
   refund_note: string;
   refund_requested_at: number | null;
   refund_decided_at: number | null;
-  /** "once" or "subscription". */
+  /** "once", "subscription", or "reset" (a full limit reset, which adds no days). */
   kind: string;
   stripe_subscription: string;
   stripe_invoice: string;
@@ -187,7 +188,7 @@ function toPayment(row: JoinedPayment): Payment {
     parentName: row.parent_id === row.child_id ? "themselves" : (row.parent_name ?? "Removed parent"),
     parentEmail: row.parent_email ?? "",
     planId: row.plan_id,
-    planName: plan?.name ?? RETIRED_PLANS[row.plan_id] ?? row.plan_id,
+    planName: row.kind === "reset" ? "Full limit reset" : (plan?.name ?? RETIRED_PLANS[row.plan_id] ?? row.plan_id),
     amount: row.amount,
     status: row.status,
     method: row.method === "stripe" ? "stripe" : "paynow",

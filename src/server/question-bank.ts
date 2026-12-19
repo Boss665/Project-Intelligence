@@ -37,6 +37,7 @@ type PageImage = { type: string; bytes: Uint8Array };
 
 interface QuestionRow {
   id: string;
+  number: number | null;
   subject: string;
   level: string;
   topic: string;
@@ -113,6 +114,7 @@ function toQuestion(row: QuestionRow): BankQuestion {
   const data = JSON.parse(row.data) as Omit<QuestionDraft, "topic" | "difficulty" | "type">;
   return {
     id: row.id,
+    number: row.number ?? 0,
     subject: row.subject,
     level: row.level,
     topic: row.topic,
@@ -154,7 +156,7 @@ export function insertQuestions(
 ) {
   const conn = db();
   const insert = conn.prepare(
-    "INSERT INTO questions (id, subject, level, topic, difficulty, type, data, source, upload_id, status, created_at, updated_at, template_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO questions (id, number, subject, level, topic, difficulty, type, data, source, upload_id, status, created_at, updated_at, template_id) VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM questions), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const now = Date.now();
   const ids: string[] = [];
@@ -576,6 +578,56 @@ export async function generateForReview(user: UserRow, want: { subject: string; 
   return { added: written.length, modelledOn };
 }
 
+/**
+ * An admin's feedback on an AI-written question, sent back to the AI that
+ * writes the bank's questions (the private writer when it's set up, as when
+ * the question was written) for a corrected version. Nothing is saved here:
+ * the admin compares the fix with the original and saves it with editQuestion.
+ */
+export async function reviseWithAI(user: UserRow, id: string, feedback: string): Promise<{ question: QuestionDraft; changes: string }> {
+  const current = getQuestion(id);
+  if (!current) throw new HttpError(404, "Question not found.");
+  if (current.source !== "ai") throw new HttpError(400, "Only questions the AI wrote can be sent back to it. Edit this one yourself.");
+  const note = feedback.trim().slice(0, 1000);
+  if (!note) throw new HttpError(400, "Say what's wrong with the question first.");
+  const original = {
+    topic: current.topic,
+    difficulty: current.difficulty,
+    type: current.type,
+    text: current.text,
+    ...(current.options ? { options: current.options } : {}),
+    ...(current.parts ? { parts: current.parts } : {}),
+    marks: current.marks,
+    answer: current.answer,
+    explanation: current.explanation,
+  };
+  const reply = await (privateWriter() ? generatePrivately : generate)(user, {
+    mode: "worksheets",
+    subject: current.subject,
+    level: current.level,
+    maxReplyTokens: READ_REPLY_TOKENS,
+    instructions:
+      "OUTPUT FORMAT\nThe message has a practice question you wrote for the school's question bank, and a teacher's note on what's wrong with it. " +
+      "Rewrite the question so the note is fully dealt with. Keep everything the note doesn't ask you to change: the topic, difficulty, type, style and wording, " +
+      "unless the fix needs it. Work out the answer step by step before you write it, and check it against the question: the numbers, units and option must match exactly. " +
+      "Only use information the question gives.\n" +
+      "Question types: mcq = four options, exactly one correct; short = a one-line answer; structured = working or several parts; open = answered in sentences.\n" +
+      'Reply with only JSON, no other text: {"question": {"topic": "...", "difficulty": 2, "type": "mcq", "text": "...", "options": ["mcq only"], "parts": ["structured only"], ' +
+      '"marks": 2, "answer": "the correct answer with its unit; for mcq the correct option text; for written answers the marking points", ' +
+      '"explanation": "one or two lines on how to get the answer"}, "changes": "one or two plain sentences for the teacher on what you changed"}. ' +
+      "Don't number the options or parts. Describe any diagram in words inside the question.",
+    messages: [{ role: "user", text: `Subject: ${current.subject}\nLevel: ${current.level}\n\nThe question:\n${JSON.stringify(original)}\n\nThe teacher's note:\n${note}` }],
+  });
+  const parsed = parseJsonReply<{ question?: unknown; changes?: unknown }>(reply);
+  const draft = cleanDraft(parsed.question, current.topic);
+  if (typeof draft === "string") throw new HttpError(502, "The AI's fix couldn't be read. Please try again.");
+  return {
+    // Keep the topic name the bank already uses, so mastery keeps grouping it.
+    question: { ...draft, topic: draft.topic.toLowerCase() === current.topic.toLowerCase() ? current.topic : draft.topic },
+    changes: str(parsed.changes, 600),
+  };
+}
+
 /** Live questions matching a filter, least used first, then in random order. */
 export function liveCandidates(filter: { subject: string; level: string; topics?: string[]; difficulty?: Difficulty; type?: QuestionType | "any" }) {
   const where = ["subject = ?", "level = ?", "status = 'live'"];
@@ -609,6 +661,14 @@ export interface QuestionFilter {
   difficulty?: Difficulty;
   status?: BankStatus;
   uploadId?: string;
+  /** A question's ID (Q-1042, 1042 or its full id), or words in it, its answer or its topic. */
+  search?: string;
+}
+
+/** The number in a question ID typed as "Q-1042", "q1042", "#1042" or "1042"; null if it isn't one. */
+export function questionNumber(text: string) {
+  const match = text.trim().match(/^(?:q\s*-?\s*|#)?(\d{1,9})$/i);
+  return match ? Number(match[1]) : null;
 }
 
 /** Bank questions matching every filter given, newest first. */
@@ -626,6 +686,19 @@ export function listQuestions(filter: QuestionFilter = {}, limit = 500): BankQue
   add("difficulty", filter.difficulty);
   add("status", filter.status);
   add("upload_id", filter.uploadId);
+  const search = filter.search?.trim().slice(0, 200);
+  if (search) {
+    const number = questionNumber(search);
+    if (number !== null) {
+      where.push("number = ?");
+      args.push(number);
+    } else {
+      // The full id, or the words anywhere in the question's text, options, answer or topic.
+      const like = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      where.push("(id = ? OR data LIKE ? ESCAPE '\\' OR topic LIKE ? ESCAPE '\\')");
+      args.push(search, like, like);
+    }
+  }
   const sql = `SELECT * FROM questions ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id LIMIT ?`;
   return (db().prepare(sql).all(...args, limit) as unknown as QuestionRow[]).map(toQuestion);
 }

@@ -10,11 +10,14 @@ export function Dialog({
   open,
   onClose,
   title,
+  wide = false,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
+  /** Room for two things side by side, such as a before and after. */
+  wide?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -35,7 +38,7 @@ export function Dialog({
       onClick={(event) => {
         if (event.target === ref.current) onClose();
       }}
-      className="m-auto w-[min(440px,calc(100vw-32px))] rounded-2xl border border-line-strong/50 bg-panel p-0 text-ink shadow-[0_24px_64px_oklch(0_0_0/0.6)]"
+      className={`m-auto ${wide ? "w-[min(820px,calc(100vw-32px))]" : "w-[min(440px,calc(100vw-32px))]"} rounded-2xl border border-line-strong/50 bg-panel p-0 text-ink shadow-[0_24px_64px_oklch(0_0_0/0.6)]`}
     >
       <div className="flex flex-col gap-4 p-5">
         <div className="flex items-center justify-between gap-3">

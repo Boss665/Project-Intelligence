@@ -25,8 +25,8 @@ function BackLink({ href, label }: { href: string; label: string }) {
 
 export function GamesScreen() {
   const { data, error, isLoading } = useSWR(keys.games, getGames);
-  // The server only sends a pass that hasn't run out.
-  const pass = Boolean(data?.passUntil);
+  // The server only sends a pass that hasn't run out. Admins play free, to playtest.
+  const pass = Boolean(data?.passUntil) || Boolean(data?.unlimited);
   return (
     <Page>
       <BackLink href="/practice" label="Practice" />
@@ -42,8 +42,9 @@ export function GamesScreen() {
       {data && (
         <>
           <p className="text-[14px] text-muted">
-            {pass ? "Your game pass is on: every round is free." : `A round costs ${data.playCost} points, or get a game pass in the shop.`} Games can earn up
-            to {data.dailyCap} points a day ({data.earnedToday} so far today). You have {data.balance} points.
+            {data.unlimited
+              ? "As an admin, every round is free and your points are unlimited, so you can playtest."
+              : `${pass ? "Your game pass is on: every round is free." : `A round costs ${data.playCost} points, or get a game pass in the shop.`} Games can earn up to ${data.dailyCap} points a day (${data.earnedToday} so far today). You have ${data.balance} points.`}
           </p>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3">
             {data.games.map((g) => (
@@ -118,8 +119,8 @@ export function GamePlayScreen() {
     void mutate(keys.points);
   }
 
-  // The server only sends a pass that hasn't run out.
-  const pass = Boolean(data?.passUntil);
+  // The server only sends a pass that hasn't run out. Admins play free, to playtest.
+  const pass = Boolean(data?.passUntil) || Boolean(data?.unlimited);
   return (
     <Page>
       <BackLink href="/practice/games" label="Games" />
@@ -133,7 +134,9 @@ export function GamePlayScreen() {
             <Button variant="primary" disabled={busy} onClick={() => void start()}>
               {busy ? "Getting ready…" : result ? "Play again" : "Start"}
             </Button>
-            <span className="text-[13px] text-muted">{pass ? "Free with your game pass" : `Costs ${data?.playCost} points · you have ${data?.balance}`}</span>
+            <span className="text-[13px] text-muted">
+              {data?.unlimited ? "Free for admins" : pass ? "Free with your game pass" : `Costs ${data?.playCost} points · you have ${data?.balance}`}
+            </span>
           </div>
         </Card>
       )}

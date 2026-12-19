@@ -22,6 +22,7 @@ import { HttpError } from "./auth";
 import { addPaidDays, billing, newReference, type PaymentRow } from "./billing";
 import { newId } from "./crypto";
 import { db, getSetting } from "./db";
+import { grantReset } from "./resets";
 import { sgd } from "@/lib/refunds";
 
 /**
@@ -105,7 +106,9 @@ export async function openCheckout(
   cents: number,
   returnTo: string,
   email: string,
-  subscription?: { fullCents: number; discountPercent: number }
+  subscription?: { fullCents: number; discountPercent: number },
+  /** What a one-off payment is for, if not the plan's days (a limit reset). */
+  itemName?: string
 ) {
   if (cents < MIN_CENTS) throw new HttpError(400, "That amount is too small to pay online. Use the PayNow transfer instead.");
   const join = returnTo.includes("?") ? "&" : "?";
@@ -155,8 +158,8 @@ export async function openCheckout(
       "payment_method_types[0]": "paynow",
       "payment_method_types[1]": "card",
       "line_items[0][price_data][unit_amount]": String(cents),
-      "line_items[0][price_data][product_data][name]": `${plan.name}, ${days} days`,
-      "payment_intent_data[description]": `${plan.name} (${payment.reference})`,
+      "line_items[0][price_data][product_data][name]": itemName ?? `${plan.name}, ${days} days`,
+      "payment_intent_data[description]": `${itemName ?? plan.name} (${payment.reference})`,
     };
   }
   const session = await stripe<CheckoutSession>("POST", "/checkout/sessions", params);
@@ -197,7 +200,10 @@ export function fulfil(session: CheckoutSession): string {
     const claimed = conn
       .prepare("UPDATE payments SET status = 'confirmed', decided_at = ?, decided_by = 'Stripe' WHERE id = ? AND status IN ('waiting', 'cancelled')")
       .run(Date.now(), row.id);
-    if (claimed.changes > 0) {
+    if (claimed.changes > 0 && row.kind === "reset") {
+      // A limit reset adds no days: the child gets a full reset to use within 7 days.
+      grantReset(row.child_id, "full", "payment", row.id);
+    } else if (claimed.changes > 0) {
       addPaidDays(row.child_id, billing().paidDays, row.plan_id);
       if (session.subscription) startSubscription(row, session);
       if (row.promo_code_id) {

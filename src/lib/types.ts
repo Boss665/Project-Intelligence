@@ -218,6 +218,10 @@ export interface FamilyChild {
   windows: UsageWindow[];
   /** A payment the parent has marked as paid that an admin hasn't confirmed yet. */
   waitingPayment: Payment | null;
+  /** Unused full resets the child has, and whether one would clear anything now. */
+  fullResets: number;
+  /** Whether the child's plan has limits a full reset clears (not a trial's total). */
+  resettable: boolean;
 }
 
 /** How parents pay and how long trials are, set on the admin Payments screen. */
@@ -236,6 +240,8 @@ export interface BillingSettings {
   note: string;
   /** Whether the manual PayNow transfer (confirmed by an admin) is offered. Online payment is on whenever Stripe is set up. */
   manualPayNow: boolean;
+  /** The price of a full limit reset, which parents buy online; "" to not sell them. */
+  resetPrice: string;
 }
 
 export interface FamilyOverview {
@@ -288,6 +294,37 @@ export interface UsageWindow {
 
 export interface MyUsage {
   windows: UsageWindow[];
+}
+
+/** A limit reset: "fiveHour" clears the 5-hour limit; "full" clears the 5-hour, daily and weekly limits. Never a trial's total. */
+export type ResetKind = "fiveHour" | "full";
+export type ResetSource = "points" | "payment" | "admin" | "code";
+
+export interface LimitReset {
+  id: string;
+  kind: ResetKind;
+  source: ResetSource;
+  gotAt: number;
+  /** Seven days after it was got; an unused reset is gone after this. */
+  expiresAt: number;
+}
+
+export interface MyResets {
+  resets: LimitReset[];
+  /** Which kinds would clear something now (the plan has that limit and some of it is used). */
+  usable: Record<ResetKind, boolean>;
+}
+
+/** A shared code an admin makes: each student can use it once, until its uses run out. */
+export interface ResetCode {
+  id: string;
+  code: string;
+  kind: ResetKind;
+  usesAllowed: number;
+  used: number;
+  note: string;
+  active: boolean;
+  createdOn: string;
 }
 
 export interface Card {
@@ -417,6 +454,8 @@ export interface WriterSettings {
 
 export interface BankQuestion extends WorksheetQuestion {
   id: string;
+  /** A short number to find it by, shown as Q-1042 (see questionCode). */
+  number: number;
   subject: string;
   level: string;
   topic: string;
@@ -588,6 +627,8 @@ export interface Cosmetics {
 
 export interface PointsSummary {
   balance: number;
+  /** Admins: unlimited points, to playtest the shop and games. */
+  unlimited?: boolean;
   earnedToday: number;
   dailyCap: number;
   streak: Streak;
@@ -607,6 +648,10 @@ export interface ShopState {
   items: ShopEntry[];
   /** False on plans whose limits a boost can't raise (a trial's total). */
   aiBoostable?: boolean;
+  /** Admins: unlimited points, to playtest the shop. */
+  unlimited?: boolean;
+  /** False on plans with no 5-hour limit (Plus, a trial), where a 5-hour reset clears nothing. */
+  fiveHourResettable?: boolean;
 }
 
 export type GameId = "recall-rush" | "match-up" | "number-sprint";
@@ -657,6 +702,8 @@ export interface GamesState {
   passUntil: number | null;
   earnedToday: number;
   dailyCap: number;
+  /** Admins: every round free and unlimited points, to playtest. */
+  unlimited?: boolean;
 }
 
 export type RelaxGameId = "star-catcher" | "star-pairs" | "comet";
@@ -665,6 +712,8 @@ export type RelaxGameId = "star-catcher" | "star-pairs" | "comet";
 export interface RelaxTime {
   limitSeconds: number;
   leftSeconds: number;
+  /** Admins: no daily time limit, to playtest. */
+  unlimited?: boolean;
 }
 
 export interface RelaxState extends RelaxTime {
@@ -796,6 +845,8 @@ export interface Student {
   parentEmail: string;
   /** Whether they sign in with a code from an authenticator app too. */
   twoFactor: boolean;
+  /** Unused limit resets they have, by kind. */
+  resets: Record<ResetKind, number>;
 }
 
 export interface ParentAccount {

@@ -393,6 +393,11 @@ function UsageMeter() {
         );
       })}
       {windows.some((w) => w.boost) && <span className="text-xs text-accent">Your AI boost is adding to these limits</span>}
+      {windows.some((w) => w.window !== "total" && w.used >= w.limit) && (
+        <Link href="/plans#resets" className="text-xs text-accent underline-offset-2 hover:underline">
+          Use a limit reset
+        </Link>
+      )}
     </div>
   );
 }
@@ -400,7 +405,8 @@ function UsageMeter() {
 /** A student's points and equipped cosmetics; nothing for other roles. */
 function useMyPoints() {
   const { data: me } = useSWR(keys.me, getMe);
-  return useSWR(me?.role === "student" ? keys.points : null, getPoints, { refreshInterval: 120_000 }).data;
+  // Admins see them too: they have unlimited points to playtest the shop and games.
+  return useSWR(me?.role === "student" || me?.role === "admin" ? keys.points : null, getPoints, { refreshInterval: 120_000 }).data;
 }
 
 /** The ring an equipped accent colour and frame draw around the avatar. */
@@ -424,10 +430,10 @@ function PointsRow({ onNavigate }: { onNavigate: () => void }) {
       href="/practice/shop"
       onClick={onNavigate}
       className="mt-2 flex min-h-11 items-center gap-3 rounded-xl border border-line px-3 text-[13px] text-ink/90 transition-colors duration-150 hover:bg-hover"
-      aria-label={`${points.balance} points, ${current}-day streak. Open the shop`}
+      aria-label={`${points.unlimited ? "Unlimited" : points.balance} points, ${current}-day streak. Open the shop`}
     >
       <Gem size={16} className="text-accent" aria-hidden="true" />
-      <span className="font-semibold tabular-nums">{points.balance.toLocaleString("en-SG")}</span>
+      <span className="font-semibold tabular-nums">{points.unlimited ? "Unlimited" : points.balance.toLocaleString("en-SG")}</span>
       <span className="text-muted">points</span>
       <span className="flex-1" />
       <span className={cn("inline-flex items-center gap-1 tabular-nums", today ? "text-ink" : "text-muted")} title={today ? "Streak kept today" : "Practise today to keep your streak"}>

@@ -289,6 +289,38 @@ function norm(text: string) {
     .trim();
 }
 
+/** An answer squeezed for comparing: numbers by value ("1,000" = "1000", "0.50" = "0.5"), the rest without case, spaces or punctuation. */
+function squeeze(text: string) {
+  const plain = text.replace(/\*\*/g, "").trim();
+  if (/\d/.test(plain) && /^[-+]?(?:\d{1,3}(?:,\d{3})+|\d*)(?:\.\d+)?$/.test(plain)) return String(Number(plain.replace(/,/g, "")));
+  return norm(plain).replace(/ /g, "");
+}
+
+/** An option letter at the start of an answer ("A. 100", "(b) 2/3", "C) cat", "D: 9") and what follows it. "A 100" or "a lot" has no label. */
+const OPTION_LABEL = /^(?:\(([a-f])\)|([a-f])(?:\)|\.(?!\d)|:))\s*([\s\S]*)$/i;
+
+function splitLabel(text: string) {
+  const m = OPTION_LABEL.exec(text.trim());
+  if (!m) return { label: "", value: squeeze(text), whole: squeeze(text) };
+  return { label: (m[1] ?? m[2]).toLowerCase(), value: squeeze(m[3]), whole: squeeze(text) };
+}
+
+/**
+ * Whether a written answer says the same as the key: the same words or number,
+ * or, when the key gives an option letter and its value ("A. 100"), the letter
+ * alone ("A") or the value alone ("100"). A different letter never matches.
+ */
+export function sameAnswer(response: string, key: string) {
+  const r = splitLabel(response);
+  const k = splitLabel(key);
+  if (!r.whole || !k.whole) return false;
+  if (r.whole === k.whole) return true;
+  if (r.label && k.label) return r.label === k.label && (r.value === k.value || !r.value);
+  if (k.label) return r.whole === k.label || (!!k.value && r.whole === k.value);
+  if (r.label) return !!r.value && r.value === k.whole;
+  return false;
+}
+
 /** Which option an MCQ answer key points at: the option's text, or a letter or number like "C" or "(3)". */
 export function mcqAnswerIndex(q: Pick<BankQuestion, "options" | "answer">): number | null {
   const options = q.options ?? [];
@@ -315,30 +347,36 @@ export function markInCode(q: BankQuestion, response: string): { marksGot: numbe
   if (q.type === "mcq") {
     const correct = mcqAnswerIndex(q);
     if (correct === null) return null;
-    return Number(response) === correct
+    // The app sends the picked option's number; a typed answer ("B", "B. 3/4" or "3/4") is read like an answer key.
+    const picked = /^\d+$/.test(response.trim()) && Number(response) < (q.options?.length ?? 0) ? Number(response) : mcqAnswerIndex({ options: q.options, answer: response });
+    return picked === correct
       ? { marksGot: q.marks, feedback: "Correct." }
       : { marksGot: 0, feedback: `Not quite: the answer is ${String.fromCharCode(65 + correct)}.` };
   }
   if (q.type === "short" && q.answer) {
-    const given = norm(response);
-    const key = norm(q.answer);
-    const firstPart = norm(q.answer.split(/[;(]|\s[-–]\s|\bbecause\b/i)[0]);
-    if (given === key || (firstPart && given === firstPart)) return { marksGot: q.marks, feedback: "Correct." };
+    // The whole key, or its first part before a note ("3.5 (to 1 d.p.)", "Paris; the capital").
+    const firstPart = q.answer.split(/;|(?<=.)\(|\s[-–]\s|\bbecause\b/i)[0];
+    if (sameAnswer(response, q.answer) || (firstPart.trim() && sameAnswer(response, firstPart))) return { marksGot: q.marks, feedback: "Correct." };
   }
   return null;
 }
 
 /** Asks the AI to mark answers against their questions and model answers, in one request. */
 async function markWithAI(user: UserRow, subject: string, level: string, items: Array<{ q: BankQuestion; response: string }>) {
+  // Marking runs on the Standard tier and counts on the weekly limit only (see GenerateInput.marking).
   const reply = await generate(user, {
     mode: "worksheets",
+    marking: true,
     subject,
     level,
     maxReplyTokens: 4000,
     instructions:
       "OUTPUT FORMAT\nYou are marking a student's answers. For each item, give whole marks from 0 to maxMarks, comparing with modelAnswer where there is one " +
       "(accept equivalent answers, forms and wording; give part marks for correct working or partly correct answers), and one or two short sentences of feedback " +
-      "to the student on what was right and what was missing. Don't give the full model answer in the feedback.\n" +
+      "to the student on what was right and what was missing. An answer that means the same as the model answer gets full marks even if it's written differently: " +
+      "when the model answer is an option letter with its value, like \"A. 100\", the letter alone (\"A\") or the value alone (\"100\") is correct; so is the same number " +
+      "written another way (1,000 and 1000; 0.5 and 1/2), or a difference only in capitals, spacing or punctuation. " +
+      "Don't give the full model answer in the feedback.\n" +
       'Reply with only JSON, no other text: {"results": [{"marks": 1, "feedback": "..."}]}, one result per item, in the same order.',
     messages: [
       {

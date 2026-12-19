@@ -7,6 +7,7 @@ import { ArrowUpRight, Check } from "lucide-react";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { PaymentReturnNote, PaymentsClosedNote, PromoCard, studyLines, tierLine, usageLine } from "@/components/student/plans";
+import { ResetsCard } from "@/components/student/resets";
 import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, Tag } from "@/components/ui/core";
 import { accessLabel } from "@/lib/access";
 import { cancelOwnPayment, getMe, getMyBilling, getPlans, getTierSettings, keys, payForSelf, type MyBilling, type PayMethod } from "@/lib/api";
@@ -76,6 +77,7 @@ export function ChatPlansScreen() {
 
       {member && billing && <SubscriptionsCard subscriptions={billing.subscriptions} onChanged={() => void refreshBilling()} />}
       {member && billing && <RefundsCard offers={billing.refunds} onChanged={() => void refreshBilling()} />}
+      {me && me.role !== "admin" && <ResetsCard />}
       {me && me.role !== "admin" && <PromoCard />}
       <PolicyLinks />
     </Page>

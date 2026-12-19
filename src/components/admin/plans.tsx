@@ -29,6 +29,7 @@ import {
 import { DEFAULT_OPEN_CHATS, LIMIT_WINDOWS, PEAK_HOURS, formatUnits, multiplierOf } from "@/lib/limits";
 import { BUILT_IN_PLANS, CONTRIBUTOR_PLAN, PRODUCTS, productsOf } from "@/lib/products";
 import type { Plan, Product, TierId, TierSettings } from "@/lib/types";
+import { ResetCodesCard } from "./resets";
 
 
 /** "Study + Chat", "Chat only", "Study only". */
@@ -56,6 +57,7 @@ export function AdminPlansScreen() {
         <LoadingRows count={2} />
       )}
       <PromoCodes />
+      <ResetCodesCard />
     </Page>
   );
 }

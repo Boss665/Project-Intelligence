@@ -238,6 +238,9 @@ function BillingCard({ saved, plans }: { saved: BillingSettings; plans: Plan[] }
         <Field label="Note shown with the payment details">
           <Input value={form.note} maxLength={300} onChange={(e) => set("note", e.target.value)} />
         </Field>
+        <Field label="Price of a full limit reset" hint="Parents buy these online for a child. Leave blank to stop selling them.">
+          <Input value={form.resetPrice ?? ""} maxLength={20} placeholder="e.g. S$4" onChange={(e) => set("resetPrice", e.target.value)} />
+        </Field>
       </div>
       <div className="flex items-center justify-end gap-3">
         <StatusNote>{note}</StatusNote>

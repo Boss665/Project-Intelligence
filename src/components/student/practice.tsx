@@ -254,7 +254,7 @@ function PointsCard() {
           </span>
           <span className="flex flex-col">
             <span className="font-display text-2xl leading-tight font-semibold tabular-nums">
-              {data.balance.toLocaleString("en-SG")}
+              {data.unlimited ? "Unlimited" : data.balance.toLocaleString("en-SG")}
             </span>
             <span className="text-[13px] text-muted">points</span>
           </span>

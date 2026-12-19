@@ -38,6 +38,7 @@ const SHOW = [
 ] as const;
 import { AddAccountDialog } from "./add-account";
 import { AddSyllabusDialog } from "./add-syllabus";
+import { GiveResetsDialog, resetsLine } from "./resets";
 
 export function UsersScreen() {
   const pending = useSWR(keys.pending, listPending);
@@ -49,6 +50,7 @@ export function UsersScreen() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [syllabusFor, setSyllabusFor] = useState<Student | null>(null);
+  const [resetsFor, setResetsFor] = useState<Student | null>(null);
   const [show, setShow] = useState<(typeof SHOW)[number]["value"]>("all");
   const [adding, setAdding] = useState(false);
 
@@ -213,6 +215,14 @@ export function UsersScreen() {
                           >
                             Add 30 days
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setResetsFor(s)}
+                            className="text-xs text-muted underline underline-offset-2 hover:text-ink"
+                          >
+                            Give resets
+                          </button>
+                          {s.resets && resetsLine(s.resets) && <span className="text-xs text-muted">Resets: {resetsLine(s.resets)}</span>}
                         </div>
                       </td>
                       <td data-label="Status" className="px-4 py-2">
@@ -338,6 +348,7 @@ export function UsersScreen() {
         )}
       </Section>
       <AddSyllabusDialog student={syllabusFor} onClose={() => setSyllabusFor(null)} />
+      <GiveResetsDialog student={resetsFor} onClose={() => setResetsFor(null)} />
     </Page>
   );
 }

@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, CardTitle, ErrorNote, LoadingRows, Page, PageHeader, StatusNote, Tag } from "@/components/ui/core";
 import { Input } from "@/components/ui/form";
+import { ResetsCard } from "@/components/student/resets";
 import { accessLabel } from "@/lib/access";
 import { applyPromoCode, checkPayment, getMe, getPlans, getTierSettings, keys } from "@/lib/api";
 import { ACCESS_EMAIL, CHAT_NAME, comingSoonTiers, paymentsOpen, signupOpen } from "@/lib/config";
@@ -69,7 +70,7 @@ export function PaymentReturnNote({ refresh }: { refresh: string[] }) {
   if (state === "none") return null;
   const text = {
     checking: ["Checking your payment…", "One moment while we confirm it with Stripe."],
-    paid: ["Payment received. Thank you!", "The time has been added to the plan."],
+    paid: ["Payment received. Thank you!", "What you paid for has been added to the account."],
     pending: ["Payment not confirmed yet", "If you paid, it can take a minute. Refresh this page shortly; nothing more to do."],
     cancelled: ["Payment cancelled", "Nothing was charged. Choose a plan again whenever you're ready."],
     failed: ["Couldn't check the payment", "If you paid, it will still be added shortly. Refresh this page in a minute."],
@@ -86,9 +87,10 @@ export function usageLine(plan: Plan, previous?: Plan) {
   const mine = plan.limits.weekly;
   const theirs = previous?.limits.weekly ?? 0;
   if (!mine) return "No weekly usage limit";
-  if (!previous || !theirs) return "Usage limits that reset every 5 hours, daily and weekly";
+  if (!previous || !theirs) return plan.limits.fiveHour > 0 ? "Usage limits that reset every 5 hours, daily and weekly" : "Daily and weekly usage limits";
   const ratio = Math.round((mine / theirs) * 10) / 10;
-  return ratio === 1 ? `Same usage as ${previous.name}` : `${ratio}x the usage of ${previous.name}`;
+  const usage = ratio === 1 ? `Same usage as ${previous.name}` : `${ratio}x the usage of ${previous.name}`;
+  return plan.limits.fiveHour > 0 ? usage : `${usage}, with no 5-hour limit`;
 }
 
 /** What a plan includes of Practice, and whether peak hours count extra. */
@@ -156,6 +158,7 @@ export function PlansScreen() {
         </div>
       )}
 
+      <ResetsCard />
       <PromoCard />
       <PolicyLinks />
     </Page>

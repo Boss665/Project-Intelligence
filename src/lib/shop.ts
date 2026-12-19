@@ -4,7 +4,7 @@
  */
 
 export type CosmeticSlot = "accent" | "frame" | "title";
-export type ShopKind = CosmeticSlot | "ai_credit" | "game_pass";
+export type ShopKind = CosmeticSlot | "ai_credit" | "game_pass" | "limit_reset";
 
 export interface ShopItem {
   id: string;
@@ -64,6 +64,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: "title-scholar", kind: "title", name: "Scholar", description: "Shown under your name in the sidebar.", cost: 250, value: "Scholar" },
   { id: "ai-small", kind: "ai_credit", name: "AI boost", description: "Adds 20% to your daily and 5-hour AI limits for 24 hours.", cost: 150, value: "20", hours: 24 },
   { id: "ai-large", kind: "ai_credit", name: "Big AI boost", description: "Adds 60% to your daily and 5-hour AI limits for 24 hours.", cost: 400, value: "60", hours: 24 },
+  { id: "reset-5h", kind: "limit_reset", name: "5-hour reset", description: "Clears your 5-hour AI limit when you use it. Use it within 7 days.", cost: 300, value: "fiveHour" },
   { id: "game-pass", kind: "game_pass", name: "Game pass", description: "Play every game as often as you like for 7 days.", cost: 60, value: "", hours: 24 * 7 },
 ];
 

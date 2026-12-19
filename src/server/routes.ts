@@ -34,6 +34,7 @@ import type {
   ProductUsageRow,
   QuestionMix,
   Provider,
+  ResetKind,
   ProviderDraft,
   SpendSettings,
   Student,
@@ -91,6 +92,20 @@ import * as templates from "./templates";
 import * as papers from "./papers";
 import * as practice from "./practice";
 import * as points from "./points";
+import { shopItem } from "@/lib/shop";
+import {
+  RESET_KINDS,
+  addResetCode,
+  deleteResetCode,
+  fullResetCount,
+  grantReset,
+  listResetCodes,
+  myResets,
+  planResettable,
+  redeemResetCode,
+  setResetCodeActive,
+  useReset,
+} from "./resets";
 import * as games from "./games";
 import * as relax from "./relax";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
@@ -496,6 +511,21 @@ const deleteMe: Handler = async ({ request, user }) => {
 
 const myUsage: Handler = ({ user }) => ({ windows: usageWindows(user.id, planOf(user)) });
 
+/* ---------- limit resets (see ./resets.ts) ---------- */
+
+const getMyResets: Handler = ({ user }) => myResets(user.id, planOf(user));
+const useMyReset: Handler = ({ user, params }) => useReset(user, planOf(user), params.id);
+const redeemMyResetCode: Handler = async ({ request, user }) => {
+  const key = `reset-code:${user.id}`;
+  if (tooManyAttempts(key, 10)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  try {
+    return redeemResetCode(user, planOf(user), text((await body(request)).code, 60));
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) recordAttempt(key, WINDOW);
+    throw error;
+  }
+};
+
 const getTiers: Handler = ({ user }) => {
   const settings = getSetting<TierSettings>("tiers");
   if (user.role === "admin") return settings;
@@ -898,6 +928,7 @@ function bankFilter(url: URL): bank.QuestionFilter {
     difficulty: difficulty ? bank.difficultyOf(difficulty) : undefined,
     status: status === "live" || status === "review" ? status : undefined,
     uploadId: get("upload"),
+    search: get("search"),
   };
 }
 
@@ -913,6 +944,9 @@ const addBankQuestion: Handler = async ({ request }) => {
 };
 
 const editBankQuestion: Handler = async ({ request, params }) => bank.editQuestion(params.id, await body(request));
+
+/** Sends an AI-written question back to the AI with the admin's note; returns its fix, unsaved. */
+const reviseBankQuestion: Handler = async ({ request, params, user }) => bank.reviseWithAI(user, params.id, text((await body(request)).feedback, 1000));
 
 const deleteBankQuestion: Handler = ({ params }) => {
   if (!bank.deleteQuestions([params.id]).removed) throw new HttpError(404, "Question not found.");
@@ -1163,14 +1197,18 @@ function canBoost(user: UserRow) {
   const limits = planOf(user).limits;
   return Boolean(limits && (limits.fiveHour > 0 || limits.daily > 0 || limits.weekly > 0));
 }
-const getShop: Handler = ({ user }) => ({ ...points.shopState(user.id), aiBoostable: canBoost(user) });
+const shopFlags = (user: UserRow) => ({ aiBoostable: canBoost(user), fiveHourResettable: planResettable(planOf(user), "fiveHour") });
+const getShop: Handler = ({ user }) => ({ ...points.shopState(user.id), ...shopFlags(user) });
 const buyShopItem: Handler = ({ user, params }) => {
   if (params.id.startsWith("ai-") && !canBoost(user)) throw new HttpError(400, "AI boosts work on paid plans. Your plan's limit can't be boosted.");
-  return { ...points.buyItem(user.id, params.id), aiBoostable: canBoost(user) };
+  if (shopItem(params.id)?.kind === "limit_reset" && !planResettable(planOf(user), "fiveHour")) {
+    throw new HttpError(400, "Your plan has no 5-hour limit, so a 5-hour reset wouldn't clear anything.");
+  }
+  return { ...points.buyItem(user.id, params.id), ...shopFlags(user) };
 };
 const equipShopItem: Handler = async ({ request, user, params }) => {
   const input = await body(request).catch(() => ({}) as Record<string, unknown>);
-  return { ...points.equip(user.id, params.id, input.on !== false), aiBoostable: canBoost(user) };
+  return { ...points.equip(user.id, params.id, input.on !== false), ...shopFlags(user) };
 };
 const getGames: Handler = ({ user }) => games.gamesState(user);
 const startGame: Handler = ({ user, params }) => games.startGame(user, params.id);
@@ -1284,6 +1322,14 @@ const listStudents: Handler = () => {
   const parentEmails = new Map(
     (db().prepare("SELECT id, email FROM users WHERE role = 'parent'").all() as Array<{ id: string; email: string }>).map((p) => [p.id, p.email])
   );
+  const resetRows = db()
+    .prepare("SELECT user_id, kind, COUNT(*) AS n FROM limit_resets WHERE used_at IS NULL AND expires_at > ? GROUP BY user_id, kind")
+    .all(Date.now()) as Array<{ user_id: string; kind: ResetKind; n: number }>;
+  const resetsOf = (id: string) => {
+    const out: Record<ResetKind, number> = { fiveHour: 0, full: 0 };
+    for (const r of resetRows) if (r.user_id === id && r.kind in out) out[r.kind] = r.n;
+    return out;
+  };
   return (
     db().prepare("SELECT * FROM users WHERE role IN ('student', 'member') AND status != 'waiting' ORDER BY created_at").all() as unknown as UserRow[]
   ).map(
@@ -1299,9 +1345,40 @@ const listStudents: Handler = () => {
       access: accessOf(u),
       parentEmail: parentEmails.get(u.parent_id) ?? "",
       twoFactor: Boolean(u.totp_secret),
+      resets: resetsOf(u.id),
     })
   );
 };
+
+/** Gives a student or chat member limit resets (1 to 10), each lasting 7 days. */
+const giveResets: Handler = async ({ request, params }) => {
+  const input = await body(request);
+  const kind = oneOf(input.kind, RESET_KINDS, "Pick a 5-hour or full reset.");
+  const count = Math.round(Number(input.count ?? 1));
+  if (!Number.isFinite(count) || count < 1 || count > 10) throw new HttpError(400, "Give between 1 and 10 resets.");
+  const target = db().prepare("SELECT id FROM users WHERE id = ? AND role IN ('student', 'member')").get(params.id) as { id: string } | undefined;
+  if (!target) throw new HttpError(404, "Student not found.");
+  for (let i = 0; i < count; i++) grantReset(target.id, kind, "admin");
+  return { ok: true };
+};
+
+const getResetCodes: Handler = () => listResetCodes();
+
+const postResetCode: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  return addResetCode(user, {
+    code: text(input.code, 40),
+    kind: oneOf(input.kind, RESET_KINDS, "Pick a 5-hour or full reset."),
+    usesAllowed: Number(input.usesAllowed),
+    note: text(input.note, 200),
+  });
+};
+
+const patchResetCode: Handler = async ({ request, params }) => {
+  setResetCodeActive(params.id, (await body(request)).active === true);
+};
+
+const removeResetCode: Handler = ({ params }) => deleteResetCode(params.id);
 
 const listParents: Handler = () => {
   const parents = db()
@@ -1766,6 +1843,8 @@ const getFamily: Handler = ({ user }): FamilyOverview => {
         access: accessOf(c),
         windows: usageWindows(c.id, planOf(c)),
         waitingPayment: waiting.find((p) => p.childId === c.id) ?? null,
+        fullResets: fullResetCount(c.id),
+        resettable: planResettable(planOf(c), "full"),
       })
     ),
     billing: billing(),
@@ -1874,7 +1953,7 @@ async function startPayment(payer: UserRow, child: Pick<UserRow, "id">, plan: Pl
   // A new choice replaces the waiting one. Paying online leaves a PayNow transfer waiting, as
   // the parent may already have sent it; the admin confirms or rejects that one as usual.
   db()
-    .prepare(`UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting' ${method === "stripe" ? "AND method = 'stripe'" : ""}`)
+    .prepare(`UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting' AND kind != 'reset' ${method === "stripe" ? "AND method = 'stripe'" : ""}`)
     .run(child.id);
   // A promo code the student entered on their Plans page comes off this payment.
   const promo = unusedPromo(child.id);
@@ -1969,6 +2048,33 @@ const requestPayment: Handler = async ({ request, user }) => {
   return startPayment(user, child, plan, paymentMethod(input.method), `${appOrigin()}/family`);
 };
 
+/** A parent buys their child a full limit reset, online only, at the price on the admin Payments screen. */
+const buyChildReset: Handler = async ({ request, user }) => {
+  checkPaymentsOpen();
+  const child = ownChild(user, text((await body(request)).childId, 60));
+  const price = billing().resetPrice;
+  const cents = priceCents(price) ?? 0;
+  if (!price || cents <= 0) throw new HttpError(400, "Limit resets aren't on sale right now.");
+  if (!stripeReady()) throw new HttpError(400, "Online payment isn't set up yet, so resets can't be bought.");
+  if (!planResettable(planOf(child), "full")) throw new HttpError(400, "Resets don't cover the free trial. Choose a plan instead.");
+  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting' AND kind = 'reset'").run(child.id);
+  const id = newId("pay");
+  const reference = newReference();
+  db()
+    .prepare(
+      "INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, status, method, amount_cents, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, 'waiting', 'stripe', ?, 'reset', ?)"
+    )
+    .run(id, user.id, child.id, child.plan_id, price, reference, cents, Date.now());
+  try {
+    const plan = planOf(child);
+    const checkoutUrl = await openCheckout({ id, reference, child_id: child.id }, plan, cents, `${appOrigin()}/family`, user.email, undefined, `Full limit reset for ${child.name}`);
+    return { ...listPayments("p.id = ?", id)[0], checkoutUrl };
+  } catch (error) {
+    db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ?").run(id);
+    throw error;
+  }
+};
+
 const cancelPayment: Handler = ({ user, params }) => {
   db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ? AND parent_id = ? AND status = 'waiting'").run(params.id, user.id);
 };
@@ -2050,7 +2156,8 @@ function waitingPayment(id: string) {
 
 const confirmPayment: Handler = ({ params, user }) => {
   const row = waitingPayment(params.id);
-  addPaidDays(row.child_id, billing().paidDays, row.plan_id);
+  if (row.kind === "reset") grantReset(row.child_id, "full", "payment", row.id);
+  else addPaidDays(row.child_id, billing().paidDays, row.plan_id);
   if (row.promo_code_id) {
     db().prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(row.id, row.promo_code_id, row.child_id);
   }
@@ -2079,6 +2186,7 @@ const putBilling: Handler = async ({ request }) => {
     payNowNumber: text(input.payNowNumber, 40),
     note: text(input.note, 300),
     manualPayNow: input.manualPayNow !== false,
+    resetPrice: text(input.resetPrice, 20),
   };
   setSetting("billing", settings);
   return settings;
@@ -2102,6 +2210,9 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/me/2fa/enable", "active", enableTwoFactor],
   ["POST", "/me/2fa/disable", "active", disableTwoFactor],
   ["GET", "/me/usage", "student", myUsage],
+  ["GET", "/me/resets", "student", getMyResets],
+  ["POST", "/me/resets/redeem", "student", redeemMyResetCode],
+  ["POST", "/me/resets/:id/use", "student", useMyReset],
   ["GET", "/tiers", "active", getTiers],
   ["GET", "/plans", "active", getPlans],
   ["POST", "/chat", "student", chat],
@@ -2151,6 +2262,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/family/link", "parent", linkChild],
   ["POST", "/family/payments", "parent", requestPayment],
   ["DELETE", "/family/payments/:id", "parent", cancelPayment],
+  ["POST", "/family/resets", "parent", buyChildReset],
 
   ["GET", "/billing", "student", myBilling],
   ["POST", "/billing/payments", "student", payForSelf],
@@ -2174,6 +2286,11 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/admin/billing", "admin", getBilling],
   ["PUT", "/admin/billing", "admin", putBilling],
   ["PATCH", "/admin/students/:id", "admin", patchStudent],
+  ["POST", "/admin/students/:id/resets", "admin", giveResets],
+  ["GET", "/admin/reset-codes", "admin", getResetCodes],
+  ["POST", "/admin/reset-codes", "admin", postResetCode],
+  ["PATCH", "/admin/reset-codes/:id", "admin", patchResetCode],
+  ["DELETE", "/admin/reset-codes/:id", "admin", removeResetCode],
   ["POST", "/admin/students/:id/syllabus", "admin", addSyllabus],
   ["DELETE", "/admin/students/:id", "admin", removeStudent],
   ["GET", "/admin/gateway", "admin", getGateway],
@@ -2208,6 +2325,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["PUT", "/admin/question-writer", "admin", putWriter],
   ["POST", "/admin/question-writer/test", "admin", testWriter],
   ["PATCH", "/admin/questions/:id", "admin", editBankQuestion],
+  ["POST", "/admin/questions/:id/revise", "admin", reviseBankQuestion],
   ["DELETE", "/admin/questions/:id", "admin", deleteBankQuestion],
   ["GET", "/admin/question-uploads", "admin", listBankUploads],
   ["POST", "/admin/question-uploads", "admin", uploadQuestions],
@@ -2243,6 +2361,7 @@ const HEAVY: Record<string, RateBucket> = {
   "POST /practice/sessions/:id/finish": "ai",
   "POST /admin/papers/:id/fill-ai": "ai",
   "POST /admin/questions/generate": "ai",
+  "POST /admin/questions/:id/revise": "ai",
   "POST /admin/templates/write": "ai",
   "POST /admin/templates/fill": "ai",
   "GET /practice/papers/:id/download": "files",

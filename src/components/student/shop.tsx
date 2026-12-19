@@ -22,7 +22,7 @@ const TABS: Array<{ value: Tab; label: string }> = [
 
 const KINDS: Record<Exclude<Tab, "papers">, ShopKind[]> = {
   cosmetics: ["accent", "frame", "title"],
-  boosts: ["ai_credit"],
+  boosts: ["ai_credit", "limit_reset"],
   games: ["game_pass"],
 };
 
@@ -44,7 +44,7 @@ export function ShopScreen() {
     try {
       const state = await action();
       if (state && typeof state === "object" && "items" in state) await mutate(state as Awaited<ReturnType<typeof getShop>>, { revalidate: false });
-      await Promise.all([refresh(keys.points), refresh(keys.myUsage), refresh(keys.games)]);
+      await Promise.all([refresh(keys.points), refresh(keys.myUsage), refresh(keys.games), refresh(keys.myResets)]);
       return true;
     } catch {
       return false; // ErrorToast shows the reason
@@ -66,7 +66,7 @@ export function ShopScreen() {
         actions={
           data && (
             <span className="inline-flex items-center gap-2 rounded-xl border border-line px-4 py-2 font-display text-xl font-semibold tabular-nums">
-              <Gem size={18} className="text-accent" aria-hidden="true" /> {data.balance.toLocaleString("en-SG")}
+              <Gem size={18} className="text-accent" aria-hidden="true" /> {data.unlimited ? "Unlimited" : data.balance.toLocaleString("en-SG")}
             </span>
           )
         }
@@ -88,7 +88,11 @@ export function ShopScreen() {
                       key={item.id}
                       item={item}
                       balance={data.balance}
-                      busy={busy !== null || (item.kind === "ai_credit" && data.aiBoostable === false)}
+                      busy={
+                        busy !== null ||
+                        (item.kind === "ai_credit" && data.aiBoostable === false) ||
+                        (item.kind === "limit_reset" && data.fiveHourResettable === false)
+                      }
                       onBuy={() => setBuying(item)}
                       onWear={(on) => void run(item.id, () => equipItem(item.id, on))}
                     />
@@ -99,6 +103,16 @@ export function ShopScreen() {
           {tab === "boosts" && data.aiBoostable === false && (
             <p className="text-[13px] text-muted">
               AI boosts raise daily and 5-hour limits, which your current plan doesn&apos;t have, so they can&apos;t be bought yet.
+            </p>
+          )}
+          {tab === "boosts" && (
+            <p className="text-[13px] text-muted">
+              {data.fiveHourResettable === false
+                ? "Your plan has no 5-hour limit, so a 5-hour reset wouldn't clear anything. "
+                : "A reset you buy waits until you need it: use it within 7 days. "}
+              <Link className="text-accent hover:underline" href="/plans#resets">
+                Your resets
+              </Link>
             </p>
           )}
           {tab === "games" && (
@@ -115,7 +129,10 @@ export function ShopScreen() {
 
       <Dialog open={buying !== null} onClose={() => setBuying(null)} title={`Buy ${buying?.name ?? ""}?`}>
         <p className="text-[15px] text-ink/90">
-          {buying?.description} It costs {buying?.cost} points, leaving you {(data?.balance ?? 0) - (buying?.cost ?? 0)}.
+          {buying?.description}{" "}
+          {data?.unlimited
+            ? "It's free for admins, to playtest."
+            : `It costs ${buying?.cost} points, leaving you ${(data?.balance ?? 0) - (buying?.cost ?? 0)}.`}
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="quiet" onClick={() => setBuying(null)}>
@@ -126,7 +143,7 @@ export function ShopScreen() {
             disabled={busy !== null}
             onClick={() => buying && void run(buying.id, () => buyItem(buying.id)).then((ok) => ok && setBuying(null))}
           >
-            {busy ? "Buying…" : `Buy for ${buying?.cost} points`}
+            {busy ? "Buying…" : data?.unlimited ? "Get it" : `Buy for ${buying?.cost} points`}
           </Button>
         </div>
       </Dialog>
