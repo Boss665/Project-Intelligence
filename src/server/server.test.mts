@@ -1810,7 +1810,7 @@ test("relax games: time is counted on the server, gaps count 20s at most, and th
   const limit = RELAX_MINUTES_PER_DAY * 60;
   const state = (await (await api("GET", "relax", { cookie: student })).json()) as { leftSeconds: number; limitSeconds: number; games: unknown[] };
   assert.equal(state.leftSeconds, limit);
-  assert.equal(state.games.length, 6);
+  assert.equal(state.games.length, 9);
   assert.equal((await api("POST", "relax/not-a-game/start", { cookie: student })).status, 404);
 
   const play = (await (await api("POST", "relax/comet/start", { cookie: student })).json()) as { id: string };

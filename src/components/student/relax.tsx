@@ -6,10 +6,12 @@ import {
   ArrowRight,
   ArrowUp,
   Bean,
+  Building2,
   Cloud,
   Clover,
   Coffee,
   Fish,
+  Flag,
   Flower,
   Flower2,
   Hourglass,
@@ -19,6 +21,7 @@ import {
   Pause,
   Play,
   Rocket,
+  Shield,
   Sparkles,
   Sprout,
   Star,
@@ -37,6 +40,8 @@ import { Button, ButtonLink, Card, ErrorNote, LoadingRows, Page } from "@/compon
 import { beatRelax, getRelax, keys, startRelax } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { RelaxGameId } from "@/lib/types";
+import { HilltopBanners, RooftopCourier, SnailSiege } from "./relax-more";
+import { type Dir, drawPaused, GameCanvas, type GameProps, GOLD, H, useArrowKeys, useLive, W, WHITE } from "./relax-kit";
 
 /** How often a game in play tells the server it's still going. The server counts at most 20s per beat. */
 const BEAT_MS = 10_000;
@@ -48,6 +53,9 @@ const ICONS: Record<RelaxGameId, typeof Star> = {
   "teacup-tower": Coffee,
   "otter-dive": Fish,
   greenhouse: Sprout,
+  "rooftop-courier": Building2,
+  "snail-siege": Shield,
+  "hilltop-banners": Flag,
 };
 
 export function minutesLeft(seconds: number) {
@@ -322,6 +330,12 @@ const HOW_TO: Record<RelaxGameId, string> = {
     "Hold your finger, the mouse button, Space or the down arrow to dive; let go and the otter floats up. Each gap is 1 point, each pearl 3. Bump into rock or kelp and the dive's over.",
   greenhouse:
     "Slide every pot at once with the arrow keys, WASD, a swipe, or the buttons. Two of the same plant meet and grow into the next one, and the bigger it grows, the more it scores. It ends when the bench is full and nothing can move.",
+  "rooftop-courier":
+    "Run with the arrow keys or A and D, and jump with Up, W or Space (hold it for a higher jump). On a phone, use the buttons under the city. Every few steps scores a point and each parcel 5. Fall between the buildings or bump into a pigeon and the round's over.",
+  "snail-siege":
+    "Pick a defender under the garden, then tap the grass to place it (never on the path). Hedgehogs are quick, sprinklers slow every snail near them, and frogs hit hard from far away. Tap a defender to upgrade it. Stopped snails pay coins; every fifth wave brings a giant. Lose all ten lettuces and it's over.",
+  "hilltop-banners":
+    "Take turns with the rival lords to claim a village. A village's size is its number: when you claim one, any rival village next to it (not corners) that's smaller comes over to you as well. When every village is claimed, the bigger land wins. Your score is your land, plus 50 for a win.",
 };
 
 function HowTo({ game }: { game: RelaxGameId }) {
@@ -349,12 +363,6 @@ function TimeUp() {
   );
 }
 
-interface GameProps {
-  paused: boolean;
-  onScore: (score: number) => void;
-  onEnd: (score: number) => void;
-}
-
 const GAMES: Record<RelaxGameId, (props: GameProps) => React.ReactNode> = {
   "star-catcher": StarCatcher,
   "star-pairs": StarPairs,
@@ -362,15 +370,14 @@ const GAMES: Record<RelaxGameId, (props: GameProps) => React.ReactNode> = {
   "teacup-tower": TeacupTower,
   "otter-dive": OtterDive,
   greenhouse: Greenhouse,
+  "rooftop-courier": RooftopCourier,
+  "snail-siege": SnailSiege,
+  "hilltop-banners": HilltopBanners,
 };
 
 /* ---------- shared canvas bits ---------- */
 
-const W = 480;
-const H = 360;
 const SKY = "#14152b";
-const GOLD = "#f2c14e";
-const WHITE = "#f4f3ff";
 const METEOR = "#ef7b5a";
 const DUSK = "#5b3fa6";
 
@@ -404,37 +411,6 @@ function drawStar(ctx: CanvasRenderingContext2D, x: number, y: number, r: number
   }
   ctx.closePath();
   ctx.fill();
-}
-
-function GameCanvas({ canvasRef, label, ...props }: { canvasRef: React.RefObject<HTMLCanvasElement | null>; label: string } & React.ComponentProps<"canvas">) {
-  return (
-    <canvas
-      ref={canvasRef}
-      width={W}
-      height={H}
-      role="img"
-      aria-label={label}
-      className="block aspect-[4/3] w-full max-w-[640px] touch-none rounded-xl border border-line select-none"
-      {...props}
-    />
-  );
-}
-
-/** Keeps arrow keys from scrolling the page while a game is on screen. */
-function useArrowKeys(onKey: (key: string) => void) {
-  const ref = useRef(onKey);
-  useEffect(() => {
-    ref.current = onKey;
-  });
-  useEffect(() => {
-    const down = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
-      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)) e.preventDefault();
-      ref.current(e.key);
-    };
-    window.addEventListener("keydown", down);
-    return () => window.removeEventListener("keydown", down);
-  }, []);
 }
 
 /* ---------- Star Catcher ---------- */
@@ -665,7 +641,6 @@ function StarPairs({ paused, onScore, onEnd }: GameProps) {
 const COLS = 20;
 const ROWS = 15;
 const CELL = W / COLS;
-type Dir = "up" | "down" | "left" | "right";
 const STEP: Record<Dir, [number, number]> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 const OPPOSITE: Record<Dir, Dir> = { up: "down", down: "up", left: "right", right: "left" };
 
@@ -803,25 +778,6 @@ function Comet({ paused, onScore, onEnd }: GameProps) {
       </div>
     </div>
   );
-}
-
-/** Dims a canvas game and says it's paused. */
-function drawPaused(ctx: CanvasRenderingContext2D) {
-  ctx.fillStyle = "rgba(10,10,25,0.55)";
-  ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = WHITE;
-  ctx.font = "600 22px sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText("Paused", W / 2, H / 2);
-}
-
-/** Keeps a game's props in a ref, so its animation loop always sees the latest. */
-function useLive(props: GameProps) {
-  const live = useRef(props);
-  useEffect(() => {
-    live.current = props;
-  });
-  return live;
 }
 
 /* ---------- Teacup Tower ---------- */

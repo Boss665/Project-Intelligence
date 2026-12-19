@@ -24,6 +24,9 @@ export const RELAX_GAMES: Array<{ id: RelaxGameId; name: string; description: st
   { id: "comet", name: "Comet", description: "Steer a comet around the sky, collect stardust and grow your tail. Don't hit yourself." },
   { id: "teacup-tower", name: "Teacup Tower", description: "The café's busiest hour: stack the sliding teacups as high as you can. Whatever overhangs is lost." },
   { id: "otter-dive", name: "Otter Dive", description: "A curious otter floats up through the kelp forest. Hold to dive, slip through the gaps and grab the pearls." },
+  { id: "rooftop-courier", name: "Rooftop Courier", description: "A courier cat races across the city rooftops at dusk. Jump the gaps, grab the parcels, and duck the pigeons." },
+  { id: "snail-siege", name: "Snail Siege", description: "Snails are after the lettuce patch. Place hedgehogs, sprinklers and frogs along the garden path to hold them off, wave after wave." },
+  { id: "hilltop-banners", name: "Hilltop Banners", description: "A strategy game against the computer: take turns claiming villages in the valley. Bigger villages win over smaller rivals next door." },
   { id: "greenhouse", name: "Greenhouse", description: "Slide the pots along the potting bench. Two of the same grow into the next plant, from a seed all the way up to a grove." },
 ];
 

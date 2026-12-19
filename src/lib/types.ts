@@ -709,7 +709,7 @@ export interface GamesState {
   unlimited?: boolean;
 }
 
-export type RelaxGameId = "star-catcher" | "star-pairs" | "comet" | "teacup-tower" | "otter-dive" | "greenhouse";
+export type RelaxGameId = "star-catcher" | "star-pairs" | "comet" | "teacup-tower" | "otter-dive" | "greenhouse" | "rooftop-courier" | "snail-siege" | "hilltop-banners";
 
 /** Today's game time: relax games stop when it runs out, until tomorrow. */
 export interface RelaxTime {
