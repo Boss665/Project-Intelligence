@@ -454,6 +454,8 @@ export interface WriterSettings {
 
 export interface BankQuestion extends WorksheetQuestion {
   id: string;
+  /** A short number to find it by, shown as Q-1042 (see questionCode). */
+  number: number;
   subject: string;
   level: string;
   topic: string;

@@ -928,6 +928,7 @@ function bankFilter(url: URL): bank.QuestionFilter {
     difficulty: difficulty ? bank.difficultyOf(difficulty) : undefined,
     status: status === "live" || status === "review" ? status : undefined,
     uploadId: get("upload"),
+    search: get("search"),
   };
 }
 

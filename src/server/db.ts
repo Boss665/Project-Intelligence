@@ -600,6 +600,16 @@ function upgrade(conn: DatabaseSync) {
   if (!paperColumns.some((c) => c.name === "unlock_cost")) {
     conn.exec("ALTER TABLE papers ADD COLUMN unlock_cost INTEGER NOT NULL DEFAULT 0");
   }
+  // Bank questions get a short number (shown as Q-1042) to find them by; earlier ones are numbered oldest first.
+  const numbered = (conn.prepare("PRAGMA table_info(questions)").all() as Array<{ name: string }>).some((c) => c.name === "number");
+  if (!numbered) {
+    conn.exec("ALTER TABLE questions ADD COLUMN number INTEGER");
+    conn.exec(
+      "UPDATE questions SET number = (SELECT n FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at, rowid) AS n FROM questions) AS o WHERE o.id = questions.id)"
+    );
+  }
+  conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS questions_by_number ON questions (number)");
+
   // Test papers have a difficulty, L1 to L3; earlier papers count as L2.
   if (!paperColumns.some((c) => c.name === "difficulty")) {
     conn.exec("ALTER TABLE papers ADD COLUMN difficulty INTEGER NOT NULL DEFAULT 2");

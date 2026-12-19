@@ -2758,3 +2758,24 @@ test("admins have unlimited points and game time, to playtest", async () => {
   // Students still pay.
   assert.equal((await api("POST", "shop/title-scholar/buy", { cookie: cookieFor(addStudent()) })).status, 400);
 });
+
+test("bank questions get a short number ID, and the bank can be searched by it or by words", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.86" });
+  const admin = newAdminCookie();
+  const add = async (subject: string, text: string) =>
+    (await (await api("POST", "admin/questions", { cookie: admin, json: { subject, level: "Primary 3", question: { topic: "Shapes", difficulty: 1, type: "short", text, marks: 1, answer: "4" } } })).json()) as { id: string; number: number };
+  const first = await add("Mathematics", "How many sides does a square have?");
+  const second = await add("Science", "Name a 100% solid_shape.");
+  assert.ok(first.number > 0);
+  assert.equal(second.number, first.number + 1, "numbered in order");
+
+  const find = async (search: string) =>
+    ((await (await api("GET", `admin/questions?search=${encodeURIComponent(search)}`, { cookie: admin })).json()) as Array<{ id: string }>).map((q) => q.id);
+  for (const typed of [`Q-${second.number}`, `q${second.number}`, `#${second.number}`, String(second.number)]) {
+    assert.deepEqual(await find(typed), [second.id], `found by ${typed}, across subjects`);
+  }
+  assert.deepEqual(await find(first.id), [first.id], "by its full id");
+  assert.ok((await find("sides does a SQUARE")).includes(first.id), "by words, any case");
+  assert.deepEqual(await find("100% solid_"), [second.id], "% and _ are matched as typed");
+  assert.equal((await api("GET", "admin/questions?search=Q-1", { cookie: cookieFor(addStudent()) })).status, 403);
+});

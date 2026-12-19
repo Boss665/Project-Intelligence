@@ -37,6 +37,7 @@ type PageImage = { type: string; bytes: Uint8Array };
 
 interface QuestionRow {
   id: string;
+  number: number | null;
   subject: string;
   level: string;
   topic: string;
@@ -113,6 +114,7 @@ function toQuestion(row: QuestionRow): BankQuestion {
   const data = JSON.parse(row.data) as Omit<QuestionDraft, "topic" | "difficulty" | "type">;
   return {
     id: row.id,
+    number: row.number ?? 0,
     subject: row.subject,
     level: row.level,
     topic: row.topic,
@@ -154,7 +156,7 @@ export function insertQuestions(
 ) {
   const conn = db();
   const insert = conn.prepare(
-    "INSERT INTO questions (id, subject, level, topic, difficulty, type, data, source, upload_id, status, created_at, updated_at, template_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO questions (id, number, subject, level, topic, difficulty, type, data, source, upload_id, status, created_at, updated_at, template_id) VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM questions), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const now = Date.now();
   const ids: string[] = [];
@@ -659,6 +661,14 @@ export interface QuestionFilter {
   difficulty?: Difficulty;
   status?: BankStatus;
   uploadId?: string;
+  /** A question's ID (Q-1042, 1042 or its full id), or words in it, its answer or its topic. */
+  search?: string;
+}
+
+/** The number in a question ID typed as "Q-1042", "q1042", "#1042" or "1042"; null if it isn't one. */
+export function questionNumber(text: string) {
+  const match = text.trim().match(/^(?:q\s*-?\s*|#)?(\d{1,9})$/i);
+  return match ? Number(match[1]) : null;
 }
 
 /** Bank questions matching every filter given, newest first. */
@@ -676,6 +686,19 @@ export function listQuestions(filter: QuestionFilter = {}, limit = 500): BankQue
   add("difficulty", filter.difficulty);
   add("status", filter.status);
   add("upload_id", filter.uploadId);
+  const search = filter.search?.trim().slice(0, 200);
+  if (search) {
+    const number = questionNumber(search);
+    if (number !== null) {
+      where.push("number = ?");
+      args.push(number);
+    } else {
+      // The full id, or the words anywhere in the question's text, options, answer or topic.
+      const like = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      where.push("(id = ? OR data LIKE ? ESCAPE '\\' OR topic LIKE ? ESCAPE '\\')");
+      args.push(search, like, like);
+    }
+  }
   const sql = `SELECT * FROM questions ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id LIMIT ?`;
   return (db().prepare(sql).all(...args, limit) as unknown as QuestionRow[]).map(toQuestion);
 }

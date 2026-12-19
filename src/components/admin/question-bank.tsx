@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, Eye, FileUp, Flag, Plus, Sparkles, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
-import { useRef, useState, type DragEvent, type FormEvent } from "react";
+import { Check, Eye, FileUp, Flag, Plus, Search, Sparkles, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
+import { useDeferredValue, useRef, useState, type DragEvent, type FormEvent } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, CardTitle, EmptyState, ErrorNote, List, ListRow, LoadingRows, Page, PageHeader, Section, StatusNote, Tag } from "@/components/ui/core";
 import { Field, Input, Segmented, Select, Textarea } from "@/components/ui/form";
@@ -48,6 +48,17 @@ const DIFFICULTY: ReadonlyArray<{ value: "1" | "2" | "3"; label: string }> = [
   { value: "3", label: "Hard" },
 ];
 const DIFFICULTY_LABEL: Record<Difficulty, string> = { 1: "Easy", 2: "Medium", 3: "Hard" };
+
+/** A question's short ID, e.g. "Q-1042", to search the bank by. */
+export function questionCode(q: Pick<BankQuestion, "number">) {
+  return `Q-${q.number}`;
+}
+
+/** The ID as a small mono tag, which selects in one click so it's easy to copy. */
+function CodeTag({ question }: { question: Pick<BankQuestion, "number"> }) {
+  if (!question.number) return null;
+  return <Tag className="font-mono tabular-nums select-all">{questionCode(question)}</Tag>;
+}
 const TYPES = Object.keys(TYPE_LABEL) as QuestionType[];
 
 const isPhoto = (file: File) => /\.(png|jpe?g|webp)$/i.test(file.name);
@@ -322,6 +333,7 @@ function ReviewCard({ question, onChange }: { question: BankQuestion; onChange: 
   return (
     <Card className="gap-3">
       <div className="flex flex-wrap items-center gap-2">
+        <CodeTag question={question} />
         <Tag>{TYPE_LABEL[question.type]}</Tag>
         <Tag tone="info">
           {question.page ? `Scan · page ${question.page}` : question.source === "upload" ? "From a file" : question.source === "ai" ? "AI-written" : "Typed in"}
@@ -401,10 +413,13 @@ function QuestionBody({ question }: { question: Pick<BankQuestion, "text" | "opt
 
 function BankSection({ subject, level, onChange }: { subject: string; level: string; onChange: () => void }) {
   const [topic, setTopic] = useState("");
+  const [search, setSearch] = useState("");
   const [adding, setAdding] = useState(false);
   const [fixing, setFixing] = useState<BankQuestion | null>(null);
   const { data: cover } = useSWR(keys.coverage(subject, level), () => bankCoverage(subject, level));
-  const filter: BankFilter = { subject, level, status: "live", topic: topic || undefined };
+  // Searching looks through the whole bank, every subject, level and status, so a reported ID can always be found.
+  const searching = useDeferredValue(search.trim());
+  const filter: BankFilter = searching ? { search: searching } : { subject, level, status: "live", topic: topic || undefined };
   const { data, error, isLoading } = useSWR(keys.bank(filter), () => listBankQuestions(filter));
   const total = cover?.reduce((n, c) => n + c.easy + c.medium + c.hard, 0) ?? 0;
 
@@ -459,16 +474,40 @@ function BankSection({ subject, level, onChange }: { subject: string; level: str
       )}
       {cover && cover.length > 0 && <p className="text-[13px] text-muted">Counts under 3 are highlighted: those topics and difficulties will need AI questions to fill a drill or paper. Pick a topic to see its questions.</p>}
 
+      <div className="relative">
+        <Search size={16} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted" aria-hidden="true" />
+        <Input
+          type="search"
+          aria-label="Search the bank"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search the whole bank by ID (Q-1042) or words"
+          className="pl-10"
+          autoComplete="off"
+        />
+      </div>
+
       {error && <ErrorNote>Couldn&apos;t load the bank.</ErrorNote>}
       {isLoading && <LoadingRows count={3} />}
-      {data && data.length === 0 && <EmptyState>No approved questions for {topic || `${subject} · ${level}`} yet.</EmptyState>}
+      {data && data.length === 0 && (
+        <EmptyState>{searching ? `Nothing in the bank matches “${searching}”.` : `No approved questions for ${topic || `${subject} · ${level}`} yet.`}</EmptyState>
+      )}
       {data && data.length > 0 && (
         <List>
           {data.slice(0, 100).map((q) => (
             <ListRow
               key={q.id}
+              leading={<CodeTag question={q} />}
               title={q.text.replace(/\*\*/g, "")}
-              meta={`${q.topic} · ${DIFFICULTY_LABEL[q.difficulty]} · ${TYPE_LABEL[q.type]} · ${q.marks} mark${q.marks === 1 ? "" : "s"}`}
+              meta={[
+                ...(searching ? [`${q.subject} · ${q.level}`, q.status === "review" ? "Waiting for review" : ""] : []),
+                q.topic,
+                DIFFICULTY_LABEL[q.difficulty],
+                TYPE_LABEL[q.type],
+                `${q.marks} mark${q.marks === 1 ? "" : "s"}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             >
               {q.source === "ai" && (
                 <Button size="sm" variant="quiet" aria-label="Fix with AI" title="Fix with AI" onClick={() => setFixing(q)}>
@@ -637,6 +676,7 @@ function ReportCard({ reported, onChange }: { reported: ReportedQuestion; onChan
         <Tag tone="warn">
           <Flag size={13} className="mr-1" aria-hidden="true" /> {reported.reports.length} report{reported.reports.length === 1 ? "" : "s"}
         </Tag>
+        <CodeTag question={q} />
         <Tag>
           {q.subject} · {q.level}
         </Tag>

@@ -329,6 +329,8 @@ Without a private writer, the shared AI tops up short drills from the topic name
 
 **Reports from students.** Every practice question has a **Report a problem** link: the answer is wrong, the question isn't clear, a typo, or something else, with a note. Reports show under **Reported by students** at the top of the Question bank screen. **Fix it** lets you edit the question and its answer, **Remove question** deletes it, and **Nothing wrong** closes the reports. When 3 different students report the same question, it's taken out of drills until you fix it or press **Nothing wrong**.
 
+**Question IDs.** Every bank question has a short ID such as **Q-1042**, shown on it in the review queue, the bank's list and student reports (click it once to select it for copying). The search box under **In the bank** finds a question by its ID (`Q-1042`, `q1042`, `#1042` or just `1042`), its full id, or words in its text, options, answer or topic. It searches the whole bank, every subject, level and status, so an ID someone sends you always turns up.
+
 **Fix with AI.** Any question the AI wrote has a **Fix with AI** button: in the review queue, in the bank's list (the sparkle icon) and on student reports, where the students' notes start the message for you. Say what's wrong, and the AI that writes your questions (your private writer, if it's set up) sends back a corrected version. You see it next to the original with a line on what changed. **Use this version** saves it; **Ask again** tries once more with your note; **Keep the original** changes nothing. Questions from files or typed in by you don't have the button: edit those yourself.
 
 ## 10. Before you invite the pilot

@@ -127,6 +127,8 @@ export interface BankFilter {
   difficulty?: 1 | 2 | 3;
   status?: BankStatus;
   upload?: string;
+  /** A question's ID (Q-1042) or words in it. */
+  search?: string;
 }
 
 /* ---------- talking to the server ---------- */
