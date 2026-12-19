@@ -382,26 +382,39 @@
 
 /*
   The admin sky (AdminSky): night falls as you scroll. The dusk layer is the
-  last light on the horizon; the night layer is cool moonlight rising in the
-  corner, a darker zenith and near-black ground. Script crossfades the two with the page.
+  violet afterglow still arcing overhead, with a breath of lamplight where
+  the sun went; the night layer is a deep indigo zenith and cool moonlight.
+  Script crossfades the two with the page. The ground stays near-black in
+  both.
 */
 .admin-sky {
   /* Its own base, so it fully covers the body's sky behind it. */
   background:
-    radial-gradient(120% 60% at 50% -12%, oklch(0.42 0.13 292 / 0.2), transparent 62%),
-    linear-gradient(0deg, oklch(0.085 0.018 275), transparent 48%),
+    linear-gradient(0deg, oklch(0.075 0.016 275) 0%, oklch(0.1 0.02 275) 22%, transparent 55%),
     var(--color-canvas);
 }
 .admin-sky-dusk {
   background:
-    radial-gradient(60% 14% at 50% 106%, oklch(0.84 0.145 80 / 0.07), transparent 70%),
-    radial-gradient(130% 42% at 50% 120%, oklch(0.42 0.13 292 / 0.3), oklch(0.26 0.09 285 / 0.1) 46%, transparent 74%);
+    radial-gradient(55% 32% at 96% -4%, oklch(0.84 0.145 80 / 0.1), transparent 70%),
+    radial-gradient(85% 48% at 78% -8%, oklch(0.5 0.13 300 / 0.34), transparent 70%),
+    radial-gradient(150% 72% at 42% -14%, oklch(0.42 0.13 292 / 0.6), oklch(0.26 0.09 285 / 0.32) 42%, transparent 74%);
 }
 .admin-sky-night {
   background:
-    radial-gradient(70% 55% at 92% -10%, oklch(0.55 0.08 250 / 0.16), transparent 64%),
-    linear-gradient(180deg, oklch(0.1 0.022 275 / 0.5), transparent 55%),
-    linear-gradient(0deg, oklch(0.06 0.016 275 / 0.9), transparent 45%);
+    radial-gradient(60% 46% at 90% -6%, oklch(0.6 0.05 262 / 0.16), transparent 66%),
+    radial-gradient(120% 70% at 30% 0%, oklch(0.26 0.09 285 / 0.42), transparent 70%),
+    linear-gradient(0deg, oklch(0.06 0.016 275 / 0.85), transparent 42%);
+}
+
+/* The Nightfall sparkle in the admin sky: breathes slowly, each on its own beat. */
+@keyframes sky-sparkle {
+  0%, 100% { opacity: var(--o, 0.95); transform: scale(1); }
+  50% { opacity: calc(var(--o, 0.95) * 0.5); transform: scale(0.72); }
+}
+.sky-sparkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sky-sparkle var(--d, 6s) ease-in-out var(--delay, 0s) infinite;
 }
 
 /*
@@ -441,6 +454,7 @@
   .comet-trail,
   .comet-head,
   .star-twinkle,
+  .sky-sparkle,
   .mark-rise .brand-sun,
   .mark-rise .brand-star {
     animation: none;
