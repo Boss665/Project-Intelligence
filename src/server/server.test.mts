@@ -447,12 +447,34 @@ test("a student can turn on two-step sign-in, and then signing in needs the code
   assert.equal(((await enabled.json()) as { twoFactor: boolean }).twoFactor, true);
   assert.equal((await api("GET", "me", { cookie: other })).status, 401, "other devices are signed out");
 
-  const login = (totpCode?: string) => api("POST", "auth/login", { json: { email, password: "student-pass", totpCode } });
+  const login = (totpCode?: string, password = "student-pass") => api("POST", "auth/login", { json: { email, password, totpCode } });
+  // A wrong password says nothing about a code, so nobody learns which accounts have one.
+  const wrong = await login(undefined, "wrong-pass");
+  assert.equal(wrong.status, 401);
+  assert.equal(((await wrong.json()) as { code?: string }).code, undefined);
+  // A right password opens the code step: no session yet, just a ticket.
   const asked = await login();
-  assert.equal(asked.status, 401);
-  assert.equal(((await asked.json()) as { code: string }).code, "totp");
+  assert.equal(asked.status, 200);
+  assert.equal(asked.headers.get("set-cookie"), null, "no session before the code");
+  const { needsCode, ticket } = (await asked.json()) as { needsCode: boolean; ticket: string };
+  assert.equal(needsCode, true);
+  const code = (t: string, totpCode: string, ip?: string) => api("POST", "auth/login/code", { json: { ticket: t, totpCode }, ip });
   // The code used to turn it on can't be reused; the next step's code works (one step ahead is allowed).
-  assert.equal((await login(totpCode(secret, step))).status, 401, "a used code is refused");
+  assert.equal((await code(ticket, totpCode(secret, step))).status, 401, "a used code is refused");
+  assert.equal((await code("made-up", totpCode(secret, step + 1))).status, 401, "a ticket nobody was given is refused");
+  assert.equal((await code(ticket, totpCode(secret, step + 1), "198.51.100.200")).status, 401, "a ticket only works from the address that got it");
+  const signedIn = await code(ticket, totpCode(secret, step + 1));
+  assert.equal(signedIn.status, 200);
+  assert.ok(signedIn.headers.get("set-cookie")?.includes("sid="));
+  assert.equal((await code(ticket, totpCode(secret, step + 1))).status, 401, "a ticket works once");
+
+  // Too many wrong codes on one ticket and the sign-in starts again.
+  const second = ((await (await login()).json()) as { ticket: string }).ticket;
+  for (let i = 0; i < 5; i++) assert.equal((await code(second, "000000")).status, 401);
+  const expired = await code(second, totpCode(secret, step + 1));
+  assert.equal(((await expired.json()) as { code: string }).code, "code-expired");
+  // The code still works in one go with the password, as before.
+  db().prepare("UPDATE users SET totp_last_step = 0 WHERE id = ?").run(id);
   assert.equal((await login(totpCode(secret, step + 1))).status, 200);
 
   // The admin can turn it off for someone who lost their phone.

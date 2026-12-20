@@ -195,7 +195,15 @@ export interface SessionInfo {
 export const getSession = () => get<SessionInfo>("/auth/session");
 
 /** Signs in with a password (plus an app code once asked for it), or, for the admin, with the backup code alone. */
-export const signIn = (input: { email: string; password?: string; totpCode?: string; backupCode?: string; turnstileToken: string }) => call<SessionInfo>("POST", "/auth/login", input, true);
+/** A right password on an account with an authenticator app: the code step comes next, with this ticket. */
+export interface CodeStep {
+  needsCode: true;
+  ticket: string;
+}
+export const signIn = (input: { email: string; password?: string; totpCode?: string; backupCode?: string; turnstileToken: string }) =>
+  call<SessionInfo | CodeStep>("POST", "/auth/login", input, true);
+/** The code step of a sign-in: no password or robot check again, just the code. */
+export const signInCode = (ticket: string, totpCode: string) => call<SessionInfo>("POST", "/auth/login/code", { ticket, totpCode }, true);
 
 /** Emails a password-reset link. The answer is the same whether or not the address has an account. */
 export const forgotPassword = (input: { email: string; turnstileToken: string; site?: Site }) => call<{ ok: true }>("POST", "/auth/forgot", input, true);

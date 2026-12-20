@@ -284,6 +284,46 @@ const CREDENTIAL_ATTEMPTS_PER_EMAIL = 24;
 /** Wrong two-step codes allowed per account per window, whichever addresses they come from. */
 const TOTP_FAILS_PER_ACCOUNT = 10;
 
+/** How long the code step of a sign-in stays open once the password was right. */
+const CODE_STEP_MS = 5 * 60_000;
+/** Wrong codes on one code step before the sign-in has to start again. */
+const CODE_STEP_TRIES = 5;
+/**
+ * Sign-ins whose password was right, waiting for the authenticator code, by
+ * the hash of the ticket the browser holds. The code step needs no second
+ * password or robot check, so the code box can come up as a step of its own.
+ * shortcut: in memory, per process, like the rate limits; a restart only
+ * means signing in again.
+ */
+const awaitingCode = new Map<string, { userId: string; ip: string; expires: number; tries: number }>();
+
+/** Opens the code step for a user whose password was right; returns the ticket for the browser. */
+function openCodeStep(userId: string, ip: string) {
+  const now = Date.now();
+  for (const [k, v] of awaitingCode) if (v.expires <= now) awaitingCode.delete(k);
+  const ticket = newToken();
+  awaitingCode.set(sha256(ticket), { userId, ip, expires: now + CODE_STEP_MS, tries: 0 });
+  return ticket;
+}
+
+/** Checks an authenticator code for a sign-in; throws if it's wrong or too many were. */
+function checkSignInCode(user: UserRow, code: string) {
+  // Per account as well as per address, so spreading guesses over many addresses doesn't help.
+  const accountKey = `totp-login:${user.id}`;
+  if (tooManyAttempts(accountKey, TOTP_FAILS_PER_ACCOUNT)) throw new HttpError(429, "Too many wrong codes. Wait 15 minutes and try again.");
+  const step = checkTotp(decrypt(user.totp_secret), code, user.totp_last_step);
+  if (step === null) {
+    recordAttempt(accountKey, WINDOW);
+    throw new HttpError(401, "That code isn't right. Try the newest code in your app.", "totp");
+  }
+  db().prepare("UPDATE users SET totp_last_step = ? WHERE id = ?").run(step, user.id);
+}
+
+function signedIn(user: UserRow, ip: string, how: string) {
+  if (user.role === "admin") adminSignedIn(user, ip, how);
+  return withCookie({ role: user.role, status: user.status }, startSession(user.id));
+}
+
 const signIn: Handler = async ({ request }) => {
   const input = await body(request);
   const email = text(input.email, 200).toLowerCase();
@@ -316,23 +356,43 @@ const signIn: Handler = async ({ request }) => {
   if (!user || blocked || !passwordOk) throw new HttpError(401, "That email or password isn't right.");
   refundAttempt(emailKey); // Wrong authenticator codes are tracked separately below.
   if (user.totp_secret) {
-    if (!input.totpCode) {
-      refundAttempt(key); // the password was right; asking for the code isn't a failed try
-      throw new HttpError(401, "Enter the 6-digit code from your authenticator app.", "totp");
-    }
-    // Per account as well as per address, so spreading guesses over many addresses doesn't help.
-    const accountKey = `totp-login:${user.id}`;
-    if (tooManyAttempts(accountKey, TOTP_FAILS_PER_ACCOUNT)) throw new HttpError(429, "Too many wrong codes. Wait 15 minutes and try again.");
-    const step = checkTotp(decrypt(user.totp_secret), input.totpCode, user.totp_last_step);
-    if (step === null) {
-      recordAttempt(accountKey, WINDOW);
-      throw new HttpError(401, "That code isn't right. Try the newest code in your app.", "totp");
-    }
-    db().prepare("UPDATE users SET totp_last_step = ? WHERE id = ?").run(step, user.id);
+    refundAttempt(key); // the password was right; asking for the code isn't a failed try
+    // Only now, with the password right, is the code asked for, so the form can't tell anyone which accounts have one.
+    if (!input.totpCode) return { needsCode: true, ticket: openCodeStep(user.id, ip) };
+    checkSignInCode(user, typeof input.totpCode === "string" ? input.totpCode : "");
   }
   refundAttempt(key);
-  if (user.role === "admin") adminSignedIn(user, ip, user.totp_secret ? "password and app code" : "password only");
-  return withCookie({ role: user.role, status: user.status }, startSession(user.id));
+  return signedIn(user, ip, user.totp_secret ? "password and app code" : "password only");
+};
+
+/** The code step of a sign-in: the ticket from a right password, and the authenticator code. */
+const signInCode: Handler = async ({ request }) => {
+  const input = await body(request);
+  const ip = clientIp(request);
+  if (takeAttempt(`login-code:${ip}`, 30, WINDOW)) throw new HttpError(429, "Too many tries. Wait 15 minutes and try again.");
+  const hash = sha256(text(input.ticket, 100));
+  const waiting = awaitingCode.get(hash);
+  const again = new HttpError(401, "That sign-in timed out. Enter your password again.", "code-expired");
+  // Bound to the address the password came from, so a ticket that leaks can't be used elsewhere.
+  if (!waiting || waiting.ip !== ip) throw again;
+  if (waiting.expires <= Date.now()) {
+    awaitingCode.delete(hash);
+    throw again;
+  }
+  const user = db().prepare("SELECT * FROM users WHERE id = ?").get(waiting.userId) as UserRow | undefined;
+  if (!user || !user.totp_secret || (user.role === "admin" && !adminIpAllowed(ip))) {
+    awaitingCode.delete(hash);
+    throw again;
+  }
+  try {
+    checkSignInCode(user, text(input.totpCode, 20));
+  } catch (error) {
+    if (++waiting.tries >= CODE_STEP_TRIES) awaitingCode.delete(hash);
+    throw error;
+  }
+  awaitingCode.delete(hash);
+  refundAttempt(`login-code:${ip}`);
+  return signedIn(user, ip, "password and app code");
 };
 
 /* ---------- forgotten password, by email ---------- */
@@ -2246,6 +2306,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/health", "public", () => ({ ok: true })],
   ["POST", "/auth/signup", "public", signUp],
   ["POST", "/auth/login", "public", signIn],
+  ["POST", "/auth/login/code", "public", signInCode],
   ["POST", "/auth/forgot", "public", forgotPassword],
   ["POST", "/auth/reset", "public", resetPassword],
   ["POST", "/auth/logout", "public", signOut],
