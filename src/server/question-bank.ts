@@ -766,7 +766,7 @@ export function setStatus(ids: string[], status: BankStatus) {
 export function deleteQuestions(ids: string[]) {
   const remove = db().prepare("DELETE FROM questions WHERE id = ?");
   let removed = 0;
-  for (const id of ids.slice(0, 500)) removed += Number(remove.run(id).changes);
+  for (const id of ids) removed += Number(remove.run(id).changes);
   return { removed };
 }
 
@@ -806,6 +806,27 @@ export async function undoUpload(id: string) {
     await removePages(JSON.parse(row.page_files) as string[]);
   }
   return { removed, kept: left };
+}
+
+/**
+ * Deletes an uploaded document: its record and saved page images. With
+ * `questions` "all", every question read from it goes too; otherwise the
+ * ones already approved stay in the bank (no longer linked to the file)
+ * and only those still in review are removed. Returns the ids removed, so
+ * their reports can be closed.
+ */
+export async function deleteUpload(id: string, questions: "all" | "unapproved") {
+  const conn = db();
+  const row = conn.prepare("SELECT page_files FROM question_uploads WHERE id = ?").get(id) as { page_files: string } | undefined;
+  if (!row) throw new HttpError(404, "Upload not found.");
+  const gone = (
+    conn.prepare(`SELECT id FROM questions WHERE upload_id = ?${questions === "all" ? "" : " AND status = 'review'"}`).all(id) as Array<{ id: string }>
+  ).map((r) => r.id);
+  deleteQuestions(gone);
+  const kept = Number(conn.prepare("UPDATE questions SET upload_id = '' WHERE upload_id = ?").run(id).changes);
+  conn.prepare("DELETE FROM question_uploads WHERE id = ?").run(id);
+  await removePages(JSON.parse(row.page_files) as string[]);
+  return { removed: gone.length, kept, ids: gone };
 }
 
 /** Live questions for a subject and level, counted by topic and difficulty. */

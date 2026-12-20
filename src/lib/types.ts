@@ -504,6 +504,30 @@ export interface BankCoverage {
   hard: number;
 }
 
+/**
+ * Questions in the bank that are the same question added more than once.
+ * reason: "exact" the same words; "close" nearly the same words and the same
+ * numbers; "ai" the private writer says they ask the same thing.
+ */
+export interface DuplicateGroup {
+  /** The copy suggested to keep; the others are the extras. */
+  keep: string;
+  reason: "exact" | "close" | "ai";
+  /** The copy to keep first. */
+  questions: BankQuestion[];
+}
+
+export interface DuplicateScan {
+  groups: DuplicateGroup[];
+  /** Questions looked at. */
+  scanned: number;
+  /** Copies that would be removed, keeping one of each. */
+  extras: number;
+  /** Batches the private writer checked (0 without the AI). */
+  aiChecked: number;
+  problems: string[];
+}
+
 /* ---------- Practice (drills and test papers) ---------- */
 
 /** A question as a student sees it before answering: no answer or explanation. */

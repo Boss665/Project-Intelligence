@@ -1,5 +1,6 @@
 "use client";
 
+import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import {
@@ -18,7 +19,7 @@ import {
 } from "@/components/ui/core";
 import { Field, Segmented, Select } from "@/components/ui/form";
 import { LevelPicker } from "@/components/ui/level-picker";
-import { defaultPromptText, keys, listPromptVersions, restorePromptVersion, savePromptVersion } from "@/lib/api";
+import { clearPromptHistory, defaultPromptText, deletePromptVersion, keys, listPromptVersions, restorePromptVersion, savePromptVersion } from "@/lib/api";
 import { SUBJECTS } from "@/lib/config";
 import { buildSystemPrompt, PROMPT_VALUES, SYLLABUS_WORD_LIMIT } from "@/lib/prompts";
 import type { Mode, PromptBlock, TierId } from "@/lib/types";
@@ -113,6 +114,34 @@ export function PromptsScreen() {
     }
   }
 
+  async function removeVersion(id: string) {
+    setBusy(true);
+    try {
+      await deletePromptVersion(id);
+      await mutate(keys.promptVersions);
+      setNote("Removed that version.");
+    } catch {
+      setNote("Couldn't remove it. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearHistory() {
+    const old = history.length - 1;
+    if (!window.confirm(`Remove ${old} old version${old === 1 ? "" : "s"} of this prompt? The version in use stays. This can't be undone.`)) return;
+    setBusy(true);
+    try {
+      const done = await clearPromptHistory(block);
+      await mutate(keys.promptVersions);
+      setNote(`Cleared ${done.removed} old version${done.removed === 1 ? "" : "s"}.`);
+    } catch {
+      setNote("Couldn't clear the history. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <Page wide>
       <PageHeader eyebrow="Admin" title="System prompts" description="Edit the instructions each AI tier follows. Changes apply from the next message." />
@@ -183,16 +212,31 @@ export function PromptsScreen() {
         />
       )}
 
-      <Section title="Version history" count={history.length}>
+      <Section
+        title="Version history"
+        count={history.length}
+        actions={
+          history.length > 1 ? (
+            <Button size="sm" onClick={() => void clearHistory()} disabled={busy}>
+              <Trash2 size={15} aria-hidden="true" /> Clear old versions
+            </Button>
+          ) : undefined
+        }
+      >
         <List>
           {history.map((v) => (
             <ListRow key={v.id} title={`Saved ${v.savedOn}`} meta={`by ${v.savedBy} · ${v.text.length.toLocaleString()} characters`}>
               {v.current ? (
                 <Tag>Current</Tag>
               ) : (
-                <Button onClick={() => restore(v.id)} disabled={busy}>
-                  Restore
-                </Button>
+                <>
+                  <Button onClick={() => restore(v.id)} disabled={busy}>
+                    Restore
+                  </Button>
+                  <Button variant="quiet" aria-label={`Remove the version saved ${v.savedOn}`} title="Remove this version" onClick={() => void removeVersion(v.id)} disabled={busy}>
+                    <Trash2 size={15} aria-hidden="true" />
+                  </Button>
+                </>
               )}
             </ListRow>
           ))}

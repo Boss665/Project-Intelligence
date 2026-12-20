@@ -87,6 +87,7 @@ import { appOrigin, chatOrigin, resetEmail, sendMail } from "./mail";
 import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, type StoredGateway, type StoredWriter } from "./db";
 import { extractText } from "./extract";
 import * as bank from "./question-bank";
+import * as prune from "./question-prune";
 import * as reports from "./question-reports";
 import * as templates from "./templates";
 import * as papers from "./papers";
@@ -979,6 +980,35 @@ const generateBankQuestions: Handler = async ({ request, user }) => {
   });
 };
 
+/** Repeated questions in a subject and level, found by code and, if asked, the private writer. Removes nothing. */
+const findBankDuplicates: Handler = async ({ request, user }) => {
+  const input = await body(request);
+  return prune.findDuplicates(user, {
+    subject: text(input.subject, 60),
+    level: text(input.level, 60),
+    topic: text(input.topic, 100) || undefined,
+    useAI: input.useAI === true,
+  });
+};
+
+/** Removes the extra copies the admin confirmed, keeping the copy chosen in each group. */
+const pruneBankDuplicates: Handler = async ({ request }) => {
+  const input = await body(request);
+  const groups = (Array.isArray(input.groups) ? input.groups : [])
+    .filter((g): g is Record<string, unknown> => Boolean(g) && typeof g === "object")
+    .map((g) => ({ keep: text(g.keep, 60), remove: ids(g.remove) }))
+    .filter((g) => g.keep && g.remove.length);
+  if (groups.length === 0) throw new HttpError(400, "Pick the copies to remove.");
+  return prune.pruneDuplicates(groups);
+};
+
+/** Deletes an uploaded document; ?questions=all also removes every question read from it. */
+const deleteBankUpload: Handler = async ({ params, url }) => {
+  const done = await bank.deleteUpload(params.id, url.searchParams.get("questions") === "all" ? "all" : "unapproved");
+  reports.closeReportsFor(done.ids);
+  return { removed: done.removed, kept: done.kept };
+};
+
 const listQuestionReports: Handler = () => reports.listReports();
 
 const resolveQuestionReports: Handler = async ({ request, params }) => {
@@ -1613,6 +1643,20 @@ const postPrompt: Handler = async ({ request, user }) => {
   const input = await body(request);
   const promptText = typeof input.text === "string" ? input.text.slice(0, 50_000) : "";
   return savePrompt(oneOf(input.block, BLOCKS, "Unknown prompt block."), promptText, user.name);
+};
+
+/** Removes one old prompt version. The version in use can't be removed. */
+const deletePromptVersion: Handler = ({ params }) => {
+  const old = db().prepare("SELECT current FROM prompt_versions WHERE id = ?").get(params.id) as { current: number } | undefined;
+  if (!old) throw new HttpError(404, "Version not found.");
+  if (old.current === 1) throw new HttpError(400, "That's the version in use. Save or restore another one first.");
+  db().prepare("DELETE FROM prompt_versions WHERE id = ?").run(params.id);
+};
+
+/** Clears a prompt's history: every old version of the block goes, the one in use stays. */
+const clearPromptHistory: Handler = ({ url }) => {
+  const block = oneOf(url.searchParams.get("block"), BLOCKS, "Unknown prompt block.");
+  return { removed: Number(db().prepare("DELETE FROM prompt_versions WHERE block = ? AND current = 0").run(block).changes) };
 };
 
 const restorePrompt: Handler = ({ params, user }) => {
@@ -2306,6 +2350,8 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/admin/prompts", "admin", listPrompts],
   ["POST", "/admin/prompts", "admin", postPrompt],
   ["POST", "/admin/prompts/:id/restore", "admin", restorePrompt],
+  ["DELETE", "/admin/prompts", "admin", clearPromptHistory],
+  ["DELETE", "/admin/prompts/:id", "admin", deletePromptVersion],
   ["PUT", "/admin/plans", "admin", putPlans],
   ["GET", "/admin/promo-codes", "admin", listPromos],
   ["POST", "/admin/promo-codes", "admin", addPromo],
@@ -2316,6 +2362,8 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/admin/questions/coverage", "admin", bankCoverage],
   ["POST", "/admin/questions/review", "admin", reviewBank],
   ["POST", "/admin/questions/generate", "admin", generateBankQuestions],
+  ["POST", "/admin/questions/duplicates", "admin", findBankDuplicates],
+  ["POST", "/admin/questions/prune", "admin", pruneBankDuplicates],
   ["GET", "/admin/question-reports", "admin", listQuestionReports],
   ["POST", "/admin/question-reports/:id", "admin", resolveQuestionReports],
   ["GET", "/admin/templates", "admin", listTemplates],
@@ -2334,6 +2382,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/admin/question-uploads", "admin", listBankUploads],
   ["POST", "/admin/question-uploads", "admin", uploadQuestions],
   ["DELETE", "/admin/question-uploads/:id", "admin", undoBankUpload],
+  ["DELETE", "/admin/question-uploads/:id/file", "admin", deleteBankUpload],
   ["GET", "/admin/question-uploads/:id/pages/:page", "admin", bankPage],
   ["GET", "/admin/question-template.csv", "admin", bankTemplate],
   ["GET", "/admin/papers", "admin", listAdminPapers],

@@ -21,6 +21,7 @@ import type {
   Difficulty,
   BankCoverage,
   BankQuestion,
+  DuplicateScan,
   BankStatus,
   BillingSettings,
   ChatList,
@@ -445,6 +446,12 @@ export const reviewBankQuestions = (action: "approve" | "reject", ids: string[])
   call<{ changed?: number; removed?: number }>("POST", "/admin/questions/review", { action, ids });
 export const generateBankQuestions = (input: { subject: string; level: string; topic: string; count: number; difficulty?: Difficulty }) =>
   call<{ added: number; modelledOn: number }>("POST", "/admin/questions/generate", input);
+/** Finds questions added more than once; with useAI the private writer also checks for reworded copies. Removes nothing. */
+export const findBankDuplicates = (input: { subject: string; level: string; topic?: string; useAI: boolean }) =>
+  call<DuplicateScan>("POST", "/admin/questions/duplicates", input);
+/** Removes each group's extra copies, keeping the one chosen. */
+export const pruneBankDuplicates = (groups: Array<{ keep: string; remove: string[] }>) =>
+  call<{ removed: number; approved: number }>("POST", "/admin/questions/prune", { groups });
 export const listQuestionReports = () => get<ReportedQuestion[]>("/admin/question-reports");
 export const resolveQuestionReports = (questionId: string, action: "fixed" | "dismissed") =>
   call<{ closed: number }>("POST", `/admin/question-reports/${questionId}`, { action });
@@ -469,6 +476,9 @@ export async function testQuestionWriter(input: { url: string; newKey?: string }
 }
 export const listQuestionUploads = () => get<QuestionUpload[]>("/admin/question-uploads");
 export const undoQuestionUpload = (id: string) => call<{ removed: number; kept: number }>("DELETE", `/admin/question-uploads/${id}`);
+/** Deletes an uploaded file. "all" also removes every question read from it; otherwise approved ones stay. */
+export const deleteQuestionUpload = (id: string, questions: "all" | "unapproved") =>
+  call<{ removed: number; kept: number }>("DELETE", `/admin/question-uploads/${id}/file?questions=${questions}`);
 /** Where the browser downloads the question bank CSV template from. */
 export const QUESTION_TEMPLATE_URL = "/api/admin/question-template.csv";
 
@@ -568,6 +578,10 @@ export const savePromptVersion = (block: PromptBlock, text: string) =>
   call<PromptVersion>("POST", "/admin/prompts", { block, text });
 
 export const restorePromptVersion = (id: string) => call<PromptVersion>("POST", `/admin/prompts/${id}/restore`);
+/** Removes one old version (not the one in use). */
+export const deletePromptVersion = (id: string) => call<void>("DELETE", `/admin/prompts/${id}`);
+/** Removes every old version of a prompt; the one in use stays. */
+export const clearPromptHistory = (block: PromptBlock) => call<{ removed: number }>("DELETE", `/admin/prompts?block=${block}`);
 
 /** The text the app ships with, for a "reset to default" button. */
 export function defaultPromptText(block: PromptBlock) {
