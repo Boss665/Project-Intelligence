@@ -332,7 +332,9 @@ async function answer(user: UserRow, input: GenerateInput): Promise<string> {
   const tier = input.marking ? markingTier(user) : pickTier(user, input.tier);
   if (!tier.modelId.trim()) throw new HttpError(503, `${tier.name} isn't set up yet. Ask your admin to choose its model.`);
 
-  checkLimits(user.id, planOf(user), { marking: input.marking });
+  // Admins aren't held to a plan's 5-hour, daily or weekly limits (reading uploads, generating, testing).
+  // The app's monthly spend cap below still applies to everyone.
+  if (user.role !== "admin") checkLimits(user.id, planOf(user), { marking: input.marking });
   const spend = getSetting<SpendSettings>("spend");
   const monthlyLimit = Number(spend.monthlyLimit);
   if (spend.blockAtLimit && monthlyLimit > 0 && monthCost() >= monthlyLimit) {

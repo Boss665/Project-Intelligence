@@ -3065,3 +3065,32 @@ test("old prompt versions can be removed one at a time or cleared, and the one i
   // Put the prompt back as it was for the tests after this one.
   await api("POST", "admin/prompts", { cookie: admin, json: { block: "shared", text: before.text } });
 });
+
+test("the admin isn't held to the per-minute upload cap or a plan's usage limits; students still are", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.95" });
+  const admin = newAdminCookie();
+  const csv = (n: number) => `topic,difficulty,type,text,marks,answer\nRates,easy,short,Upload cap question ${n}?,1,1\n`;
+  // More than the 6 a minute other heavy file requests are held to.
+  for (let n = 1; n <= 10; n++) {
+    assert.equal((await api("POST", "admin/question-uploads", { cookie: admin, form: bankForm(`cap-${n}.csv`, csv(n), "Cap Test") })).status, 200, `upload ${n}`);
+  }
+
+  // An admin far over the Contributor plan's limits still has papers read by the AI.
+  const id = newId("u");
+  db().prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Admin', ?, 'x', 'admin', 'active', ?)").run(id, `${id}@test.sg`, Date.now());
+  db().prepare("INSERT INTO usage (user_id, mode, tier, model, provider, ok, units, created_at) VALUES (?, 'worksheets', 'pro', 'm', 'p', 1, 900000000, ?)").run(id, Date.now());
+  const gateway = await fakeVisionGateway(() => ({ questions: [{ topic: "Rates", difficulty: 1, type: "short", text: "A tap fills 2 litres a minute. How long for 10 litres?", marks: 1, answer: "5 minutes" }] }));
+  try {
+    const read = await api("POST", "admin/question-uploads", { cookie: cookieFor(id), form: bankForm("paper.txt", "1. A tap fills 2 litres a minute. How long for 10 litres?", "Cap Test") });
+    assert.equal(read.status, 200);
+    assert.equal(((await read.json()) as { found: number }).found, 1);
+
+    // The same usage on a student's account blocks them.
+    const student = addLevelStudent("Primary 6");
+    db().prepare("INSERT INTO usage (user_id, mode, tier, model, provider, ok, units, created_at) VALUES (?, 'worksheets', 'pro', 'm', 'p', 1, 900000000, ?)").run(student, Date.now());
+    const blocked = await api("POST", "practice/drills", { cookie: cookieFor(student), json: { subject: "Mathematics", topics: ["Rates"], fresh: true } });
+    assert.equal(blocked.status, 429);
+  } finally {
+    gateway.close();
+  }
+});

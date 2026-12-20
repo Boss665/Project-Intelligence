@@ -2470,7 +2470,10 @@ export async function handle(request: Request, segments: string[]): Promise<Resp
       if (user) {
         rateLimit("user", user.id);
         const heavy = HEAVY[`${method} ${pattern}`];
-        if (heavy) rateLimit(heavy, user.id);
+        // The admin's own uploads and downloads (question papers, syllabus files) aren't capped per minute:
+        // only the admin can send them, and a stack of papers shouldn't be held up. AI jobs still are.
+        const adminFiles = heavy === "files" && access === "admin";
+        if (heavy && !adminFiles) rateLimit(heavy, user.id);
         // Many accounts from one address can't add up to more AI than RATE_LIMITS.aiIp allows.
         if (heavy === "ai") rateLimit("aiIp", ip);
       }
