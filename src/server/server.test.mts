@@ -2933,3 +2933,135 @@ test("bank questions get a short number ID, and the bank can be searched by it o
   assert.deepEqual(await find("100% solid_"), [second.id], "% and _ are matched as typed");
   assert.equal((await api("GET", "admin/questions?search=Q-1", { cookie: cookieFor(addStudent()) })).status, 403);
 });
+
+/* ---------- pruning repeated questions, deleting uploads, clearing prompt history ---------- */
+
+test("repeated questions are found in code, the best copy is kept, and only confirmed extras are removed", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.91" });
+  const admin = newAdminCookie();
+  const subject = "Prune Test";
+  const level = "Primary 4";
+  const add = async (text: string, extra: Record<string, unknown> = {}) =>
+    ((await (await api("POST", "admin/questions", { cookie: admin, json: { subject, level, question: { topic: "Money", difficulty: 1, type: "short", text, marks: 1, answer: "1", ...extra } } })).json()) as { id: string });
+  const first = await add("Ali has $5 and spends $2. How much is left?");
+  const copy = await add("ali has $5 and spends $2 — how much is left");
+  const close = await add("Ali has $5 and he spends $2. How much money is left?");
+  const otherNumbers = await add("Ali has $9 and spends $4. How much is left?");
+  const different = await add("A pen costs $2. How much do 3 pens cost?");
+  // A copy that's still in review, from an upload, isn't the one kept.
+  const csv = "topic,difficulty,type,text,marks,answer\nMoney,easy,short,A pen costs $2. How much do 3 pens cost?,1,$6\n";
+  const upload = (await (await api("POST", "admin/question-uploads", { cookie: admin, form: bankForm("again.csv", csv, subject, level) })).json()) as { id: string };
+
+  const find = (json: Record<string, unknown> = {}) => api("POST", "admin/questions/duplicates", { cookie: admin, json: { subject, level, ...json } });
+  assert.equal((await api("POST", "admin/questions/duplicates", { cookie: cookieFor(addStudent()), json: { subject, level } })).status, 403);
+  assert.equal((await find({ useAI: true })).status, 400, "the AI check needs the private writer");
+  const scan = (await (await find()).json()) as { groups: Array<{ keep: string; reason: string; questions: Array<{ id: string; status: string }> }>; scanned: number; extras: number };
+  assert.equal(scan.scanned, 6);
+  assert.equal(scan.groups.length, 2);
+  assert.equal(scan.extras, 3);
+  const money = scan.groups.find((g) => g.keep === first.id)!;
+  assert.deepEqual(new Set(money.questions.map((q) => q.id)), new Set([first.id, copy.id, close.id]));
+  assert.equal(money.reason, "close");
+  assert.ok(!scan.groups.some((g) => g.questions.some((q) => q.id === otherNumbers.id)), "different numbers are a different question");
+  const pens = scan.groups.find((g) => g.questions.some((q) => q.id === different.id))!;
+  assert.equal(pens.keep, different.id, "the approved copy is kept over the one in review");
+  assert.equal(pens.reason, "exact");
+
+  // Finding removes nothing.
+  assert.equal((db().prepare("SELECT COUNT(*) AS n FROM questions WHERE subject = ?").get(subject) as { n: number }).n, 6);
+  // The admin keeps a different copy in the money group.
+  const pruned = (await (
+    await api("POST", "admin/questions/prune", { cookie: admin, json: { groups: [{ keep: close.id, remove: [first.id, copy.id] }, { keep: pens.keep, remove: pens.questions.map((q) => q.id) }] } })
+  ).json()) as { removed: number; approved: number };
+  assert.deepEqual(pruned, { removed: 3, approved: 0 });
+  const left = (db().prepare("SELECT id FROM questions WHERE subject = ? ORDER BY number").all(subject) as Array<{ id: string }>).map((r) => r.id);
+  assert.deepEqual(left, [close.id, otherNumbers.id, different.id]);
+  assert.equal(((await (await find()).json()) as { groups: unknown[] }).groups.length, 0);
+  assert.equal((await api("POST", "admin/questions/prune", { cookie: admin, json: { groups: [] } })).status, 400);
+  void upload;
+});
+
+test("the private writer finds reworded copies, and keeping a copy in review approves it in place of the live one removed", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.92" });
+  const admin = newAdminCookie();
+  const subject = "Prune AI Test";
+  const level = "Primary 3";
+  const add = async (text: string) =>
+    ((await (await api("POST", "admin/questions", { cookie: admin, json: { subject, level, question: { topic: "Time", difficulty: 2, type: "short", text, marks: 1, answer: "4 pm" } } })).json()) as { id: string });
+  const a = await add("A film starts at 2 pm and lasts 2 hours. When does it end?");
+  const b = await add("How late is it when a 2-hour film that began at 2 pm finishes?");
+  await add("A lesson starts at 9 am and lasts 45 minutes. When does it end?");
+  const writer = await fakeWriter(() => ({ groups: [[1, 2]] }));
+  setSetting("question_writer", { url: writer.url, keyEnc: null, keyLast4: null, model: "qwen" });
+  try {
+    const plain = (await (await api("POST", "admin/questions/duplicates", { cookie: admin, json: { subject, level } })).json()) as { groups: unknown[] };
+    assert.equal(plain.groups.length, 0, "code alone doesn't match reworded questions");
+    assert.equal(writer.requests.length, 0);
+    const scan = (await (await api("POST", "admin/questions/duplicates", { cookie: admin, json: { subject, level, useAI: true } })).json()) as {
+      groups: Array<{ keep: string; reason: string; questions: Array<{ id: string }> }>;
+      aiChecked: number;
+    };
+    assert.equal(writer.requests.length, 1);
+    assert.ok(writer.requests[0].text.includes("A film starts at 2 pm"), "the private writer reads the topic's questions");
+    assert.equal(scan.aiChecked, 1);
+    assert.equal(scan.groups.length, 1);
+    assert.equal(scan.groups[0].reason, "ai");
+    assert.deepEqual(scan.groups[0].questions.map((q) => q.id), [a.id, b.id]);
+
+    // b goes back to review; keeping it and removing the live a approves b.
+    await api("PATCH", `admin/questions/${b.id}`, { cookie: admin, json: { status: "review" } });
+    const pruned = (await (await api("POST", "admin/questions/prune", { cookie: admin, json: { groups: [{ keep: b.id, remove: [a.id] }] } })).json()) as { removed: number; approved: number };
+    assert.deepEqual(pruned, { removed: 1, approved: 1 });
+    assert.equal((db().prepare("SELECT status FROM questions WHERE id = ?").get(b.id) as { status: string }).status, "live");
+  } finally {
+    setSetting("question_writer", { url: "", keyEnc: null, keyLast4: null, model: "" });
+    writer.close();
+  }
+});
+
+test("an uploaded document can be deleted, keeping its approved questions or removing all of them", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.93" });
+  const admin = newAdminCookie();
+  const csv = "topic,difficulty,type,text,marks,answer\nDecimals,easy,short,Delete test one?,1,1\nDecimals,easy,short,Delete test two?,1,2\n";
+  const upload = async () => {
+    const u = (await (await api("POST", "admin/question-uploads", { cookie: admin, form: bankForm("delete.csv", csv, "Delete Test") })).json()) as { id: string };
+    const qs = (await (await api("GET", `admin/questions?upload=${u.id}`, { cookie: admin })).json()) as Array<{ id: string }>;
+    await api("POST", "admin/questions/review", { cookie: admin, json: { action: "approve", ids: [qs[0].id] } });
+    return { id: u.id, approved: qs[0].id };
+  };
+  const listed = async () => ((await (await api("GET", "admin/question-uploads", { cookie: admin })).json()) as Array<{ id: string }>).map((u) => u.id);
+
+  const keep = await upload();
+  assert.equal((await api("DELETE", `admin/question-uploads/${keep.id}/file`, { cookie: cookieFor(addStudent()) })).status, 403);
+  assert.deepEqual(await (await api("DELETE", `admin/question-uploads/${keep.id}/file`, { cookie: admin })).json(), { removed: 1, kept: 1 });
+  assert.ok(!(await listed()).includes(keep.id), "the upload is gone from the list");
+  const stays = db().prepare("SELECT status, upload_id FROM questions WHERE id = ?").get(keep.approved) as { status: string; upload_id: string };
+  assert.deepEqual({ ...stays }, { status: "live", upload_id: "" });
+
+  const all = await upload();
+  assert.deepEqual(await (await api("DELETE", `admin/question-uploads/${all.id}/file?questions=all`, { cookie: admin })).json(), { removed: 2, kept: 0 });
+  assert.equal(db().prepare("SELECT 1 FROM questions WHERE id = ?").get(all.approved), undefined);
+  assert.equal((await api("DELETE", `admin/question-uploads/${all.id}/file`, { cookie: admin })).status, 404);
+});
+
+test("old prompt versions can be removed one at a time or cleared, and the one in use always stays", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.94" });
+  const admin = newAdminCookie();
+  const versions = async () => ((await (await api("GET", "admin/prompts", { cookie: admin })).json()) as Array<{ id: string; block: string; current: boolean; text: string }>).filter((v) => v.block === "shared");
+  const before = (await versions()).find((v) => v.current)!;
+  for (const text of ["Version A", "Version B", "Version C"]) await api("POST", "admin/prompts", { cookie: admin, json: { block: "shared", text } });
+  const now = await versions();
+  const current = now.find((v) => v.current)!;
+  assert.equal(current.text, "Version C");
+  assert.equal((await api("DELETE", `admin/prompts/${current.id}`, { cookie: admin })).status, 400, "the version in use can't be removed");
+  const a = now.find((v) => v.text === "Version A")!;
+  assert.equal((await api("DELETE", `admin/prompts/${a.id}`, { cookie: cookieFor(addStudent()) })).status, 403);
+  assert.equal((await api("DELETE", `admin/prompts/${a.id}`, { cookie: admin })).status, 200);
+  assert.ok(!(await versions()).some((v) => v.id === a.id));
+  const cleared = (await (await api("DELETE", "admin/prompts?block=shared", { cookie: admin })).json()) as { removed: number };
+  assert.ok(cleared.removed >= 1);
+  assert.deepEqual((await versions()).map((v) => v.text), ["Version C"]);
+  assert.equal((await api("DELETE", "admin/prompts?block=nope", { cookie: admin })).status, 400);
+  // Put the prompt back as it was for the tests after this one.
+  await api("POST", "admin/prompts", { cookie: admin, json: { block: "shared", text: before.text } });
+});

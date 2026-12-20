@@ -33,6 +33,7 @@ import {
   reviewBankQuestions,
   reviseBankQuestion,
   undoQuestionUpload,
+  deleteQuestionUpload,
   uploadQuestions,
   type BankFilter,
 } from "@/lib/api";
@@ -41,6 +42,7 @@ import { MAX_QUESTIONS_PER_UPLOAD, MAX_SCAN_PAGES, MAX_UPLOAD_MB, QUESTION_FILE_
 import { REPORT_REASONS } from "@/lib/reports";
 import type { BankQuestion, Difficulty, QuestionTemplate, QuestionType, QuestionUpload, ReportedQuestion, WriterSettings } from "@/lib/types";
 import { TYPE_LABEL } from "@/lib/worksheet";
+import { DuplicatesCard } from "./question-prune";
 
 const DIFFICULTY: ReadonlyArray<{ value: "1" | "2" | "3"; label: string }> = [
   { value: "1", label: "Easy" },
@@ -114,6 +116,7 @@ export function QuestionBankScreen() {
       <UploadCard subject={subject} level={level} onDone={refresh} />
       <GenerateCard subject={subject} level={level} onDone={refresh} />
       <ReviewQueue subject={subject} level={level} onChange={refresh} />
+      <DuplicatesCard key={`${subject}|${level}`} subject={subject} level={level} onChange={refresh} />
       <TemplatesSection subject={subject} level={level} onChange={refresh} />
       <BankSection subject={subject} level={level} onChange={refresh} />
       <WriterCard />
@@ -171,6 +174,26 @@ function UploadCard({ subject, level, onDone }: { subject: string; level: string
     event.preventDefault();
     setDragging(false);
     void send(event.dataTransfer.files);
+  }
+
+  const [deleting, setDeleting] = useState<QuestionUpload | null>(null);
+  const [showAll, setShowAll] = useState(false);
+
+  async function removeFile(upload: QuestionUpload, questions: "all" | "unapproved") {
+    setDeleting(null);
+    try {
+      const result = await deleteQuestionUpload(upload.id, questions);
+      setStatus({
+        text:
+          `Deleted ${upload.fileName}` +
+          (result.removed ? ` and ${result.removed} question${result.removed === 1 ? "" : "s"} from it` : "") +
+          (result.kept ? `; ${result.kept} approved question${result.kept === 1 ? " stays" : "s stay"} in the bank` : "") +
+          ".",
+      });
+      onDone();
+    } catch (e) {
+      setStatus({ text: e instanceof Error ? e.message : "Couldn't delete it.", bad: true });
+    }
   }
 
   async function undo(upload: QuestionUpload) {
@@ -232,7 +255,7 @@ function UploadCard({ subject, level, onDone }: { subject: string; level: string
       {error && <ErrorNote>Couldn&apos;t load past uploads.</ErrorNote>}
       {uploads && uploads.length > 0 && (
         <List>
-          {uploads.slice(0, 8).map((u) => (
+          {uploads.slice(0, showAll ? 100 : 8).map((u) => (
             <ListRow
               key={u.id}
               title={u.fileName}
@@ -254,10 +277,37 @@ function UploadCard({ subject, level, onDone }: { subject: string; level: string
                   <Undo2 size={15} aria-hidden="true" /> Undo
                 </Button>
               )}
+              <Button size="sm" variant="quiet" aria-label={`Delete ${u.fileName}`} title="Delete this upload" onClick={() => setDeleting(u)}>
+                <Trash2 size={15} aria-hidden="true" />
+              </Button>
             </ListRow>
           ))}
         </List>
       )}
+      {uploads && uploads.length > 8 && (
+        <Button size="sm" variant="quiet" className="self-start" onClick={() => setShowAll(!showAll)}>
+          {showAll ? "Show fewer" : `Show all ${uploads.length} uploads`}
+        </Button>
+      )}
+      <Dialog open={deleting !== null} onClose={() => setDeleting(null)} title={`Delete ${deleting?.fileName ?? "upload"}?`}>
+        {deleting && (
+          <div className="flex flex-col gap-4">
+            <p className="text-[14px]">
+              The file and its page pictures are deleted. Questions still waiting for review are removed with it. Choose what happens to the questions you
+              already approved from it.
+            </p>
+            <div className="flex flex-col gap-2">
+              <Button variant="primary" onClick={() => void removeFile(deleting, "unapproved")}>
+                Delete it, keep approved questions
+              </Button>
+              <Button variant="danger" onClick={() => void removeFile(deleting, "all")}>
+                Delete it and all its questions
+              </Button>
+              <Button onClick={() => setDeleting(null)}>Cancel</Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </Card>
   );
 }
