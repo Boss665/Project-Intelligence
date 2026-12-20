@@ -6,18 +6,27 @@ import useSWR from "swr";
 import { Button, Card, ErrorNote } from "@/components/ui/core";
 import { Field, Input, Segmented } from "@/components/ui/form";
 import { LevelPicker } from "@/components/ui/level-picker";
-import { ACCESS_EMAIL, CHAT_NAME, APP_NAME, signupOpen } from "@/lib/config";
-import { forgotPassword, getSession, go, resetPassword, signIn, signOut, signUp, type SessionInfo, type Site } from "@/lib/api";
+import { ACCESS_EMAIL, ADMIN_URL, CHAT_NAME, APP_NAME, signupOpen } from "@/lib/config";
+import { forgotPassword, getSession, go, resetPassword, signIn, signInCode, signOut, signUp, type SessionInfo, type Site } from "@/lib/api";
 import { Turnstile } from "./turnstile";
 
+/** The admin panel's own address (home.), where signing in leads to the panel. */
+function onAdminHost() {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname;
+  return host === new URL(ADMIN_URL).hostname || host.startsWith("home.");
+}
+
 /**
- * Where someone belongs once the server knows who they are. On the Chat site
- * everyone (the admin too) starts at the chat; parents go to their Family page on Study.
+ * Where someone belongs once the server knows who they are. Everyone stays
+ * on the site they signed in on: the admin too, who reaches the panel from
+ * the sidebar, apart from on the panel's own address. Parents go to their
+ * Family page on Study.
  */
-function homeFor(session: SessionInfo, site: Site = "study") {
+function homeFor(session: SessionInfo, site: Site = "study", toPanel = false) {
   if (session.status !== "active") return "/pending";
   if (session.role === "parent") return "/family";
-  return session.role === "admin" && site === "study" ? "/admin" : "/";
+  return session.role === "admin" && site === "study" && (toPanel || onAdminHost()) ? "/admin" : "/";
 }
 
 function noChanges() {
@@ -51,8 +60,8 @@ export function SignInForm({ recovery = false, site = "study" }: { recovery?: bo
   const [mode, setMode] = useState<"password" | "backup">(recovery ? "backup" : "password");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  // Shown once the server says this account uses an authenticator app.
-  const [askTotp, setAskTotp] = useState(false);
+  // Once the password is right on an account with an authenticator app, the code step's ticket.
+  const [ticket, setTicket] = useState("");
   const [totpCode, setTotpCode] = useState("");
   const [backupCode, setBackupCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -66,16 +75,91 @@ export function SignInForm({ recovery = false, site = "study" }: { recovery?: bo
     setBusy(true);
     setProblem("");
     try {
-      const input = backup
-        ? { email, backupCode, turnstileToken: human.token }
-        : { email, password, totpCode: askTotp ? totpCode : undefined, turnstileToken: human.token };
-      go(homeFor(await signIn(input), site));
+      const input = backup ? { email, backupCode, turnstileToken: human.token } : { email, password, turnstileToken: human.token };
+      const done = await signIn(input);
+      if ("needsCode" in done) {
+        setTicket(done.ticket);
+        setBusy(false);
+        return;
+      }
+      go(homeFor(done, site, recovery));
     } catch (e) {
-      if ((e as { code?: string }).code === "totp") setAskTotp(true);
       setProblem(e instanceof Error ? e.message : "Couldn't sign in. Try again.");
       human.reset();
       setBusy(false);
     }
+  }
+
+  async function sendCode(code: string) {
+    if (busy) return;
+    setBusy(true);
+    setProblem("");
+    try {
+      go(homeFor(await signInCode(ticket, code), site));
+    } catch (e) {
+      // A timed-out step (or too many wrong codes) goes back to the password.
+      if ((e as { code?: string }).code === "code-expired") startOver();
+      setProblem(e instanceof Error ? e.message : "Couldn't sign in. Try again.");
+      setTotpCode("");
+      setBusy(false);
+    }
+  }
+
+  function startOver() {
+    setTicket("");
+    setTotpCode("");
+    setPassword("");
+    human.reset();
+  }
+
+  if (ticket) {
+    return (
+      <Card>
+        <h1 className="font-display text-2xl font-semibold">Two-step sign-in</h1>
+        <p className="text-[14px] text-muted">Enter the 6-digit code from your authenticator app for {email}.</p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void sendCode(totpCode);
+          }}
+          className="flex flex-col gap-4"
+        >
+          <Field label="Code" hint="Lost your phone? Ask the admin to turn off two-step sign-in for you.">
+            <Input
+              autoFocus
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={7}
+              required
+              value={totpCode}
+              onChange={(e) => {
+                const code = e.target.value;
+                setTotpCode(code);
+                // Six digits is a whole code: send it without a click.
+                if (/^\d{6}$/.test(code.replace(/\s/g, ""))) void sendCode(code);
+              }}
+              className="font-mono tracking-[0.3em]"
+            />
+          </Field>
+          {problem && <ErrorNote>{problem}</ErrorNote>}
+          <Button type="submit" variant="primary" disabled={busy || !totpCode.trim()}>
+            {busy ? "Checking…" : "Sign in"}
+          </Button>
+        </form>
+        <p className="text-[14px] text-muted">
+          <button
+            type="button"
+            onClick={() => {
+              startOver();
+              setProblem("");
+            }}
+            className={linkClass}
+          >
+            Back
+          </button>
+        </p>
+      </Card>
+    );
   }
 
   function switchMode() {
@@ -111,20 +195,6 @@ export function SignInForm({ recovery = false, site = "study" }: { recovery?: bo
                 Forgot password?
               </Link>
             </div>
-            {askTotp && (
-              <Field label="Code from your authenticator app" hint="Lost your phone? Ask the admin to turn off two-step sign-in for you.">
-                <Input
-                  autoFocus
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={7}
-                  required
-                  value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
-                  className="font-mono tracking-[0.3em]"
-                />
-              </Field>
-            )}
           </>
         )}
         <Turnstile key={human.key} action="login" onToken={human.setToken} />

@@ -447,12 +447,34 @@ test("a student can turn on two-step sign-in, and then signing in needs the code
   assert.equal(((await enabled.json()) as { twoFactor: boolean }).twoFactor, true);
   assert.equal((await api("GET", "me", { cookie: other })).status, 401, "other devices are signed out");
 
-  const login = (totpCode?: string) => api("POST", "auth/login", { json: { email, password: "student-pass", totpCode } });
+  const login = (totpCode?: string, password = "student-pass") => api("POST", "auth/login", { json: { email, password, totpCode } });
+  // A wrong password says nothing about a code, so nobody learns which accounts have one.
+  const wrong = await login(undefined, "wrong-pass");
+  assert.equal(wrong.status, 401);
+  assert.equal(((await wrong.json()) as { code?: string }).code, undefined);
+  // A right password opens the code step: no session yet, just a ticket.
   const asked = await login();
-  assert.equal(asked.status, 401);
-  assert.equal(((await asked.json()) as { code: string }).code, "totp");
+  assert.equal(asked.status, 200);
+  assert.equal(asked.headers.get("set-cookie"), null, "no session before the code");
+  const { needsCode, ticket } = (await asked.json()) as { needsCode: boolean; ticket: string };
+  assert.equal(needsCode, true);
+  const code = (t: string, totpCode: string, ip?: string) => api("POST", "auth/login/code", { json: { ticket: t, totpCode }, ip });
   // The code used to turn it on can't be reused; the next step's code works (one step ahead is allowed).
-  assert.equal((await login(totpCode(secret, step))).status, 401, "a used code is refused");
+  assert.equal((await code(ticket, totpCode(secret, step))).status, 401, "a used code is refused");
+  assert.equal((await code("made-up", totpCode(secret, step + 1))).status, 401, "a ticket nobody was given is refused");
+  assert.equal((await code(ticket, totpCode(secret, step + 1), "198.51.100.200")).status, 401, "a ticket only works from the address that got it");
+  const signedIn = await code(ticket, totpCode(secret, step + 1));
+  assert.equal(signedIn.status, 200);
+  assert.ok(signedIn.headers.get("set-cookie")?.includes("sid="));
+  assert.equal((await code(ticket, totpCode(secret, step + 1))).status, 401, "a ticket works once");
+
+  // Too many wrong codes on one ticket and the sign-in starts again.
+  const second = ((await (await login()).json()) as { ticket: string }).ticket;
+  for (let i = 0; i < 5; i++) assert.equal((await code(second, "000000")).status, 401);
+  const expired = await code(second, totpCode(secret, step + 1));
+  assert.equal(((await expired.json()) as { code: string }).code, "code-expired");
+  // The code still works in one go with the password, as before.
+  db().prepare("UPDATE users SET totp_last_step = 0 WHERE id = ?").run(id);
   assert.equal((await login(totpCode(secret, step + 1))).status, 200);
 
   // The admin can turn it off for someone who lost their phone.
@@ -3064,4 +3086,33 @@ test("old prompt versions can be removed one at a time or cleared, and the one i
   assert.equal((await api("DELETE", "admin/prompts?block=nope", { cookie: admin })).status, 400);
   // Put the prompt back as it was for the tests after this one.
   await api("POST", "admin/prompts", { cookie: admin, json: { block: "shared", text: before.text } });
+});
+
+test("the admin isn't held to the per-minute upload cap or a plan's usage limits; students still are", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.95" });
+  const admin = newAdminCookie();
+  const csv = (n: number) => `topic,difficulty,type,text,marks,answer\nRates,easy,short,Upload cap question ${n}?,1,1\n`;
+  // More than the 6 a minute other heavy file requests are held to.
+  for (let n = 1; n <= 10; n++) {
+    assert.equal((await api("POST", "admin/question-uploads", { cookie: admin, form: bankForm(`cap-${n}.csv`, csv(n), "Cap Test") })).status, 200, `upload ${n}`);
+  }
+
+  // An admin far over the Contributor plan's limits still has papers read by the AI.
+  const id = newId("u");
+  db().prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Admin', ?, 'x', 'admin', 'active', ?)").run(id, `${id}@test.sg`, Date.now());
+  db().prepare("INSERT INTO usage (user_id, mode, tier, model, provider, ok, units, created_at) VALUES (?, 'worksheets', 'pro', 'm', 'p', 1, 900000000, ?)").run(id, Date.now());
+  const gateway = await fakeVisionGateway(() => ({ questions: [{ topic: "Rates", difficulty: 1, type: "short", text: "A tap fills 2 litres a minute. How long for 10 litres?", marks: 1, answer: "5 minutes" }] }));
+  try {
+    const read = await api("POST", "admin/question-uploads", { cookie: cookieFor(id), form: bankForm("paper.txt", "1. A tap fills 2 litres a minute. How long for 10 litres?", "Cap Test") });
+    assert.equal(read.status, 200);
+    assert.equal(((await read.json()) as { found: number }).found, 1);
+
+    // The same usage on a student's account blocks them.
+    const student = addLevelStudent("Primary 6");
+    db().prepare("INSERT INTO usage (user_id, mode, tier, model, provider, ok, units, created_at) VALUES (?, 'worksheets', 'pro', 'm', 'p', 1, 900000000, ?)").run(student, Date.now());
+    const blocked = await api("POST", "practice/drills", { cookie: cookieFor(student), json: { subject: "Mathematics", topics: ["Rates"], fresh: true } });
+    assert.equal(blocked.status, 429);
+  } finally {
+    gateway.close();
+  }
 });
