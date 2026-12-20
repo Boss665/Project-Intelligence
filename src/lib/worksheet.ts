@@ -5,7 +5,7 @@
  */
 import type { QuestionMix, QuestionType, Worksheet, WorksheetQuestion } from "./types";
 
-const TYPES: QuestionType[] = ["mcq", "short", "structured", "open"];
+const TYPES: QuestionType[] = ["mcq", "short", "structured", "open", "word"];
 
 export const MIX_OPTIONS: ReadonlyArray<{ value: QuestionMix; label: string }> = [
   { value: "mixed", label: "Mixed" },
@@ -18,6 +18,7 @@ export const TYPE_LABEL: Record<QuestionType, string> = {
   short: "Short answer",
   structured: "Structured",
   open: "Open-ended",
+  word: "Word problem",
 };
 
 function str(value: unknown, max: number) {
@@ -48,7 +49,7 @@ export function cleanQuestion(raw: unknown): WorksheetQuestion | null {
     type,
     text,
     ...(type === "mcq" ? { options } : {}),
-    ...(type === "structured" && parts.length ? { parts } : {}),
+    ...((type === "structured" || type === "word") && parts.length ? { parts } : {}),
     marks,
   };
 }
@@ -76,12 +77,12 @@ export function answerLines(q: WorksheetQuestion, subject: string) {
     if (subject === "English" && marks >= 10) return Math.min(30, 12 + marks);
     return Math.min(14, Math.max(3, marks * 2));
   }
-  return 1; // structured: the answer line under the working box
+  return 1; // structured and word problems: the answer line under the working box
 }
 
-/** Whether a question gets a boxed working space (Maths and Science structured questions). */
+/** Whether a question gets a boxed working space (structured questions outside English, and every word problem). */
 export function needsWorking(q: WorksheetQuestion, subject: string) {
-  return q.type === "structured" && subject !== "English";
+  return q.type === "word" || (q.type === "structured" && subject !== "English");
 }
 
 /** Height of the working box in points (1/72 inch), for the whole question or one part. */

@@ -144,6 +144,14 @@ export function aiBoostPercent(userId: string, now = Date.now()) {
     .reduce((n, item) => n + Number(item!.value), 0);
 }
 
+/** Minutes of break-game time bought for today (they run out at midnight). */
+export function relaxBonusMinutes(userId: string, now = Date.now()) {
+  return inventory(userId, now)
+    .map((r) => shopItem(r.item_id))
+    .filter((item) => item?.kind === "relax_time")
+    .reduce((n, item) => n + Number(item!.value), 0);
+}
+
 export function hasGamePass(userId: string, now = Date.now()) {
   return isUnlimited(userId) || owns(userId, "game-pass", now);
 }
@@ -175,6 +183,13 @@ export function buyItem(userId: string, itemId: string) {
     if (item.kind === "limit_reset") {
       // A reset isn't kept in the inventory: it goes with the student's other resets (see ./resets.ts).
       grantReset(userId, item.value as ResetKind, "points", `${item.id}:${now}`, now);
+      return;
+    }
+    if (item.kind === "relax_time") {
+      // Extra break time is for today only: it runs out when the day ends.
+      db()
+        .prepare("INSERT INTO inventory (user_id, item_id, equipped, acquired_at, expires_at) VALUES (?, ?, 0, ?, ?)")
+        .run(userId, item.id, now, startOf("today", new Date(now + DAY_MS)));
       return;
     }
     if (item.kind === "game_pass") {

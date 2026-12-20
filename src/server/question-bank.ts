@@ -13,11 +13,12 @@ import { MAX_QUESTIONS_PER_UPLOAD, MAX_SCAN_PAGES, QUESTION_FILE_TYPES, QUESTION
 import { primaryTopics } from "@/lib/syllabus-primary";
 import type { BankCoverage, BankQuestion, BankSource, BankStatus, Difficulty, QuestionType, QuestionUpload } from "@/lib/types";
 import { cleanQuestion } from "@/lib/worksheet";
-import { generate, generatePrivately, parseJsonReply, privateWriter } from "./ai";
+import { generate, generatePrivately, parseJsonReply, privateWriter, usableTier } from "./ai";
 import { HttpError, type UserRow } from "./auth";
 import { newId } from "./crypto";
 import { db, FILES_DIR } from "./db";
 import { extractText, readPdf, renderPdfPages } from "./extract";
+import { ANSWER_CHECK, QUESTION_TYPES_LINE, TYPE_LINE, wordProblemRules } from "./question-rules";
 
 /** How much of an uploaded paper's text the AI reads, in characters. */
 const MAX_PAPER_CHARS = 30_000;
@@ -49,6 +50,7 @@ interface QuestionRow {
   status: string;
   created_at: number;
   updated_at: number;
+  needs_check?: number;
 }
 
 interface UploadRow {
@@ -132,6 +134,7 @@ function toQuestion(row: QuestionRow): BankQuestion {
     createdAt: row.created_at,
     ...(data.page ? { page: data.page } : {}),
     ...(data.unclear ? { unclear: true } : {}),
+    ...(row.needs_check ? { needsCheck: true } : {}),
   };
 }
 
@@ -152,11 +155,11 @@ function dataOf(draft: QuestionDraft) {
 /** Adds questions to the bank in one go. */
 export function insertQuestions(
   drafts: QuestionDraft[],
-  meta: { subject: string; level: string; source: BankSource; status: BankStatus; uploadId?: string; templateId?: string }
+  meta: { subject: string; level: string; source: BankSource; status: BankStatus; uploadId?: string; templateId?: string; needsCheck?: boolean }
 ) {
   const conn = db();
   const insert = conn.prepare(
-    "INSERT INTO questions (id, number, subject, level, topic, difficulty, type, data, source, upload_id, status, created_at, updated_at, template_id) VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM questions), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO questions (id, number, subject, level, topic, difficulty, type, data, source, upload_id, status, created_at, updated_at, template_id, needs_check) VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM questions), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const now = Date.now();
   const ids: string[] = [];
@@ -164,7 +167,7 @@ export function insertQuestions(
   try {
     for (const draft of drafts) {
       const id = newId("q");
-      insert.run(id, meta.subject, meta.level, draft.topic, draft.difficulty, draft.type, dataOf(draft), meta.source, meta.uploadId ?? "", meta.status, now, now, meta.templateId ?? "");
+      insert.run(id, meta.subject, meta.level, draft.topic, draft.difficulty, draft.type, dataOf(draft), meta.source, meta.uploadId ?? "", meta.status, now, now, meta.templateId ?? "", meta.needsCheck ? 1 : 0);
       ids.push(id);
     }
     conn.exec("COMMIT");
@@ -252,10 +255,10 @@ function readingInstructions(subject: string, level: string, extra = "") {
     "For each question give: topic (a short syllabus topic name" +
     (topics ? `, using these topics where one fits: ${topics}` : "") +
     "), difficulty (1 easy, 2 medium, 3 hard for this level), type (mcq = options to pick from; short = a one-line answer; " +
-    "structured = working or several parts; open = answered in sentences), marks (as printed, or your best estimate), " +
+    "structured = working or several parts; open = answered in sentences; word = a word problem, an everyday situation that takes two or more steps), marks (as printed, or your best estimate), " +
     'answer (only if the paper gives the answer or mark scheme, otherwise "") and explanation ("" unless the paper has one).\n' +
     'Reply with only JSON, no other text: {"questions": [{"topic": "...", "difficulty": 2, "type": "mcq", "text": "...", ' +
-    '"options": ["mcq only"], "parts": ["structured only"], "marks": 2, "answer": "", "explanation": ""' +
+    '"options": ["mcq only"], "parts": ["structured or word only"], "marks": 2, "answer": "", "explanation": ""' +
     (extra ? ', "page": 1, "unclear": false' : "") +
     "}]}. Don't number the questions, options or parts."
   );
@@ -455,13 +458,6 @@ export async function importUpload(
 
 /* ---------- writing new questions to fill gaps ---------- */
 
-const TYPE_LINE: Record<QuestionType | "any", string> = {
-  any: "Use the question types this subject and level use in school papers.",
-  mcq: "Every question is mcq, with four options and exactly one correct.",
-  short: "Every question is short: a one-line answer.",
-  structured: "Every question is structured: working or several parts.",
-  open: "Every question is open: answered in sentences.",
-};
 
 /** How many bank questions the AI is shown as models when it writes new ones. */
 const EXAMPLES = 4;
@@ -486,6 +482,12 @@ const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 /**
  * Asks the AI for new questions, with answers, and adds them to the bank.
  *
+ * With `forStudent`, it's a student's drill that needs them: the Standard
+ * tier writes them (or the student's own tier if their plan has no Standard)
+ * and the cost counts on that student's usage. No bank question is sent.
+ * They go in live, because the student is about to answer them, and wait in
+ * the admin's review queue (needsCheck) until someone checks them.
+ *
  * With the admin's private question writer set up, it writes them, and
  * nothing goes to the shared AI: it is shown a few of the bank's questions
  * on the topic and writes new ones that test the same skills in the same
@@ -498,12 +500,22 @@ const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
  */
 export async function writeQuestionsWithAI(
   user: UserRow,
-  want: { subject: string; level: string; topics: string[]; count: number; difficulty?: Difficulty; type?: QuestionType | "any"; status?: BankStatus }
+  want: {
+    subject: string;
+    level: string;
+    topics: string[];
+    count: number;
+    difficulty?: Difficulty;
+    type?: QuestionType | "any";
+    status?: BankStatus;
+    forStudent?: boolean;
+  }
 ): Promise<BankQuestion[]> {
   const count = Math.max(1, Math.min(20, want.count));
   const topics = want.topics.filter(Boolean);
   const levelWord = { 1: "easy", 2: "medium", 3: "hard" } as const;
-  const privately = privateWriter() !== null;
+  const privately = !want.forStudent && privateWriter() !== null;
+  const type = want.type ?? "any";
   const examples = privately && topics.length ? bankExamples({ ...want, topics }) : [];
   const shown = examples.map((q) => ({
     topic: q.topic,
@@ -518,21 +530,21 @@ export async function writeQuestionsWithAI(
   }));
   const reply = await (privately ? generatePrivately : generate)(user, {
     mode: "worksheets",
+    ...(want.forStudent ? { tier: usableTier(user, "standard") } : {}),
     subject: want.subject,
     level: want.level,
     maxReplyTokens: READ_REPLY_TOKENS,
     instructions:
-      `OUTPUT FORMAT\nWrite exactly ${count} new practice questions. ${TYPE_LINE[want.type ?? "any"]} ` +
+      `OUTPUT FORMAT\nWrite exactly ${count} new practice questions. ${TYPE_LINE[type]} ` +
       (want.difficulty ? `Make every question ${levelWord[want.difficulty]} for this level. ` : "Mix easy, medium and hard. ") +
       (shown.length
         ? "The message has example questions from the school's question bank. Write new questions that test the same skills, in the same style, wording and standard, " +
           "but with different numbers, names, objects and situations. Don't copy an example or only change one number, and vary the new questions from each other. "
         : "") +
-      "Work out every answer step by step before you write it, and check it against the question: the numbers, units and option must match exactly. " +
-      "Only use information the question gives.\n" +
-      "Question types: mcq = four options, exactly one correct; short = a one-line answer; structured = working or several parts; open = answered in sentences.\n" +
+      `${ANSWER_CHECK}\n${QUESTION_TYPES_LINE}\n` +
+      (type === "any" || type === "word" ? wordProblemRules(want.difficulty) : "") +
       'Reply with only JSON, no other text: {"questions": [{"topic": "one of the topics given", "difficulty": 1, "type": "mcq", "text": "...", ' +
-      '"options": ["mcq only"], "parts": ["structured only"], "marks": 2, "answer": "the correct answer with its unit; for mcq the correct option text; for written answers the marking points", ' +
+      '"options": ["mcq only"], "parts": ["structured or word only"], "marks": 2, "answer": "the correct answer with its unit; for mcq the correct option text; for written answers the marking points", ' +
       '"explanation": "one or two lines on how to get the answer"}]}. difficulty is 1 easy, 2 medium or 3 hard. ' +
       "Don't number the questions, options or parts. Describe any diagram in words inside the question.",
     messages: [
@@ -561,10 +573,18 @@ export async function writeQuestionsWithAI(
       // Keep the topic names the bank already uses, so mastery groups them together.
       topic: topics.find((t) => t.toLowerCase() === d.topic.toLowerCase()) ?? (topics.length === 1 ? topics[0] : d.topic),
       difficulty: want.difficulty ?? d.difficulty,
+      // Asked for word problems: a story question that came back as "structured" or "short" still counts as one.
+      type: type === "word" && d.type !== "mcq" && d.type !== "open" ? ("word" as const) : d.type,
     }))
     .slice(0, count);
   if (drafts.length === 0) throw new HttpError(502, "The AI didn't return any questions. Please try again.");
-  const ids = insertQuestions(drafts, { subject: want.subject, level: want.level, source: "ai", status: want.status ?? "live" });
+  const ids = insertQuestions(drafts, {
+    subject: want.subject,
+    level: want.level,
+    source: "ai",
+    status: want.forStudent ? "live" : (want.status ?? "live"),
+    needsCheck: want.forStudent,
+  });
   return ids.map((id) => getQuestion(id)!);
 }
 
@@ -609,10 +629,9 @@ export async function reviseWithAI(user: UserRow, id: string, feedback: string):
     instructions:
       "OUTPUT FORMAT\nThe message has a practice question you wrote for the school's question bank, and a teacher's note on what's wrong with it. " +
       "Rewrite the question so the note is fully dealt with. Keep everything the note doesn't ask you to change: the topic, difficulty, type, style and wording, " +
-      "unless the fix needs it. Work out the answer step by step before you write it, and check it against the question: the numbers, units and option must match exactly. " +
-      "Only use information the question gives.\n" +
-      "Question types: mcq = four options, exactly one correct; short = a one-line answer; structured = working or several parts; open = answered in sentences.\n" +
-      'Reply with only JSON, no other text: {"question": {"topic": "...", "difficulty": 2, "type": "mcq", "text": "...", "options": ["mcq only"], "parts": ["structured only"], ' +
+      `unless the fix needs it. ${ANSWER_CHECK}\n${QUESTION_TYPES_LINE}\n` +
+      (current.type === "word" ? wordProblemRules(current.difficulty) : "") +
+      'Reply with only JSON, no other text: {"question": {"topic": "...", "difficulty": 2, "type": "mcq", "text": "...", "options": ["mcq only"], "parts": ["structured or word only"], ' +
       '"marks": 2, "answer": "the correct answer with its unit; for mcq the correct option text; for written answers the marking points", ' +
       '"explanation": "one or two lines on how to get the answer"}, "changes": "one or two plain sentences for the teacher on what you changed"}. ' +
       "Don't number the options or parts. Describe any diagram in words inside the question.",
@@ -684,7 +703,9 @@ export function listQuestions(filter: QuestionFilter = {}, limit = 500): BankQue
   add("level", filter.level);
   add("topic", filter.topic);
   add("difficulty", filter.difficulty);
-  add("status", filter.status);
+  // The review queue also holds live questions written for a student's drill that nobody has checked yet.
+  if (filter.status === "review") where.push("(status = 'review' OR needs_check = 1)");
+  else add("status", filter.status);
   add("upload_id", filter.uploadId);
   const search = filter.search?.trim().slice(0, 200);
   if (search) {
@@ -724,18 +745,21 @@ export function editQuestion(id: string, changes: Record<string, unknown>) {
   const draft = cleanDraft({ ...current, ...changes });
   if (typeof draft === "string") throw new HttpError(400, `That question ${draft}.`);
   const status = changes.status === undefined ? current.status : changes.status === "live" ? "live" : "review";
+  // Approving it (saving it as live) is the admin's check.
+  const needsCheck = changes.status === "live" ? 0 : current.needsCheck ? 1 : 0;
   db()
-    .prepare("UPDATE questions SET topic = ?, difficulty = ?, type = ?, data = ?, status = ?, updated_at = ? WHERE id = ?")
-    .run(draft.topic, draft.difficulty, draft.type, dataOf(draft), status, Date.now(), id);
+    .prepare("UPDATE questions SET topic = ?, difficulty = ?, type = ?, data = ?, status = ?, needs_check = ?, updated_at = ? WHERE id = ?")
+    .run(draft.topic, draft.difficulty, draft.type, dataOf(draft), status, needsCheck, Date.now(), id);
   return getQuestion(id)!;
 }
 
 /** Approves (or sends back to review) several questions at once. */
 export function setStatus(ids: string[], status: BankStatus) {
-  const update = db().prepare("UPDATE questions SET status = ?, updated_at = ? WHERE id = ?");
+  // Approving (live) is the admin's check; sending back to review keeps the flag as it was.
+  const update = db().prepare("UPDATE questions SET status = ?, needs_check = CASE WHEN ? = 'live' THEN 0 ELSE needs_check END, updated_at = ? WHERE id = ?");
   const now = Date.now();
   let changed = 0;
-  for (const id of ids.slice(0, 500)) changed += Number(update.run(status, now, id).changes);
+  for (const id of ids.slice(0, 500)) changed += Number(update.run(status, status, now, id).changes);
   return { changed };
 }
 

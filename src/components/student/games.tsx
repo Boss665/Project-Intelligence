@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Brain, Calculator, Clock, Gem, Puzzle, Trophy } from "lucide-react";
+import { ArrowLeft, Brain, Calculator, Clock, Gem, Puzzle, Scale, SearchCheck, Trophy } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -13,7 +13,13 @@ import type { GameId, GameInfo, GameResult, GameRound } from "@/lib/types";
 import { PointsPop } from "./points-pop";
 import { RelaxSection } from "./relax";
 
-const ICONS: Record<GameId, typeof Brain> = { "recall-rush": Brain, "match-up": Puzzle, "number-sprint": Calculator };
+const ICONS: Record<GameId, typeof Brain> = {
+  "recall-rush": Brain,
+  "match-up": Puzzle,
+  "number-sprint": Calculator,
+  "fact-or-fib": SearchCheck,
+  "tip-the-scales": Scale,
+};
 
 function BackLink({ href, label }: { href: string; label: string }) {
   return (
@@ -211,7 +217,7 @@ function Round({ round, onFinish }: { round: GameRound; onFinish: (answers: Reco
   );
 }
 
-/** Recall Rush and Number Sprint: one prompt after another until time runs out. */
+/** Recall Rush, Number Sprint, Fact or Fib and Tip the Scales: one prompt after another until time runs out. */
 function OneAtATime({
   round,
   answers,
@@ -236,7 +242,9 @@ function OneAtATime({
   useEffect(() => {
     if (!prompt?.choices) return;
     const onKey = (e: KeyboardEvent) => {
-      const n = Number(e.key);
+      // Two choices (left and right) can also be picked with the arrow keys.
+      const arrow = prompt.choices!.length === 2 ? { ArrowLeft: 1, ArrowRight: 2 }[e.key] : undefined;
+      const n = arrow ?? Number(e.key);
       if (n >= 1 && n <= prompt.choices!.length) {
         onAnswer(prompt.id, String(n - 1));
         next();
@@ -253,18 +261,27 @@ function OneAtATime({
         Question {index + 1} · {answered} answered
       </p>
       <p className={cn("font-medium", prompt.choices ? "text-lg" : "font-display text-4xl tabular-nums")}>{prompt.prompt}</p>
+      {prompt.claim && (
+        <p className="rounded-xl border border-dashed border-line-strong px-4 py-3 text-[15px]">
+          <span className="block text-xs font-medium tracking-wide text-muted uppercase">Means</span>
+          {prompt.claim}
+        </p>
+      )}
       {prompt.choices ? (
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className={cn("grid gap-2", prompt.choices.length === 2 ? "grid-cols-2" : "sm:grid-cols-2")}>
           {prompt.choices.map((c, i) => (
             <Button
               key={i}
-              className="h-auto min-h-12 justify-start py-2 text-left whitespace-normal"
+              className={cn(
+                "h-auto min-h-12 py-2 whitespace-normal",
+                round.game === "tip-the-scales" ? "justify-center font-display text-2xl tabular-nums" : "justify-start text-left",
+              )}
               onClick={() => {
                 onAnswer(prompt.id, String(i));
                 next();
               }}
             >
-              <span className="text-muted tabular-nums">{i + 1}</span> {c}
+              {round.game !== "tip-the-scales" && <span className="text-muted tabular-nums">{i + 1}</span>} {c}
             </Button>
           ))}
         </div>

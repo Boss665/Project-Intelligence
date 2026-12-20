@@ -331,7 +331,9 @@ export const deleteStudySet = (id: string) => call<void>("DELETE", `/study-sets/
 /* ---------- student: practice ---------- */
 
 export const practiceOverview = (subject: string) => get<PracticeOverview>(`/practice/overview${query({ subject })}`);
-export const startDrill = (subject: string, topics: string[]) => call<PracticeSession>("POST", "/practice/drills", { subject, topics });
+/** fresh: new questions written for the student (Standard AI, their usage); type "word": word problems only. */
+export const startDrill = (subject: string, topics: string[], options: { fresh?: boolean; type?: "any" | "word" } = {}) =>
+  call<PracticeSession>("POST", "/practice/drills", { subject, topics, ...options });
 export const getPracticeSession = (id: string) => get<PracticeSession>(`/practice/sessions/${id}`);
 export const answerDrill = (id: string, questionId: string, response: string) =>
   call<MarkedAnswer>("POST", `/practice/sessions/${id}/answer`, { questionId, response });

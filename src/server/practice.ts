@@ -221,13 +221,27 @@ function targetDifficulty(score: number | null): Difficulty {
   return score < 75 ? 2 : 3;
 }
 
+/** How a drill gets its questions. */
+export interface DrillOptions {
+  /**
+   * Fresh questions: skip the bank and have the AI write new ones aimed at
+   * the student's weak topics and level, on the Standard tier and the
+   * student's own usage. They're added to the bank for an admin to check.
+   */
+  fresh?: boolean;
+  /** Only word problems ("word"), or any type. */
+  type?: "any" | "word";
+}
+
 /**
  * A short drill on the given topics (or the student's weakest). Bank
  * questions come first, nearest the right difficulty and not answered in
  * the last week; then new ones from approved templates (answers worked out
- * in code); the AI writes any still missing.
+ * in code); the AI writes any still missing, for this student (see
+ * writeQuestionsWithAI's forStudent). With `fresh`, the AI writes them all.
  */
-export async function startDrill(user: UserRow, subject: string, chosen: string[], count = DRILL_SIZE) {
+export async function startDrill(user: UserRow, subject: string, chosen: string[], options: DrillOptions = {}, count = DRILL_SIZE) {
+  const type = options.type ?? "any";
   if (!subject) throw new HttpError(400, "Pick a subject first.");
   if (!user.level) throw new HttpError(400, "Set your school level first.");
   const mastery = topicMastery(user, subject);
@@ -242,10 +256,10 @@ export async function startDrill(user: UserRow, subject: string, chosen: string[
     ).map((r) => r.question_id)
   );
   const picked: BankQuestion[] = [];
-  // Take turns between topics so a drill covers all of them.
-  const pools = topics.map((topic) => {
+  // Take turns between topics so a drill covers all of them. Fresh drills skip the bank.
+  const pools = (options.fresh ? [] : topics).map((topic) => {
     const target = targetDifficulty(mastery.find((m) => m.topic === topic)?.score ?? null);
-    return liveCandidates({ subject, level: user.level, topics: [topic] })
+    return liveCandidates({ subject, level: user.level, topics: [topic], type })
       .filter((q) => !recent.has(q.id))
       .sort((a, b) => Math.abs(a.difficulty - target) - Math.abs(b.difficulty - target));
   });
@@ -257,25 +271,37 @@ export async function startDrill(user: UserRow, subject: string, chosen: string[
   }
 
   const weakest = mastery.find((m) => topics.includes(m.topic));
-  if (picked.length < count) {
-    picked.push(...questionsFromTemplates({ subject, level: user.level, topics, count: count - picked.length, difficulty: targetDifficulty(weakest?.score ?? null) }));
+  if (picked.length < count && !options.fresh) {
+    picked.push(
+      ...questionsFromTemplates({ subject, level: user.level, topics, count: count - picked.length, difficulty: targetDifficulty(weakest?.score ?? null), type }),
+    );
   }
   const missing = count - picked.length;
   if (missing > 0) {
     try {
-      picked.push(...(await writeQuestionsWithAI(user, { subject, level: user.level, topics, count: missing, difficulty: targetDifficulty(weakest?.score ?? null) })));
+      picked.push(
+        ...(await writeQuestionsWithAI(user, {
+          subject,
+          level: user.level,
+          topics,
+          count: missing,
+          difficulty: targetDifficulty(weakest?.score ?? null),
+          type,
+          forStudent: true,
+        })),
+      );
     } catch (error) {
       // A drill with fewer questions is still useful; with none, say why.
       if (picked.length === 0) throw error;
     }
   }
   // "Fractions drill", "Fractions and Decimals", "Fractions, Decimals and 1 more".
-  const title =
+  const title = (type === "word" ? "Word problems: " : "") + (
     topics.length === 1
       ? `${topics[0]} drill`
       : topics.length === 2
         ? `${topics[0]} and ${topics[1]}`
-        : `${topics.slice(0, 2).join(", ")} and ${topics.length - 2} more`;
+        : `${topics.slice(0, 2).join(", ")} and ${topics.length - 2} more`);
   return startSession(user, { kind: "drill", title, subject, level: user.level, questions: picked });
 }
 
@@ -353,6 +379,8 @@ export function markInCode(q: BankQuestion, response: string): { marksGot: numbe
       ? { marksGot: q.marks, feedback: "Correct." }
       : { marksGot: 0, feedback: `Not quite: the answer is ${String.fromCharCode(65 + correct)}.` };
   }
+  // A word problem answered with just its final value (as the key gives it) is right; working is marked by the AI.
+  if (q.type === "word" && q.answer && sameAnswer(response, q.answer.split(/\n|;/)[0])) return { marksGot: q.marks, feedback: "Correct." };
   if (q.type === "short" && q.answer) {
     // The whole key, or its first part before a note ("3.5 (to 1 d.p.)", "Paris; the capital").
     const firstPart = q.answer.split(/;|(?<=.)\(|\s[-–]\s|\bbecause\b/i)[0];

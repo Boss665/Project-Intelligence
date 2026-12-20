@@ -106,6 +106,7 @@ import {
   setResetCodeActive,
   useReset,
 } from "./resets";
+import { QUESTION_TYPES_LINE, wordProblemRules } from "./question-rules";
 import * as games from "./games";
 import * as relax from "./relax";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
@@ -678,9 +679,9 @@ const listSheets: Handler = ({ user }) => listItems<Worksheet>(user.id, "workshe
 
 const MIX_LINE: Record<QuestionMix, string> = {
   mixed:
-    "Mix the types: about a third mcq, the rest a mix of short, structured and open, in the style this subject and level use in school papers.",
+    "Mix the types: about a third mcq, the rest a mix of short, structured, open and word problems (where the subject has them), in the style this subject and level use in school papers.",
   mcq: "Make every question type mcq.",
-  open: "Don't use mcq. Mix short, structured and open questions, in the style this subject and level use in school papers.",
+  open: "Don't use mcq. Mix short, structured, open and word-problem questions (word problems where the subject has them), in the style this subject and level use in school papers.",
 };
 
 const createSheet: Handler = async ({ request, user }) => {
@@ -700,10 +701,10 @@ const createSheet: Handler = async ({ request, user }) => {
     level,
     instructions:
       `OUTPUT FORMAT\nWrite exactly ${count} practice questions, easiest first. ${MIX_LINE[mix]}\n` +
-      "Question types: mcq = four options, exactly one correct; short = a one-line answer such as a number with its unit or a word; " +
-      "structured = needs working or several steps, optionally split into parts; open = answered in sentences (explain, describe, write).\n" +
-      'Reply with only JSON, no other text: {"title": "short title", "questions": [{"type": "mcq" | "short" | "structured" | "open", ' +
-      '"text": "the question", "options": ["4 options, mcq only"], "parts": ["sub-questions, structured only, optional"], "marks": 2}]' +
+      `${QUESTION_TYPES_LINE}\n` +
+      (mix === "mcq" ? "" : wordProblemRules()) +
+      'Reply with only JSON, no other text: {"title": "short title", "questions": [{"type": "mcq" | "short" | "structured" | "open" | "word", ' +
+      '"text": "the question", "options": ["4 options, mcq only"], "parts": ["sub-questions, structured or word only, optional"], "marks": 2}]' +
       (answerKey
         ? ', "answers": ["..."]}. answers holds one answer per question, in the same order: for mcq the option number and a one-line reason; otherwise the answer with its unit and the marking points.'
         : "}. Do not include answers.") +
@@ -967,7 +968,7 @@ const reviewBank: Handler = async ({ request }) => {
 /** New questions modelled on the bank's, written by the private question writer, waiting in review. */
 const generateBankQuestions: Handler = async ({ request, user }) => {
   const input = await body(request);
-  const type = input.type === undefined ? "any" : oneOf(input.type, ["any", "mcq", "short", "structured", "open"] as const, "Pick a question type.");
+  const type = input.type === undefined ? "any" : oneOf(input.type, ["any", "mcq", "short", "structured", "open", "word"] as const, "Pick a question type.");
   return bank.generateForReview(user, {
     subject: text(input.subject, 60),
     level: text(input.level, 60),
@@ -1133,7 +1134,10 @@ const startDrill: Handler = async ({ request, user }) => {
   if (user.role !== "admin" && planOf(user).practice === false) {
     throw new HttpError(403, "Question bank practice isn't included in your plan. A parent can upgrade it on their Family page.", "no-practice");
   }
-  return practice.startDrill(user, text(input.subject, 60), topics);
+  return practice.startDrill(user, text(input.subject, 60), topics, {
+    fresh: input.fresh === true,
+    type: input.type === "word" ? "word" : "any",
+  });
 };
 
 const getPracticeSession: Handler = ({ user, params }) => {

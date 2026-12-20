@@ -16,7 +16,7 @@ import { worksheetDocx, worksheetPdf } from "./worksheet-export";
 
 const MAX_SECTIONS = 10;
 const MAX_SECTION_QUESTIONS = 40;
-const TYPES: Array<QuestionType | "any"> = ["any", "mcq", "short", "structured", "open"];
+const TYPES: Array<QuestionType | "any"> = ["any", "mcq", "short", "structured", "open", "word"];
 
 interface PaperRow {
   id: string;

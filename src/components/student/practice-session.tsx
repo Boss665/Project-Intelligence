@@ -104,11 +104,17 @@ function AnswerInput({
   return (
     <Textarea
       aria-label="Your answer"
-      rows={question.type === "open" ? 6 : 4}
+      rows={question.type === "open" || question.type === "word" ? 6 : 4}
       value={value}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
-      placeholder={question.parts ? "Answer each part, e.g. (a) … (b) …, and show your working" : "Your answer, with working"}
+      placeholder={
+        question.parts
+          ? "Answer each part, e.g. (a) … (b) …, and show your working"
+          : question.type === "word"
+            ? "Show each step of your working, then your final answer with its unit"
+            : "Your answer, with working"
+      }
     />
   );
 }

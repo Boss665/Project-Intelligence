@@ -343,9 +343,10 @@ export interface StudySet {
 /**
  * mcq: 4 options, one correct. short: a one-line answer. structured: needs
  * working or several steps, may have parts (a), (b). open: an answer in
- * sentences (explain, describe, write).
+ * sentences (explain, describe, write). word: a word problem, an everyday
+ * situation that takes two or more steps to solve, may have parts.
  */
-export type QuestionType = "mcq" | "short" | "structured" | "open";
+export type QuestionType = "mcq" | "short" | "structured" | "open" | "word";
 /** Which kinds of question a worksheet asks for. */
 export type QuestionMix = "mixed" | "mcq" | "open";
 
@@ -355,7 +356,7 @@ export interface WorksheetQuestion {
   text: string;
   /** MCQ only: the four options, without numbering. */
   options?: string[];
-  /** Structured only: sub-questions (a), (b)…, without the letters. */
+  /** Structured and word problems only: sub-questions (a), (b)…, without the letters. */
   parts?: string[];
   marks: number;
 }
@@ -391,7 +392,7 @@ export type TemplateVar = { pick: Array<string | number> } | { min: number; max:
 export interface TemplateSpec {
   topic: string;
   difficulty: Difficulty;
-  type: "short" | "mcq";
+  type: "short" | "mcq" | "word";
   /** The question, with {formulas} in braces, e.g. "{name} has ${a}." */
   text: string;
   /** Each blank's values, picked in order (a calc can use the ones before it). */
@@ -471,6 +472,11 @@ export interface BankQuestion extends WorksheetQuestion {
   page?: number;
   /** The AI couldn't read all of it clearly, so check it against the page. */
   unclear?: boolean;
+  /**
+   * Written by the AI for a student's drill: live already (the student used
+   * it), but waiting in the review queue until an admin checks it.
+   */
+  needsCheck?: boolean;
 }
 
 export interface QuestionUpload {
@@ -618,11 +624,12 @@ export interface PointEntry {
   at: number;
 }
 
-/** Equipped cosmetics, as their values: a colour, a frame style and a title. */
+/** Equipped cosmetics, as their values: a colour, a frame style, a title and a badge name. */
 export interface Cosmetics {
   accent?: string;
   frame?: string;
   title?: string;
+  badge?: string;
 }
 
 export interface PointsSummary {
@@ -654,14 +661,16 @@ export interface ShopState {
   fiveHourResettable?: boolean;
 }
 
-export type GameId = "recall-rush" | "match-up" | "number-sprint";
+export type GameId = "recall-rush" | "match-up" | "number-sprint" | "fact-or-fib" | "tip-the-scales";
 
 /** One prompt in a game round, without its answer. */
 export interface GamePrompt {
   id: string;
   prompt: string;
-  /** Recall Rush: four choices to pick from. */
+  /** Recall Rush: four choices to pick from; Fact or Fib and Tip the Scales: two. */
   choices?: string[];
+  /** Fact or Fib: the meaning shown with the term, which may be a fib. */
+  claim?: string;
 }
 
 export interface GameRound {
@@ -706,7 +715,7 @@ export interface GamesState {
   unlimited?: boolean;
 }
 
-export type RelaxGameId = "star-catcher" | "star-pairs" | "comet";
+export type RelaxGameId = "star-catcher" | "star-pairs" | "comet" | "teacup-tower" | "otter-dive" | "greenhouse" | "rooftop-courier" | "snail-siege" | "hilltop-banners";
 
 /** Today's game time: relax games stop when it runs out, until tomorrow. */
 export interface RelaxTime {
@@ -717,6 +726,8 @@ export interface RelaxTime {
 }
 
 export interface RelaxState extends RelaxTime {
+  /** Minutes of extra break time bought for today, already in limitSeconds. */
+  extraMinutes: number;
   games: Array<{ id: RelaxGameId; name: string; description: string; best: number | null }>;
 }
 

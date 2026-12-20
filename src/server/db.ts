@@ -585,6 +585,10 @@ function upgrade(conn: DatabaseSync) {
   if (!questionColumns.some((c) => c.name === "template_id")) {
     conn.exec("ALTER TABLE questions ADD COLUMN template_id TEXT NOT NULL DEFAULT ''");
   }
+  // Questions the AI wrote for a student's drill are live, but wait for an admin's check (Dec 2026).
+  if (!questionColumns.some((c) => c.name === "needs_check")) {
+    conn.exec("ALTER TABLE questions ADD COLUMN needs_check INTEGER NOT NULL DEFAULT 0");
+  }
   const uploadColumns = conn.prepare("PRAGMA table_info(question_uploads)").all() as Array<{ name: string }>;
   if (!uploadColumns.some((c) => c.name === "page_files")) {
     conn.exec("ALTER TABLE question_uploads ADD COLUMN page_files TEXT NOT NULL DEFAULT '[]'");

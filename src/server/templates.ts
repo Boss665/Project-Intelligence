@@ -16,6 +16,7 @@ import { HttpError, type UserRow } from "./auth";
 import { newId } from "./crypto";
 import { db } from "./db";
 import { bankExamples, difficultyOf, getQuestion, insertQuestions, type QuestionDraft } from "./question-bank";
+import { wordProblemRules } from "./question-rules";
 
 /** Tries at finding numbers that keep every rule, before a template is judged unusable. */
 const TRIES = 400;
@@ -86,7 +87,7 @@ export function cleanSpec(raw: unknown, fallbackTopic = ""): TemplateSpec | stri
     if (typeof clean === "string") return `blank "${name}" ${clean}`;
     vars[name] = clean;
   }
-  const type = r.type === "mcq" ? "mcq" : "short";
+  const type = r.type === "mcq" ? "mcq" : r.type === "word" ? "word" : "short";
   const distractors = (Array.isArray(r.distractors) ? r.distractors : []).map((d) => str(d, 400)).filter(Boolean).slice(0, 6);
   if (type === "mcq" && distractors.length < 3) return "is multiple choice but has fewer than 3 wrong options";
   return {
@@ -253,7 +254,7 @@ Reply with only JSON, no other text: {"templates": [ ... ]}. Each template:
 {
   "topic": "the topic given",
   "difficulty": 1, 2 or 3 (easy, medium, hard for this level),
-  "type": "short" (a one-line answer) or "mcq" (four options),
+  "type": "short" (a one-line answer), "mcq" (four options) or "word" (a word problem: an everyday situation in a few sentences that takes two or more steps to solve; its one answer has a unit),
   "text": the question, with {formulas} in braces where values go, e.g. "{name} had \${a}. She spent {b}% of it on a book. How much did she have left?",
   "vars": each blank, filled in this order:
     {"pick": ["Mei", "Ali", "Siti", "Ravi"]}  one of a list (names, objects, or numbers),
@@ -287,7 +288,9 @@ export async function writeTemplates(
     subject: want.subject,
     level: want.level,
     maxReplyTokens: 8000,
-    instructions: `${FORMAT}\nWrite exactly ${count} different templates. ${want.difficulty ? `Make every one ${levelWord[want.difficulty]}.` : "Mix easy, medium and hard."}`,
+    instructions:
+      `${FORMAT}\n${wordProblemRules(want.difficulty)}For a word template, put every value the steps need in blanks, and use rules so each step comes out clean for the level.\n` +
+      `Write exactly ${count} different templates. ${want.difficulty ? `Make every one ${levelWord[want.difficulty]}.` : "Mix easy, medium and hard."}`,
     messages: [
       {
         role: "user",
@@ -350,8 +353,17 @@ function draftOf(spec: TemplateSpec, made: Made): QuestionDraft {
  * into the bank as live questions, so marking, mastery and reports work as
  * for any other question.
  */
-export function questionsFromTemplates(want: { subject: string; level: string; topics: string[]; count: number; difficulty?: Difficulty }): BankQuestion[] {
-  const templates = liveTemplates(want.subject, want.level, want.topics).sort(
+export function questionsFromTemplates(want: {
+  subject: string;
+  level: string;
+  topics: string[];
+  count: number;
+  difficulty?: Difficulty;
+  type?: "any" | "word";
+}): BankQuestion[] {
+  const templates = liveTemplates(want.subject, want.level, want.topics)
+    .filter((t) => !want.type || want.type === "any" || t.spec.type === want.type)
+    .sort(
     (a, b) => (want.difficulty ? Math.abs(a.spec.difficulty - want.difficulty) - Math.abs(b.spec.difficulty - want.difficulty) : 0) || Math.random() - 0.5
   );
   if (templates.length === 0 || want.count <= 0) return [];

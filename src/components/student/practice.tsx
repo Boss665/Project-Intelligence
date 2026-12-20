@@ -78,12 +78,14 @@ export function PracticeScreen() {
   );
   const [starting, setStarting] = useState<string | null>(null);
   const [ownTopic, setOwnTopic] = useState("");
+  const [source, setSource] = useState<"bank" | "fresh">("bank");
+  const [kind, setKind] = useState<"any" | "word">("any");
   const { practice } = useMyPlan();
 
   async function drill(topics: string[], key: string) {
     setStarting(key);
     try {
-      const session = await startDrill(subject, topics);
+      const session = await startDrill(subject, topics, { fresh: source === "fresh", type: kind });
       router.push(`/practice/session?id=${session.id}`);
     } catch {
       setStarting(null);
@@ -127,6 +129,32 @@ export function PracticeScreen() {
           >
             Your weak topics
           </CardTitle>
+          <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
+            <Segmented
+              label="Questions"
+              options={[
+                { value: "bank", label: "From the bank" },
+                { value: "fresh", label: "Fresh, written for you" },
+              ]}
+              value={source}
+              onChange={setSource}
+            />
+            <Segmented
+              label="Kind"
+              options={[
+                { value: "any", label: "Any" },
+                { value: "word", label: "Word problems" },
+              ]}
+              value={kind}
+              onChange={setKind}
+            />
+          </div>
+          {source === "fresh" && (
+            <p className="text-[13px] text-muted">
+              The AI writes new questions aimed at your weak topics and level. It uses the Standard AI, so it counts towards your AI usage, and your teacher checks the
+              questions afterwards.
+            </p>
+          )}
           {overview.error && (
             <ErrorNote>Couldn&apos;t load your topics.</ErrorNote>
           )}
