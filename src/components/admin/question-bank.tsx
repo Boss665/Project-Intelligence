@@ -100,7 +100,7 @@ export function QuestionBankScreen() {
       <PageHeader
         eyebrow="Admin"
         title="Question bank"
-        description="Upload papers or question lists, check what the AI read from them, generate more like them, and see which topics need more questions. Students only get approved questions."
+        description="Upload papers or question lists, check what the AI read from them, generate more like them, and see which topics need more questions. Students only get approved questions, apart from ones the AI writes during a student's drill: those are used straight away and wait in review for your check."
       />
       <Card>
         <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
@@ -343,6 +343,7 @@ function ReviewCard({ question, onChange }: { question: BankQuestion; onChange: 
             <TriangleAlert size={13} className="mr-1" aria-hidden="true" /> Hard to read
           </Tag>
         )}
+        {question.needsCheck && <Tag tone="warn">Already in use · written for a student</Tag>}
         {question.page && question.uploadId && (
           <Button size="sm" variant="quiet" className="ml-auto" aria-expanded={showPage} onClick={() => setShowPage((v) => !v)}>
             <Eye size={15} aria-hidden="true" /> {showPage ? "Hide page" : "Compare with page"}
@@ -350,6 +351,12 @@ function ReviewCard({ question, onChange }: { question: BankQuestion; onChange: 
         )}
       </div>
       {question.unclear && <p className="text-[13px] text-warn-ink">The AI couldn&apos;t read part of this clearly. Check it against the page before approving.</p>}
+      {question.needsCheck && (
+        <p className="text-[13px] text-muted">
+          The AI wrote this for a student&apos;s drill, so students are already being given it. Approve it once it&apos;s right, fix it, or reject it to take it out of
+          the bank.
+        </p>
+      )}
       {showPage && question.page && (
         <a href={questionPageUrl(question.uploadId, question.page)} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-xl border border-line bg-canvas">
           {/* eslint-disable-next-line @next/next/no-img-element -- an admin-only image from the API, not a static asset */}
@@ -500,7 +507,7 @@ function BankSection({ subject, level, onChange }: { subject: string; level: str
               leading={<CodeTag question={q} />}
               title={q.text.replace(/\*\*/g, "")}
               meta={[
-                ...(searching ? [`${q.subject} · ${q.level}`, q.status === "review" ? "Waiting for review" : ""] : []),
+                ...(searching ? [`${q.subject} · ${q.level}`, q.status === "review" ? "Waiting for review" : q.needsCheck ? "In use, not checked yet" : ""] : []),
                 q.topic,
                 DIFFICULTY_LABEL[q.difficulty],
                 TYPE_LABEL[q.type],
@@ -1262,7 +1269,7 @@ function TemplateCard({ template: t, onChange }: { template: QuestionTemplate; o
         <Tag tone={t.status === "live" ? "good" : "warn"}>{t.status === "live" ? "Approved" : "Waiting for review"}</Tag>
         <Tag>{t.topic}</Tag>
         <Tag>{DIFFICULTY_LABEL[t.difficulty]}</Tag>
-        <Tag>{t.type === "mcq" ? "Multiple choice" : "Short answer"}</Tag>
+        <Tag>{t.type === "mcq" ? "Multiple choice" : t.type === "word" ? "Word problem" : "Short answer"}</Tag>
         {t.made > 0 && <Tag tone="info">{t.made} made</Tag>}
       </div>
       {editing ? (

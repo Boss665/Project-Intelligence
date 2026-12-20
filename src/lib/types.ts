@@ -343,9 +343,10 @@ export interface StudySet {
 /**
  * mcq: 4 options, one correct. short: a one-line answer. structured: needs
  * working or several steps, may have parts (a), (b). open: an answer in
- * sentences (explain, describe, write).
+ * sentences (explain, describe, write). word: a word problem, an everyday
+ * situation that takes two or more steps to solve, may have parts.
  */
-export type QuestionType = "mcq" | "short" | "structured" | "open";
+export type QuestionType = "mcq" | "short" | "structured" | "open" | "word";
 /** Which kinds of question a worksheet asks for. */
 export type QuestionMix = "mixed" | "mcq" | "open";
 
@@ -355,7 +356,7 @@ export interface WorksheetQuestion {
   text: string;
   /** MCQ only: the four options, without numbering. */
   options?: string[];
-  /** Structured only: sub-questions (a), (b)…, without the letters. */
+  /** Structured and word problems only: sub-questions (a), (b)…, without the letters. */
   parts?: string[];
   marks: number;
 }
@@ -391,7 +392,7 @@ export type TemplateVar = { pick: Array<string | number> } | { min: number; max:
 export interface TemplateSpec {
   topic: string;
   difficulty: Difficulty;
-  type: "short" | "mcq";
+  type: "short" | "mcq" | "word";
   /** The question, with {formulas} in braces, e.g. "{name} has ${a}." */
   text: string;
   /** Each blank's values, picked in order (a calc can use the ones before it). */
@@ -471,6 +472,11 @@ export interface BankQuestion extends WorksheetQuestion {
   page?: number;
   /** The AI couldn't read all of it clearly, so check it against the page. */
   unclear?: boolean;
+  /**
+   * Written by the AI for a student's drill: live already (the student used
+   * it), but waiting in the review queue until an admin checks it.
+   */
+  needsCheck?: boolean;
 }
 
 export interface QuestionUpload {

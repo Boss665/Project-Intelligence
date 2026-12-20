@@ -1454,6 +1454,92 @@ test("a drill uses the bank first, hides answers, marks as you go and moves topi
   }
 });
 
+test("word problems: a question type of their own, fresh drills written on the student's Standard usage, and checked afterwards", async () => {
+  const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.90" });
+  const level = "Primary 6";
+  const admin = newAdminCookie();
+  const studentId = addLevelStudent(level);
+  const student = cookieFor(studentId);
+
+  // An admin's word problem keeps its type and parts.
+  const added = (await (
+    await api("POST", "admin/questions", {
+      cookie: admin,
+      json: {
+        subject: "Mathematics",
+        level,
+        question: { topic: "Money", difficulty: 2, type: "word", text: "Mei buys 3 pens at $1.20 each and pays with $5.", parts: ["How much do the pens cost?", "How much change does she get?"], marks: 2, answer: "$1.40" },
+      },
+    })
+  ).json()) as { id: string; type: string; parts: string[] };
+  assert.equal(added.type, "word");
+  assert.equal(added.parts.length, 2);
+
+  const gateway = await fakeVisionGateway((call) => ({
+    questions: [1, 2, 3, 4, 5].map((n) => ({
+      topic: "money",
+      difficulty: 1,
+      // A story question that comes back as "structured" still counts as a word problem when word problems were asked for.
+      type: n === 1 ? "structured" : "word",
+      text: `Fresh story ${call}.${n}: Ali has $${n + 10} and buys a book for $${n}. How much is left?`,
+      marks: 2,
+      answer: "$10\nSubtract the cost from what he had.",
+    })),
+  }));
+  const tiers = getSetting<{ tiers: Array<{ id: string; modelId: string }> }>("tiers");
+  tiers.tiers.forEach((t) => (t.modelId = `${t.id}-model`));
+  setSetting("tiers", tiers);
+  try {
+    // A word-problem drill from the bank takes the bank's word problem first; the AI writes the rest.
+    const fromBank = (await (await api("POST", "practice/drills", { cookie: student, json: { subject: "Mathematics", topics: ["Money"], type: "word" } })).json()) as {
+      title: string;
+      questions: Array<{ id: string; type: string }>;
+    };
+    assert.equal(fromBank.questions[0].id, added.id);
+    assert.ok(fromBank.questions.every((q) => q.type === "word"));
+    assert.match(fromBank.title, /^Word problems: /);
+    const sent = JSON.stringify(gateway.requests[0].messages);
+    assert.ok(sent.includes("WORD PROBLEMS"), "the word-problem rules go with the request");
+    assert.ok(sent.includes("Every question is a word problem"));
+    assert.equal(gateway.requests[0].model, "standard-model", "students' questions are written on the Standard tier");
+
+    // A fresh drill skips the bank; every question is written for the student and counted on their usage.
+    const fresh = (await (await api("POST", "practice/drills", { cookie: student, json: { subject: "Mathematics", topics: ["Money"], fresh: true } })).json()) as {
+      questions: Array<{ id: string; text: string }>;
+    };
+    assert.equal(fresh.questions.length, 5);
+    assert.ok(fresh.questions.every((q) => q.text.startsWith("Fresh story 2.")), "none come from the bank");
+    const used = db().prepare("SELECT tier FROM usage WHERE user_id = ? AND ok = 1").all(studentId) as Array<{ tier: string }>;
+    assert.deepEqual([...new Set(used.map((u) => u.tier))], ["standard"]);
+
+    // They're live (the student has them) and also wait in the admin's review queue, until approved.
+    const queue = async () =>
+      (await (await api("GET", `admin/questions?subject=Mathematics&level=${encodeURIComponent(level)}&status=review`, { cookie: admin })).json()) as Array<{
+        id: string;
+        status: string;
+        needsCheck?: boolean;
+      }>;
+    const waiting = await queue();
+    assert.ok(fresh.questions.every((q) => waiting.some((w) => w.id === q.id && w.status === "live" && w.needsCheck)));
+    assert.equal((await api("POST", "admin/questions/review", { cookie: admin, json: { action: "approve", ids: [fresh.questions[0].id] } })).status, 200);
+    const editedLive = await api("PATCH", `admin/questions/${fresh.questions[1].id}`, { cookie: admin, json: { answer: "$11", status: "live" } });
+    assert.equal(editedLive.status, 200);
+    const left = await queue();
+    assert.ok(!left.some((w) => w.id === fresh.questions[0].id || w.id === fresh.questions[1].id), "approved or saved: checked");
+    assert.ok(left.some((w) => w.id === fresh.questions[2].id));
+
+  } finally {
+    gateway.close();
+  }
+});
+
+test("a word problem's final value is marked in code", async () => {
+  const { markInCode } = await import("./practice");
+  const q = { type: "word", marks: 3, answer: "$10\n(1) 15 - 5 = 10", text: "x", options: undefined } as never;
+  assert.deepEqual(markInCode(q, "$10"), { marksGot: 3, feedback: "Correct." });
+  assert.equal(markInCode(q, "Ali has 15 - 5 = 10 dollars"), null, "working goes to the AI to mark");
+});
+
 test("mastery leans on recent answers", async () => {
   const { nextMastery } = await import("./practice");
   assert.equal(nextMastery(null, 40), 40);
@@ -2215,11 +2301,13 @@ test("the private question writer writes every question, modelled on the bank, a
     const waiting = (await (await api("GET", `admin/questions?subject=Mathematics&level=${encodeURIComponent(level)}&status=review`, { cookie: admin })).json()) as Array<{ text: string }>;
     assert.equal(waiting.filter((q) => q.text.startsWith("Private question 1.")).length, 3, "generated questions wait in review");
 
-    // With the writer set up, a drill that runs short is topped up by it, not the shared AI.
+    // A student's drill that runs short is written on the student's own Standard-tier usage, even with the writer set up,
+    // and still without showing the shared AI any bank question.
     const second = cookieFor(addLevelStudent(level));
     assert.equal((await api("POST", "practice/drills", { cookie: second, json: { subject: "Mathematics", topics: ["Shapes"] } })).status, 200);
-    assert.equal(shared.requests.length, 1, "the shared AI isn't used");
-    assert.equal(writer.requests.length, 2);
+    assert.equal(shared.requests.length, 2, "the shared AI writes it");
+    assert.ok(!JSON.stringify(shared.requests[1]).includes("SECRET"), "no bank question goes to the shared AI");
+    assert.equal(writer.requests.length, 1, "the private writer isn't used for students' drills");
   } finally {
     setSetting("question_writer", { url: "", keyEnc: null, keyLast4: null, model: "" });
     writer.close();

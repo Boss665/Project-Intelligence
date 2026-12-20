@@ -289,6 +289,19 @@ function pickTier(user: UserRow, wanted?: TierId): Tier {
   return tier;
 }
 
+/**
+ * The tier asked for if this person can use it (on their plan, switched on,
+ * with a model), or undefined, which means their default tier.
+ */
+export function usableTier(user: UserRow, wanted: TierId): TierId | undefined {
+  try {
+    const tier = pickTier(user, wanted);
+    return tier.modelId.trim() ? tier.id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function generate(user: UserRow, input: GenerateInput): Promise<string> {
   if (running.has(user.id)) throw new HttpError(429, "Wait for your last answer to finish, then try again.", "busy");
   running.add(user.id);
