@@ -230,7 +230,7 @@ The refund policy: a payer can ask within **48 hours** of a payment going throug
 
 - Parents ask on the **Family** page and chat members on the **Plans** page, under **Recent payments**. The page checks the rules and refuses straight away if they don't apply.
 - Requests show under **Refund requests** on **Payments**. For a Stripe payment, press **Refund via Stripe**: it goes back to the card or PayNow account it came from. If Stripe can't refund it, pay it back yourself and press **I paid it back myself**. For a PayNow transfer, pay it back by PayNow, then press **Paid back by PayNow**. Or **Decline**. Refunding a subscription payment also ends the subscription.
-- Once refunded, the days that payment added are taken off the account.
+- Once refunded, the days that payment added are taken off the account, and it goes back to the plan it was on before.
 
 ## 6. Set a monthly spend limit
 
@@ -288,7 +288,7 @@ New students start on the **Free trial** plan: 3 days, with one usage limit that
 | Pause a student | **Suspend**. They're signed out on every device at once, and if they sign in again they see "Your account is paused". **Restore** lets them back in. |
 | Give a student more time | **Add 30 days** under **Access**. |
 | Pause or remove a parent | Use **Suspend** or **Remove** under **Parents**. Removing a parent keeps their children's accounts but unlinks them. |
-| Delete a student | **Remove**, then **Confirm remove**. This deletes their account and everything they saved: study sets, worksheets, tutoring sessions and syllabus files. It can't be undone. |
+| Delete a student | **Remove**, then **Confirm remove**. This deletes their account and everything they saved: study sets, worksheets, tutoring sessions and syllabus files. Any subscription is ended in Stripe first; if Stripe can't be reached, nothing is deleted and you can try again. It can't be undone. |
 
 **A student forgot their password.** There's no password reset yet. For now, remove their account and ask them to sign up again with the same email, which also deletes their saved work. A proper reset is a good next thing to add before the pilot grows.
 

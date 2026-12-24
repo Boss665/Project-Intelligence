@@ -61,6 +61,8 @@ import {
   newReference,
   discounted,
   type PaymentRow,
+  priceCents,
+  settlePayment,
   startTrial,
   unusedPromo,
 } from "./billing";
@@ -84,7 +86,7 @@ import {
 } from "./auth";
 import { decrypt, encrypt, hashPassword, newId, newToken, sha256, verifyPassword } from "./crypto";
 import { appOrigin, chatOrigin, resetEmail, sendMail, worldOrigin } from "./mail";
-import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, type StoredGateway, type StoredWriter } from "./db";
+import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, together, type StoredGateway, type StoredWriter } from "./db";
 import { extractText } from "./extract";
 import * as bank from "./question-bank";
 import * as prune from "./question-prune";
@@ -118,7 +120,7 @@ import { checkTotp, newTotpSecret, totpUri } from "./totp";
 import { adminLog, adminSignedIn, logAdmin } from "./admin-log";
 import { adminIpAllowed } from "./client-ip";
 import { canonicalEmail, signupFlags } from "./signup-checks";
-import { cardPortal, checkPayment, handleWebhook, openCheckout, priceCents, setRenewal, stripeReady, type SubscriptionRow } from "./stripe";
+import { cardPortal, checkPayment, handleWebhook, openCheckout, setRenewal, stopCharges, stripeReady, type SubscriptionRow } from "./stripe";
 import { sgd } from "@/lib/refunds";
 import { decideRefund, refundOffers, requestRefund } from "./refunds";
 
@@ -548,7 +550,8 @@ const patchMe: Handler = async ({ request, user }) => {
   const name = input.name === undefined ? user.name : text(input.name, 80);
   const profile = input.profile === undefined ? readProfile(user) : cleanProfile(input.profile);
   if (!REGIONS.includes(region)) throw new HttpError(400, "That region isn't available yet.");
-  if (!LEVELS.includes(level)) throw new HttpError(400, "Pick a school level from the list.");
+  // Chat members have no level, so it's only checked when it changes.
+  if (level !== user.level && !LEVELS.includes(level)) throw new HttpError(400, "Pick a school level from the list.");
   // A student already on a level that isn't open yet keeps it; nobody can move to one.
   if (level !== user.level && !levelOpen(level)) throw new HttpError(400, COMING_SOON_LEVEL);
   if (!name) throw new HttpError(400, "Enter your name.");
@@ -777,12 +780,16 @@ const createSheet: Handler = async ({ request, user }) => {
     messages: [{ role: "user", text: `Subject: ${subject}\nLevel: ${level}\nTopic: ${topic}` }],
   });
   const parsed = parseJsonReply<{ title?: unknown; questions?: unknown; answers?: unknown }>(reply);
-  const strings = (value: unknown) =>
-    (Array.isArray(value) ? value : []).map((v) => text(typeof v === "string" ? v : JSON.stringify(v), 4000)).filter(Boolean);
-  const questions = (Array.isArray(parsed.questions) ? parsed.questions : [])
-    .map(cleanQuestion)
-    .filter((q): q is NonNullable<typeof q> => q !== null)
+  const given = Array.isArray(parsed.answers) ? (parsed.answers as unknown[]) : [];
+  // Each question stays with its own answer, so one that can't be used or has no answer doesn't shift the rest.
+  const pairs = (Array.isArray(parsed.questions) ? parsed.questions : [])
+    .flatMap((raw, i) => {
+      const question = cleanQuestion(raw);
+      const answer = given[i] ?? "";
+      return question ? [{ question, answer: text(typeof answer === "string" ? answer : JSON.stringify(answer), 4000) }] : [];
+    })
     .slice(0, 40);
+  const questions = pairs.map((p) => p.question);
   if (questions.length === 0) throw new HttpError(502, "The AI didn't return any questions. Please try again.");
   const sheet: Worksheet = {
     id: newId("w"),
@@ -792,7 +799,7 @@ const createSheet: Handler = async ({ request, user }) => {
     topic,
     questions,
     answerKey,
-    ...(answerKey ? { answers: strings(parsed.answers).slice(0, 40) } : {}),
+    ...(answerKey ? { answers: pairs.some((p) => p.answer) ? pairs.map((p) => p.answer || "No answer given.") : [] } : {}),
   };
   saveItem(user.id, "worksheet", sheet);
   return sheet;
@@ -1390,27 +1397,28 @@ const approve: Handler = ({ params }) => {
   if (result.changes > 0) startTrial(params.id);
 };
 
-/** Removes a student, chat member or parent account and everything that belongs only to it. */
+/** Removes a student, chat member or parent account and everything that belongs only to it. Stops its charges first. */
 async function deleteAccount(id: string) {
   const user = db().prepare("SELECT id, role FROM users WHERE id = ? AND role IN ('student', 'parent', 'member')").get(id) as
     | { id: string; role: string }
     | undefined;
   if (!user) return;
-  if (user.role === "parent") {
+  await stopCharges(id);
+  const docs = db().prepare("SELECT id FROM syllabus_docs WHERE user_id = ?").all(id) as Array<{ id: string }>;
+  together(() => {
     // Children keep their accounts; they're just no longer linked. Payment records stay for the admin's history.
     db().prepare("UPDATE users SET parent_id = '' WHERE parent_id = ?").run(id);
-    db().prepare("UPDATE payments SET status = 'cancelled' WHERE parent_id = ? AND status = 'waiting'").run(id);
-    db().prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+    db().prepare("UPDATE payments SET status = 'cancelled' WHERE (parent_id = ? OR child_id = ?) AND status = 'waiting'").run(id, id);
+    for (const table of ["sessions", "password_resets", "items", "syllabus_docs", "promo_redemptions", "practice_sessions", "attempts", "topic_mastery", "point_ledger", "inventory", "relax_plays"]) {
+      db().prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
+    }
+    // A paid reset stays with its payment record, so a refund already asked for can still be decided.
+    db().prepare("DELETE FROM limit_resets WHERE user_id = ? AND source != 'payment'").run(id);
+    // The question may still be wrong, so the report stays, without who sent it or what they wrote.
+    db().prepare("UPDATE question_reports SET user_id = '', note = '' WHERE user_id = ?").run(id);
+    worlds.deleteWorldsOf(id);
     db().prepare("DELETE FROM users WHERE id = ?").run(id);
-    return;
-  }
-  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(id);
-  const docs = db().prepare("SELECT id FROM syllabus_docs WHERE user_id = ?").all(id) as Array<{ id: string }>;
-  for (const table of ["sessions", "items", "syllabus_docs", "promo_redemptions", "practice_sessions", "attempts", "topic_mastery", "point_ledger", "inventory"]) {
-    db().prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
-  }
-  worlds.deleteWorldsOf(id);
-  db().prepare("DELETE FROM users WHERE id = ?").run(id);
+  });
   await removeDocFiles(docs.map((d) => d.id));
 }
 
@@ -2082,9 +2090,7 @@ async function startPayment(payer: UserRow, child: Pick<UserRow, "id">, plan: Pl
   if (method === "stripe") {
     if (cents === 0) {
       // Fully covered by a promo code: nothing to pay, so it's confirmed now.
-      db().prepare("UPDATE payments SET status = 'confirmed', decided_at = ?, decided_by = 'Promo code' WHERE id = ?").run(Date.now(), id);
-      addPaidDays(child.id, billing().paidDays, plan.id);
-      if (promo) db().prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(id, promo.id, child.id);
+      settlePayment(db().prepare("SELECT * FROM payments WHERE id = ?").get(id) as unknown as PaymentRow, "Promo code");
     } else {
       try {
         const subscription = choice === "subscription" ? { fullCents: priceCents(plan.price) ?? cents, discountPercent: promo?.discount_percent ?? 0 } : undefined;
@@ -2266,15 +2272,7 @@ function waitingPayment(id: string) {
   return row;
 }
 
-const confirmPayment: Handler = ({ params, user }) => {
-  const row = waitingPayment(params.id);
-  if (row.kind === "reset") grantReset(row.child_id, "full", "payment", row.id);
-  else addPaidDays(row.child_id, billing().paidDays, row.plan_id);
-  if (row.promo_code_id) {
-    db().prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(row.id, row.promo_code_id, row.child_id);
-  }
-  db().prepare("UPDATE payments SET status = 'confirmed', decided_at = ?, decided_by = ? WHERE id = ?").run(Date.now(), user.name, row.id);
-};
+const confirmPayment: Handler = ({ params, user }) => settlePayment(waitingPayment(params.id), user.name);
 
 const rejectPayment: Handler = ({ params, user }) => {
   const row = waitingPayment(params.id);

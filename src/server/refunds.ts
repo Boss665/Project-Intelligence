@@ -5,15 +5,15 @@
  *
  * The payer asks; the admin approves (Stripe payments are refunded through
  * Stripe, PayNow transfers by the admin) or declines. A refund takes back
- * the days that payment added, and ends the subscription it belongs to, if
+ * the days that payment added and any change of plan, and ends the subscription it belongs to, if
  * any, so it isn't charged again. A full limit reset can be refunded while
  * it hasn't been used; the refund takes it back.
  */
 import { REFUND_POLICY, sgd } from "@/lib/refunds";
 import type { Plan, RefundOffer } from "@/lib/types";
 import { HttpError, type UserRow } from "./auth";
-import { billing, listPayments, type PaymentRow } from "./billing";
-import { db, getSetting } from "./db";
+import { billing, listPayments, takeBackDays, type PaymentRow } from "./billing";
+import { db, getSetting, together } from "./db";
 import { resetUnused, revokeUnusedReset } from "./resets";
 import { endSubscription, refundStripePayment } from "./stripe";
 
@@ -143,18 +143,14 @@ export async function decideRefund(admin: UserRow, paymentId: string, action: "r
       throw error;
     }
   }
-  db()
-    .prepare("UPDATE payments SET refund_status = 'refunded', refund_ref = ?, refund_note = ?, refund_decided_at = ? WHERE id = ?")
-    .run(refundRef, note, now, row.id);
-  // The refund takes back what this payment bought: a reset not yet used, or the days it added.
-  if (row.kind === "reset") {
-    revokeUnusedReset(row.id, now);
-    return;
-  }
-  const user = db().prepare("SELECT paid_until FROM users WHERE id = ?").get(row.child_id) as { paid_until: number } | undefined;
-  if (user) {
-    db().prepare("UPDATE users SET paid_until = ? WHERE id = ?").run(Math.max(now, user.paid_until - billing().paidDays * DAY_MS), row.child_id);
-  }
+  together(() => {
+    db()
+      .prepare("UPDATE payments SET refund_status = 'refunded', refund_ref = ?, refund_note = ?, refund_decided_at = ? WHERE id = ?")
+      .run(refundRef, note, now, row.id);
+    // The refund takes back what this payment bought: a reset not yet used, or the days it added.
+    if (row.kind === "reset") revokeUnusedReset(row.id, now);
+    else takeBackDays(row, now);
+  });
   // A refunded subscription ends now, so it isn't charged again.
   if (row.stripe_subscription) {
     try {

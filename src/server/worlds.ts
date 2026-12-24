@@ -30,7 +30,7 @@ import { chapterName, type Chapter } from "@/lib/stories";
 import { checkProduct, generate, parseJsonReply } from "./ai";
 import { HttpError, type UserRow } from "./auth";
 import { newId } from "./crypto";
-import { db, deleteItem, getItem, saveItem } from "./db";
+import { db, deleteItem, getItem, saveItem, together } from "./db";
 
 export type Input = Record<string, unknown>;
 
@@ -208,19 +208,6 @@ function toWorld(row: WorldRow): World {
 }
 
 const touch = (worldId: string) => db().prepare("UPDATE worlds SET updated_at = ? WHERE id = ?").run(Date.now(), worldId);
-
-/** Runs several writes as one: all of them happen, or none. */
-export function together<T>(work: () => T): T {
-  db().exec("BEGIN IMMEDIATE");
-  try {
-    const result = work();
-    db().exec("COMMIT");
-    return result;
-  } catch (error) {
-    db().exec("ROLLBACK");
-    throw error;
-  }
-}
 
 /** Saves a page over an old one. The time always moves on, so two quick saves never look like the same version. */
 function writeEntry(id: string, draft: EntryDraft, was: number) {

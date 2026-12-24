@@ -25,8 +25,8 @@ import {
 import { checkProduct, generate } from "./ai";
 import { HttpError, type UserRow } from "./auth";
 import { newId } from "./crypto";
-import { db } from "./db";
-import { STALE, canonFor, getWorld, line, list, moreCanon, prose, together, worldRow, type Input } from "./worlds";
+import { db, together } from "./db";
+import { STALE, canonFor, getWorld, line, list, moreCanon, prose, worldRow, type Input } from "./worlds";
 
 /* ---------- reading what the browser sends ---------- */
 

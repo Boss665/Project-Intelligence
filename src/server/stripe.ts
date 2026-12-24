@@ -19,10 +19,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Plan } from "@/lib/types";
 import { HttpError } from "./auth";
-import { addPaidDays, billing, newReference, type PaymentRow } from "./billing";
+import { addPaymentDays, billing, newReference, priceCents, settlePayment, type PaymentRow } from "./billing";
 import { newId } from "./crypto";
 import { db, getSetting } from "./db";
-import { grantReset } from "./resets";
 import { sgd } from "@/lib/refunds";
 
 /**
@@ -70,14 +69,6 @@ async function stripe<T>(method: "GET" | "POST" | "DELETE", path: string, params
     throw new HttpError(502, data.error?.message ? `Stripe said: ${data.error.message}` : "Couldn't reach the payment service. Please try again in a moment.");
   }
   return data;
-}
-
-/** A price such as "S$12" or "S$4.50", in cents; null if it has no number. */
-export function priceCents(price: string, discountPercent = 0) {
-  const match = price.match(/(\d+(?:\.\d+)?)/);
-  if (!match) return null;
-  const off = Math.min(100, Math.max(0, discountPercent));
-  return Math.round(Number(match[1]) * 100 * (1 - off / 100));
 }
 
 export interface CheckoutSession {
@@ -192,27 +183,12 @@ export function fulfil(session: CheckoutSession): string {
     session.currency === "sgd" &&
     session.amount_total === row.amount_cents;
   if (!paidInFull) return row.status;
-  // The update is the lock: if the webhook and the return check arrive together, only one adds the days.
-  // It and the days go in one transaction, so a failure leaves the payment open for Stripe's retry.
-  const conn = db();
-  conn.exec("BEGIN IMMEDIATE");
+  // If the webhook and the return check arrive together, only one adds the days. A failure leaves the payment open for Stripe's retry.
   try {
-    const claimed = conn
-      .prepare("UPDATE payments SET status = 'confirmed', decided_at = ?, decided_by = 'Stripe' WHERE id = ? AND status IN ('waiting', 'cancelled')")
-      .run(Date.now(), row.id);
-    if (claimed.changes > 0 && row.kind === "reset") {
-      // A limit reset adds no days: the child gets a full reset to use within 7 days.
-      grantReset(row.child_id, "full", "payment", row.id);
-    } else if (claimed.changes > 0) {
-      addPaidDays(row.child_id, billing().paidDays, row.plan_id);
+    settlePayment(row, "Stripe", () => {
       if (session.subscription) startSubscription(row, session);
-      if (row.promo_code_id) {
-        conn.prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(row.id, row.promo_code_id, row.child_id);
-      }
-    }
-    conn.exec("COMMIT");
+    });
   } catch (error) {
-    conn.exec("ROLLBACK");
     console.error(`[stripe] payment ${row.id} was paid but couldn't be confirmed:`, error instanceof Error ? error.message : error);
     throw error;
   }
@@ -279,6 +255,7 @@ export function renewalPaid(invoice: StripeInvoice) {
     if (!first) return "unknown";
     sub = { id: invoice.subscription, payer_id: first.parent_id, child_id: first.child_id, plan_id: first.plan_id } as SubscriptionRow;
   }
+  const id = newId("pay");
   const conn = db();
   conn.exec("BEGIN IMMEDIATE");
   try {
@@ -288,8 +265,8 @@ export function renewalPaid(invoice: StripeInvoice) {
         `INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, status, method, kind, amount_cents, stripe_subscription, stripe_invoice, stripe_payment_intent, created_at, decided_at, decided_by)
          VALUES (?, ?, ?, ?, ?, ?, 'confirmed', 'stripe', 'subscription', ?, ?, ?, ?, ?, ?, 'Stripe renewal') ON CONFLICT DO NOTHING`
       )
-      .run(newId("pay"), sub.payer_id, sub.child_id, sub.plan_id, `${sgd(invoice.amount_paid)} (renewal)`, newReference(), invoice.amount_paid, invoice.subscription, invoice.id, invoice.payment_intent ?? "", now, now);
-    if (added.changes > 0) addPaidDays(sub.child_id, billing().paidDays, sub.plan_id);
+      .run(id, sub.payer_id, sub.child_id, sub.plan_id, `${sgd(invoice.amount_paid)} (renewal)`, newReference(), invoice.amount_paid, invoice.subscription, invoice.id, invoice.payment_intent ?? "", now, now);
+    if (added.changes > 0) addPaymentDays({ id, child_id: sub.child_id, plan_id: sub.plan_id });
     conn.exec("COMMIT");
     return added.changes > 0 ? "renewed" : "already";
   } catch (error) {
@@ -320,10 +297,42 @@ export async function setRenewal(subscriptionId: string, on: boolean) {
   subscriptionChanged(sub);
 }
 
-/** Ends a subscription now, with no more payments (after a refund). */
+/** Ends a subscription now, with no more payments (after a refund, or when an account is deleted). */
 export async function endSubscription(subscriptionId: string) {
-  const sub = await stripe<StripeSubscription>("DELETE", `/subscriptions/${encodeURIComponent(subscriptionId)}`);
+  const path = `/subscriptions/${encodeURIComponent(subscriptionId)}`;
+  const sub = await stripe<StripeSubscription>("DELETE", path).catch(async (error) => {
+    // Stripe refuses to end one that has already ended, which is fine.
+    const now = await stripe<StripeSubscription>("GET", path);
+    if (now.status !== "canceled") throw error;
+    return now;
+  });
   subscriptionChanged(sub);
+}
+
+/**
+ * Before an account goes: closes its open payment pages and ends every
+ * subscription it pays for or is paid for by, so nothing more is charged.
+ * Throws if Stripe can't be reached, so the account isn't deleted yet.
+ */
+export async function stopCharges(userId: string) {
+  // A Checkout page stays open for 24 hours, even after a newer choice cancelled the payment here.
+  const open = db()
+    .prepare(
+      "SELECT id, status, stripe_session FROM payments WHERE (parent_id = ? OR child_id = ?) AND stripe_session != '' AND (status = 'waiting' OR (status = 'cancelled' AND created_at > ?))"
+    )
+    .all(userId, userId, Date.now() - 86_400_000) as Array<{ id: string; status: string; stripe_session: string }>;
+  for (const payment of open) {
+    try {
+      await stripe("POST", `/checkout/sessions/${encodeURIComponent(payment.stripe_session)}/expire`);
+    } catch {
+      // Already closed. If it closed by being paid, this records it, with any subscription it started.
+      await checkPayment(payment);
+    }
+  }
+  const subs = db()
+    .prepare("SELECT id FROM subscriptions WHERE (payer_id = ? OR child_id = ?) AND status NOT IN ('canceled', 'incomplete_expired')")
+    .all(userId, userId) as Array<{ id: string }>;
+  for (const sub of subs) await endSubscription(sub.id);
 }
 
 /** A Stripe page where the payer can change their card or see their invoices. */

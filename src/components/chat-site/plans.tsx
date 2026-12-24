@@ -193,7 +193,7 @@ function AccessCard({ me }: { me: CurrentUser }) {
                   : "Enjoy everything on your plan during the test launch."
                 : me.access.kind === "staff"
                   ? "You're testing Nightfall, so your plan isn't billed."
-                  : "Thanks! Your plan is paid for. Choose it again below to add more time."
+                  : "Thanks! Your plan is paid for. Choose it again below to add more time. If you change plan, the time left is converted by price."
             : "A parent chooses and pays for your plan on Nightfall Study."
         }
       >

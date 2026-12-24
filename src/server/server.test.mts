@@ -2756,7 +2756,7 @@ test("marking runs on Standard whatever the plan, and only the weekly limit hold
     const w = windowsOf(id);
     assert.equal(w.fiveHour.used, 210_000, "marking isn't counted on the 5-hour limit");
     assert.equal(w.daily.used, 210_000, "nor on the daily one");
-    assert.equal(w.weekly.used, 210_000 + row.units, "but it is on the week");
+    assert.equal(w.weekly.used, Math.round(210_000 + row.units), "but it is on the week");
 
     // With the week used up, marking waits too.
     addUsage(id, 300_000, 1);
@@ -3584,4 +3584,192 @@ test("worldbuilder. shows its own pages, and Study and the Chat site are as they
   assert.equal(go("localhost", "/study"), "as is");
   assert.ok(go("localhost", "/world-app").startsWith("https://worldbuilder."));
   assert.ok(go("localhost", "/chat").startsWith("https://chat."));
+});
+
+/* ---------- audit fixes ---------- */
+
+const accountOf = (id: string) => db().prepare("SELECT plan_id, paid_until FROM users WHERE id = ?").get(id) as { plan_id: string; paid_until: number };
+const daysLeft = (id: string) => Math.round((accountOf(id).paid_until - Date.now()) / DAY);
+
+function addMember() {
+  const id = newId("u");
+  db()
+    .prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Ash', ?, ?, 'member', 'active', ?)")
+    .run(id, `${id}@chat.test`, hashPassword("member-pass"), Date.now());
+  return id;
+}
+
+test("deleting an account ends its subscription and closes its open payment page; if Stripe can't, nothing is deleted", async () => {
+  const stripe = await fakeStripe("gone");
+  try {
+    const id = addMember();
+    const cookie = cookieFor(id);
+    await api("POST", "billing/payments", { cookie, json: { planId: "standard", method: "subscription" } });
+    // Paid, but the webhook hasn't arrived: the subscription is only known to Stripe.
+    Object.assign(stripe.sessions.get("cs_test_1")!, { status: "complete", payment_status: "paid" });
+    const base = process.env.STRIPE_API_BASE;
+    process.env.STRIPE_API_BASE = "http://127.0.0.1:1";
+    const failed = await api("POST", "me/delete", { cookie, json: { password: "member-pass" } });
+    assert.ok(failed.status >= 500);
+    assert.ok(db().prepare("SELECT 1 FROM users WHERE id = ?").get(id), "still there while Stripe can't be reached");
+
+    process.env.STRIPE_API_BASE = base;
+    assert.equal((await api("POST", "me/delete", { cookie, json: { password: "member-pass" } })).status, 200);
+    assert.deepEqual(stripe.subscriptionCalls.map((c) => c.slice(0, 2)), [["DELETE", "sub_gone_1"]]);
+    assert.equal(db().prepare("SELECT 1 FROM users WHERE id = ?").get(id), undefined);
+
+    // A child the admin removes: the subscription their parent pays for ends, and so does one a leaving parent pays for.
+    for (const leaving of ["child", "parent"]) {
+      const child = addStudent();
+      const parent = addMember();
+      db().prepare("UPDATE users SET role = 'parent' WHERE id = ?").run(parent);
+      db().prepare("INSERT INTO subscriptions (id, payer_id, child_id, plan_id, status, created_at, updated_at) VALUES (?, ?, ?, 'standard', 'active', 0, 0)").run(`sub_${leaving}`, parent, child);
+      assert.equal((await api("DELETE", `admin/students/${leaving === "child" ? child : parent}`, { cookie: adminCookie() })).status, 200);
+      assert.deepEqual(stripe.subscriptionCalls.at(-1)?.slice(0, 2), ["DELETE", `sub_${leaving}`]);
+    }
+  } finally {
+    stripe.close();
+  }
+});
+
+test("a deleted student leaves no notes, game history or resets behind; the question's report stays without them", async () => {
+  const id = addStudent();
+  db().prepare("INSERT INTO limit_resets (id, user_id, kind, source, created_at, expires_at) VALUES (?, ?, 'full', 'admin', 0, 1)").run(newId("rst"), id);
+  db().prepare("INSERT INTO relax_plays (id, user_id, game, started_at, last_seen) VALUES (?, ?, 'comet', 0, 0)").run(newId("rp"), id);
+  const report = newId("qr");
+  db().prepare("INSERT INTO question_reports (id, question_id, user_id, session_id, reason, note, created_at) VALUES (?, 'q', ?, 's', 'wrong', 'from Mei', 0)").run(report, id);
+  assert.equal((await api("DELETE", `admin/students/${id}`, { cookie: adminCookie() })).status, 200);
+  for (const table of ["limit_resets", "relax_plays", "question_reports"]) {
+    assert.equal(db().prepare(`SELECT 1 FROM ${table} WHERE user_id = ?`).get(id), undefined, table);
+  }
+  assert.equal((db().prepare("SELECT note FROM question_reports WHERE id = ?").get(report) as { note: string }).note, "");
+  db().prepare("DELETE FROM question_reports WHERE id = ?").run(report);
+});
+
+test("changing plan converts the time left by price, and a refund puts the old plan and time back", async () => {
+  const id = addMember();
+  for (let i = 0; i < 11; i++) addPaidDays(id, 30, "studylite");
+  assert.equal(daysLeft(id), 330, "the same plan again just adds up");
+  const payment = newId("pay");
+  db()
+    .prepare("INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, status, amount_cents, created_at) VALUES (?, ?, ?, 'plus', 'S$22', ?, 'waiting', 2200, ?)")
+    .run(payment, id, id, payment, Date.now());
+  assert.equal((await api("POST", `admin/payments/${payment}/confirm`, { cookie: adminCookie() })).status, 200);
+  assert.equal(accountOf(id).plan_id, "plus");
+  assert.equal(daysLeft(id), 120, "330 days at S$6 are 90 at S$22, plus the 30 bought");
+  assert.equal((await api("POST", `admin/payments/${payment}/confirm`, { cookie: adminCookie() })).status, 404, "confirmed once");
+
+  assert.equal((await api("POST", `payments/${payment}/refund`, { cookie: cookieFor(id) })).status, 200);
+  assert.equal((await api("POST", `admin/payments/${payment}/refund`, { cookie: adminCookie(), json: { action: "manual" } })).status, 200);
+  assert.equal(accountOf(id).plan_id, "studylite");
+  assert.equal(daysLeft(id), 330);
+});
+
+test("a payment that can't be given in full isn't confirmed", async () => {
+  const payment = newId("pay");
+  db()
+    .prepare("INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, status, created_at) VALUES (?, 'p', 'nobody', 'plus', 'S$22', ?, 'waiting', 0)")
+    .run(payment, payment);
+  assert.equal((await api("POST", `admin/payments/${payment}/confirm`, { cookie: adminCookie() })).status, 404);
+  assert.equal((db().prepare("SELECT status FROM payments WHERE id = ?").get(payment) as { status: string }).status, "waiting");
+  db().prepare("DELETE FROM payments WHERE id = ?").run(payment);
+});
+
+test("decimals, fractions and units: only the same value is marked right in code", async () => {
+  const { markInCode, mcqAnswerIndex, sameAnswer } = await import("./practice");
+  for (const [typed, key] of [["15 cm", "1.5 cm"], ["$250", "$2.50"], ["5 kg", ".5 kg"], ["11/2", "1 1/2"], ["x = 34", "x = 3, 4"], ["23", "2:3"]]) {
+    assert.equal(sameAnswer(typed, key), false, `${typed} isn't ${key}`);
+  }
+  for (const [typed, key] of [["1.5cm", "1.5 cm"], ["1000 cm", "1,000 cm."], ["$ 2.50", "$2.50"], ["2 : 3", "2:3"], ["1  1/2", "1 1/2"], ["the cat", "The cat."]]) {
+    assert.equal(sameAnswer(typed, key), true, `${typed} is ${key}`);
+  }
+  const options = ["1", "1.5", "2", "2.5"];
+  assert.equal(mcqAnswerIndex({ options, answer: "2.5" }), 3);
+  assert.equal(mcqAnswerIndex({ options: ["1", "1 1/2", "2"], answer: "1 1/2 because 3 ÷ 2" }), 1);
+  const q = { id: "q", type: "mcq", text: "5 ÷ 2?", marks: 1, options, answer: "2.5" } as Parameters<typeof markInCode>[0];
+  assert.equal(markInCode(q, "3")!.marksGot, 1);
+  assert.equal(markInCode(q, "2")!.marksGot, 0);
+});
+
+test("a long paper is marked in batches that fit, each answer with its own result; a missing result isn't a 0", async () => {
+  const id = addStudent();
+  addPaidDays(id, 30, "standard");
+  const questions = Array.from({ length: 14 }, (_, i) => ({ id: `long${i + 1}`, type: "open", text: `Explain ${i + 1}.`, marks: 20, topic: "Essays", difficulty: 1, answer: "", explanation: "" }));
+  const session = newId("ps");
+  db()
+    .prepare("INSERT INTO practice_sessions (id, user_id, kind, title, subject, level, questions, started_at, max_score) VALUES (?, ?, 'paper', 'Long', 'English', 'Primary 5', ?, ?, 280)")
+    .run(session, id, JSON.stringify(questions), Date.now());
+  let skip = true;
+  const gateway = await fakeVisionGateway((_, request) => {
+    const items = JSON.parse(request.messages.at(-1)!.content as string) as Array<{ item: number }>;
+    // Out of order, and one left out the first time.
+    const results = items.map(({ item }) => ({ item, marks: item, feedback: `for ${item}` })).reverse();
+    return { results: skip ? results.slice(1) : results };
+  });
+  try {
+    const responses = Object.fromEntries(questions.map((q) => [q.id, 'He said "go". '.repeat(280)]));
+    const finish = () => api("POST", `practice/sessions/${session}/finish`, { cookie: cookieFor(id), json: { responses } });
+    assert.equal((await finish()).status, 502);
+    skip = false;
+    const before = gateway.requests.length;
+    const done = (await (await finish()).json()) as { score: number; marked: Array<{ marksGot: number; feedback: string }> };
+    assert.ok(gateway.requests.length - before > 1, "more than one request");
+    assert.deepEqual(done.marked.map((m) => [m.marksGot, m.feedback]), questions.map((_, i) => [i + 1, `for ${i + 1}`]));
+  } finally {
+    gateway.close();
+  }
+});
+
+test("a blank answer or unusable question doesn't shift a worksheet's answer key", async () => {
+  const id = addStudent();
+  addPaidDays(id, 30, "standard");
+  const gateway = await fakeVisionGateway(() => ({ title: "T", questions: ["One", "", "Three", "Four"], answers: ["a1", "a2", "", "a4"] }));
+  try {
+    const sheet = (await (await api("POST", "worksheets", { cookie: cookieFor(id), json: { subject: "Science", level: "Primary 5", topic: "Plants", answerKey: true } })).json()) as {
+      questions: Array<{ text: string }>;
+      answers: string[];
+    };
+    assert.deepEqual(sheet.questions.map((q) => q.text), ["One", "Three", "Four"]);
+    assert.deepEqual(sheet.answers, ["a1", "No answer given.", "a4"]);
+  } finally {
+    gateway.close();
+  }
+});
+
+test("a chat member, who has no school level, can save their name and profile", async () => {
+  const cookie = cookieFor(addMember());
+  const saved = await api("PATCH", "me", { cookie, json: { name: "New name", profile: {} } });
+  assert.equal(saved.status, 200);
+  assert.equal(((await saved.json()) as { name: string }).name, "New name");
+  assert.equal((await api("PATCH", "me", { cookie, json: { level: "Primary 99" } })).status, 400);
+});
+
+test("a topic a student types isn't shown to others until staff check a question on it", async () => {
+  const [mei, ravi] = [addStudent(), addStudent()];
+  [mei, ravi].forEach((id) => addPaidDays(id, 30, "standard"));
+  const topic = "Something about a classmate";
+  const gateway = await fakeVisionGateway(() => ({ questions: [1, 2, 3, 4, 5].map((n) => ({ topic, type: "short", text: `Typed topic question ${n}`, marks: 1, answer: `${n}` })) }));
+  try {
+    const drill = (await (await api("POST", "practice/drills", { cookie: cookieFor(mei), json: { subject: "Science", topics: [topic] } })).json()) as { questions: Array<{ id: string }> };
+    assert.equal(drill.questions.length, 5, "the student still gets their drill");
+    const topics = async () =>
+      ((await (await api("GET", "practice/overview?subject=Science", { cookie: cookieFor(ravi) })).json()) as { topics: Array<{ topic: string }> }).topics.map((t) => t.topic);
+    assert.ok(!(await topics()).includes(topic));
+    await api("POST", "admin/questions/review", { cookie: adminCookie(), json: { action: "approve", ids: [drill.questions[0].id] } });
+    assert.ok((await topics()).includes(topic), "shown once checked");
+  } finally {
+    gateway.close();
+  }
+});
+
+test("an image in a reply is shown as its description, never loaded", async () => {
+  const [{ renderToStaticMarkup }, { createElement }, { Markdown }] = await Promise.all([import("react-dom/server"), import("react"), import("../components/ui/markdown")]);
+  const html = renderToStaticMarkup(createElement(Markdown, null, "See ![a plan](https://evil.example/x.png?chat=secret)"));
+  assert.ok(html.includes("a plan"));
+  assert.ok(!html.includes("evil.example"));
+});
+
+test("looking up a student's practice uses an index", () => {
+  const plan = db().prepare("EXPLAIN QUERY PLAN SELECT * FROM practice_sessions WHERE user_id = 'x' ORDER BY started_at").all() as Array<{ detail: string }>;
+  assert.match(plan[0].detail, /practice_sessions_by_user/);
 });

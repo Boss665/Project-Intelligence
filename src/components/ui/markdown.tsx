@@ -6,7 +6,7 @@ import remarkGfm from "remark-gfm";
 
 /**
  * Shows the AI's replies with their formatting: **bold**, *italics*, lists,
- * headings, tables and code. Raw HTML in a reply is not rendered, and links
+ * headings, tables and code. Images and raw HTML in a reply aren't rendered, and links
  * open in a new tab.
  */
 const components: Components = {
@@ -28,6 +28,8 @@ const components: Components = {
       {children}
     </a>
   ),
+  // Never loaded: a reply tricked into naming an image could send the chat's text to its address.
+  img: ({ alt }) => <>{alt}</>,
   code: ({ children, className }) =>
     className ? (
       <code className={className}>{children}</code>

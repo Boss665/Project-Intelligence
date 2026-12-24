@@ -205,7 +205,7 @@ const MAX_HISTORY = 20;
  * newest messages are kept. Limits are checked before a request and counted
  * after it, so this bounds how far one request can run past them.
  */
-const MAX_INPUT_CHARS = 40_000;
+export const MAX_INPUT_CHARS = 40_000;
 
 /**
  * Accounts with an AI request running. One at a time each, so a burst of

@@ -245,7 +245,7 @@ CREATE TABLE IF NOT EXISTS practice_sessions (
   score REAL NOT NULL DEFAULT 0,
   max_score REAL NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS sessions_by_user ON practice_sessions (user_id, started_at);
+CREATE INDEX IF NOT EXISTS practice_sessions_by_user ON practice_sessions (user_id, started_at);
 CREATE INDEX IF NOT EXISTS sessions_by_paper ON practice_sessions (paper_id, user_id);
 CREATE TABLE IF NOT EXISTS attempts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -645,6 +645,8 @@ function upgrade(conn: DatabaseSync) {
     ["stripe_subscription", "TEXT NOT NULL DEFAULT ''"],
     ["stripe_invoice", "TEXT NOT NULL DEFAULT ''"],
     ["stripe_payment_intent", "TEXT NOT NULL DEFAULT ''"],
+    // The plan the account was on before this payment, so a refund can put it back.
+    ["plan_before", "TEXT NOT NULL DEFAULT ''"],
   ] as const) {
     if (!paymentColumns.some((c) => c.name === name)) conn.exec(`ALTER TABLE payments ADD COLUMN ${name} ${type}`);
   }
@@ -944,6 +946,19 @@ function seed(conn: DatabaseSync) {
     conn
       .prepare("INSERT INTO settings (key, value) VALUES ('admin_backup_hash', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(backup);
+  }
+}
+
+/** Runs several writes as one: all of them happen, or none. */
+export function together<T>(work: () => T): T {
+  db().exec("BEGIN IMMEDIATE");
+  try {
+    const result = work();
+    db().exec("COMMIT");
+    return result;
+  } catch (error) {
+    db().exec("ROLLBACK");
+    throw error;
   }
 }
 

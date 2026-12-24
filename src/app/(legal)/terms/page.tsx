@@ -58,6 +58,7 @@ export default function Page() {
             Online payments by card or PayNow are handled by Stripe; we never see your card details. You can also pay by PayNow transfer with
             the reference code we give you, which we confirm by hand.
           </li>
+          <li>If you change plan with paid time left, that time moves to the new plan, converted by the two plans&apos; prices.</li>
           <li>We may change plan prices or what plans include. Changes don&apos;t affect a period you have already paid for.</li>
         </ul>
       </PolicySection>
