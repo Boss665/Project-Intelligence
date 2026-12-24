@@ -13,7 +13,7 @@ import { problemOf } from "./use-world";
 const TYPE_OPTIONS = ENTRY_TYPES.map((t) => ({ value: t.id, label: t.label }));
 
 /** A year typed in a box, or null while it's empty or not a number. */
-const toYear = (text: string) => (/^\s*[-−]?\d[\d,\s]*$/.test(text) ? Number(text.replace("−", "-").replace(/[,\s]/g, "")) : null);
+export const parseYear = (text: string) => (/^\s*[-−]?\d[\d,\s]*$/.test(text) ? Number(text.replace("−", "-").replace(/[,\s]/g, "")) : null);
 const yearText = (year: number | null) => (year === null ? "" : String(year));
 
 /**
@@ -53,7 +53,7 @@ export function EntryForm({
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (draft.type === "event" && ((years.start.trim() && toYear(years.start) === null) || (years.end.trim() && toYear(years.end) === null))) {
+    if (draft.type === "event" && ((years.start.trim() && parseYear(years.start) === null) || (years.end.trim() && parseYear(years.end) === null))) {
       setProblem("Write years as whole numbers, such as 1204 or -300. For anything else, use the date in the world's own words.");
       return;
     }
@@ -72,7 +72,7 @@ export function EntryForm({
   const dropRow = (field: "facts" | "links", index: number) => set({ [field]: (draft[field] as unknown[]).filter((_, i) => i !== index) });
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-7">
+    <form onSubmit={onSubmit} data-entry-form className="flex flex-col gap-7">
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-2">
           <Segmented label="Kind of page" options={TYPE_OPTIONS} value={draft.type} onChange={(type) => set({ type })} />
@@ -92,7 +92,7 @@ export function EntryForm({
                 value={years.start}
                 onChange={(e) => {
                   setYears({ ...years, start: e.target.value });
-                  set({ year: toYear(e.target.value) });
+                  set({ year: parseYear(e.target.value) });
                 }}
                 placeholder="1204"
               />
@@ -103,7 +103,7 @@ export function EntryForm({
                 value={years.end}
                 onChange={(e) => {
                   setYears({ ...years, end: e.target.value });
-                  set({ yearEnd: toYear(e.target.value) });
+                  set({ yearEnd: parseYear(e.target.value) });
                 }}
                 placeholder="1210"
               />

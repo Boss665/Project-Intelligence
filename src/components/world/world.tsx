@@ -6,7 +6,9 @@ import { useSearchParams } from "next/navigation";
 import { ButtonLink, ErrorNote, LoadingRows, Page } from "@/components/ui/core";
 import { cn } from "@/lib/cn";
 import { TYPE_IDS, type EntryType } from "@/lib/worlds";
+import { Ask } from "./ask";
 import { WorldShell } from "./shell";
+import { Timeline } from "./timeline";
 import { useWorld, worldHref, type WorldTab } from "./use-world";
 import { Wiki } from "./wiki";
 
@@ -55,7 +57,11 @@ export function WorldScreen() {
       tabs={id ? tabs : undefined}
       fill={tab === "map" || tab === "timeline"}
     >
-      {world ? (
+      {world && tab === "timeline" ? (
+        <Timeline world={world} open={params.get("page")} />
+      ) : world && tab === "ask" ? (
+        <Ask key={params.get("say") ?? ""} world={world} say={params.get("say") ?? ""} />
+      ) : world ? (
         <Wiki
           world={world}
           page={params.get("page")}

@@ -462,6 +462,13 @@
 body:has([data-still]) :is(.chart-drift, .chart-light, .chart-light-land) {
   animation-play-state: paused;
 }
+/* Their own lines are the ones to read. */
+body:has([data-still]) .chart-grid {
+  display: none;
+}
+body:has([data-still]) .chart-drift {
+  opacity: 0.5;
+}
 
 /*
   The Nightfall mark wakes up: point at a link or button that holds it and

@@ -9,14 +9,17 @@ export function Composer({
   placeholder = "Ask anything",
   label = "Message",
   allowFiles = true,
+  initial = "",
 }: {
   onSend: (text: string) => void;
   disabled?: boolean;
   placeholder?: string;
   label?: string;
   allowFiles?: boolean;
+  /** What the box starts with. */
+  initial?: string;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initial);
   const [fileName, setFileName] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const canSend = text.trim().length > 0 && !disabled;
