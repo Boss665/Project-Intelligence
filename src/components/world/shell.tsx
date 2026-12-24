@@ -13,6 +13,7 @@ import { getMe, getPlans, keys, signOut } from "@/lib/api";
 import { CHAT_URL, STUDY_URL, WORLD_NAME } from "@/lib/config";
 import { cn } from "@/lib/cn";
 import { useMyPlan } from "@/lib/use-plan";
+import { mapsUnsaved } from "./map-store";
 import { useUnsavedWarning } from "./use-world";
 
 const WORLD_COLOR = "var(--color-world)";
@@ -23,7 +24,7 @@ const WORLD_COLOR = "var(--color-world)";
  * window's height, for the map and the timeline, which scroll by themselves.
  */
 export function WorldShell({ name, tabs, fill = false, children }: { name?: ReactNode; tabs?: ReactNode; fill?: boolean; children: ReactNode }) {
-  useUnsavedWarning();
+  useUnsavedWarning(mapsUnsaved);
   return (
     <div className={cn("flex flex-col", fill ? "h-dvh" : "min-h-dvh")}>
       <header className="glass sticky top-0 z-30 border-b border-line">
