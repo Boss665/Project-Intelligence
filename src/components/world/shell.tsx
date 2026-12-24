@@ -20,10 +20,10 @@ const WORLD_COLOR = "var(--color-world)";
 
 /**
  * The frame around every Worldbuilder screen: a bar with the brand, the open
- * world's name and tabs, and the account menu. `fill` keeps the screen to the
+ * world's name and tabs, and the account menu, with `actions` beside it. `fill` keeps the screen to the
  * window's height, for the map and the timeline, which scroll by themselves.
  */
-export function WorldShell({ name, tabs, fill = false, children }: { name?: ReactNode; tabs?: ReactNode; fill?: boolean; children: ReactNode }) {
+export function WorldShell({ name, tabs, actions, fill = false, children }: { name?: ReactNode; tabs?: ReactNode; actions?: ReactNode; fill?: boolean; children: ReactNode }) {
   useUnsavedWarning(anythingUnsaved);
   // Leaving for another app or tab is a good moment to save; on a phone it can be the last one.
   useEffect(() => {
@@ -50,7 +50,10 @@ export function WorldShell({ name, tabs, fill = false, children }: { name?: Reac
               <Brand name={WORLD_NAME} accent={WORLD_COLOR} />
             </Link>
           )}
-          <AccountMenu />
+          <div className="flex shrink-0 items-center">
+            {actions}
+            <AccountMenu />
+          </div>
         </div>
         {tabs && <div className="overflow-x-auto border-t border-line px-3 [scrollbar-width:none] lg:hidden">{tabs}</div>}
       </header>

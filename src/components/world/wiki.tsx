@@ -60,15 +60,38 @@ export function Wiki({
         ) : entry ? (
           <PageView key={entry.id} world={world} entry={entry} />
         ) : page ? (
-          <div className="flex flex-col items-start gap-4">
-            <ErrorNote>That page doesn&apos;t exist, or it was deleted.</ErrorNote>
-            <ButtonLink href={worldHref(world.id)}>Back to the wiki</ButtonLink>
-          </div>
+          <MissingPage key={page} world={world} page={page} />
         ) : category ? (
           <CategoryPage key={category} world={world} id={category} />
         ) : (
           <FrontPage world={world} />
         )}
+      </div>
+    </div>
+  );
+}
+
+/** A page that isn't there. If someone else deleted it in the middle of an edit, the edit can still be saved as a new page. */
+function MissingPage({ world, page }: { world: World; page: string }) {
+  const router = useRouter();
+  const [left] = useState(() => draftFor(draftKey(world.id, page)));
+  return (
+    <div className="flex flex-col items-start gap-4">
+      <ErrorNote>{left ? "This page was deleted while you were editing it. What you wrote is still here." : "That page doesn't exist, or it was deleted."}</ErrorNote>
+      <div className="flex flex-wrap gap-2">
+        {left && (
+          <Button
+            variant="primary"
+            onClick={() => {
+              keepDraft(draftKey(world.id, "new"), { draft: left.draft });
+              dropDraft(draftKey(world.id, page));
+              router.push(worldHref(world.id, { page: "new" }));
+            }}
+          >
+            Make it a new page
+          </Button>
+        )}
+        <ButtonLink href={worldHref(world.id)}>Back to the wiki</ButtonLink>
       </div>
     </div>
   );
@@ -153,11 +176,12 @@ function FrontPage({ world }: { world: World }) {
   const { show } = useWorld(world.id);
   const [editing, setEditing] = useState(false);
   const [problem, setProblem] = useState("");
+  const mine = world.owner === null;
   const recent = useMemo(() => [...world.entries].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8), [world.entries]);
   const missing = useMemo(() => wantedPages(world.entries), [world.entries]);
 
   async function remove() {
-    if (!window.confirm(`Delete ${world.name}, with its ${world.entries.length} page${world.entries.length === 1 ? "" : "s"}, map, timeline and conversation? This can't be undone.`)) return;
+    if (!window.confirm(`Delete ${world.name}, with its ${world.entries.length} page${world.entries.length === 1 ? "" : "s"}, map, timeline and conversation?${world.people > 0 ? ` It goes for the ${world.people === 1 ? "other person" : `${world.people} others`} in it too.` : ""} This can't be undone.`)) return;
     try {
       await deleteWorld(world.id);
       forget(world.id);
@@ -201,16 +225,18 @@ function FrontPage({ world }: { world: World }) {
           <div className="flex flex-col gap-1.5">
             <div className="flex items-start justify-between gap-4">
               <h1 className="min-w-0 font-display text-[34px] leading-[1.06] font-semibold text-balance break-words sm:text-[44px]">{world.name}</h1>
-              <Button size="sm" variant="quiet" onClick={() => setEditing(true)}>
-                <Pencil size={15} aria-hidden="true" />
-                Edit
-              </Button>
+              {mine && (
+                <Button size="sm" variant="quiet" onClick={() => setEditing(true)}>
+                  <Pencil size={15} aria-hidden="true" />
+                  Edit
+                </Button>
+              )}
             </div>
-            {world.genre && <p className="text-muted">{world.genre}</p>}
+            {(world.genre || !mine) && <p className="text-muted">{[world.genre, !mine && `made by ${world.owner}`].filter(Boolean).join(" · ")}</p>}
           </div>
           {world.premise ? (
             <p className="max-w-[62ch] font-prose text-[18px] leading-[1.65] whitespace-pre-wrap text-ink/90">{world.premise}</p>
-          ) : (
+          ) : mine && (
             <button type="button" onClick={() => setEditing(true)} className="min-h-11 self-start rounded-lg text-left text-muted underline underline-offset-4 hover:text-ink">
               Add a premise, so Lightspeed knows what makes this world different
             </button>
@@ -590,7 +616,8 @@ function PageEditor({ world, entry, start }: { world: World; entry?: WorldEntry;
     // A dashed link or "New event" starts a fresh page even if another new one was left unfinished.
     return saved && (entry || (!start?.name && !start?.type)) ? saved : undefined;
   });
-  const from = kept?.from ?? entry?.updatedAt;
+  // The version the form was opened on: the world refreshes underneath, and a save must not pass over someone else's.
+  const [from] = useState(kept?.from ?? entry?.updatedAt);
   const initial: EntryDraft = kept?.draft ?? entry ?? { ...EMPTY_DRAFT, name: start?.name ?? "", type: start?.type ?? "place", year: start?.year ?? null };
   const pages = useMemo(() => world.entries.filter((e) => e.id !== entry?.id), [world.entries, entry?.id]);
   const back = () => router.push(worldHref(world.id, entry ? { page: entry.id } : {}));

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, type RefObject } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { getWorld, keys } from "@/lib/api";
 import type { EntryDraft, EntryType, World, WorldEntry } from "@/lib/worlds";
 
@@ -20,6 +20,23 @@ export function useWorld(id: string) {
     },
     reload: () => mutate(),
   };
+}
+
+/** How often a world several people work on is asked for again. */
+const REFRESH = 30_000;
+/** The parts of a world other people change. Not the conversation, which is each person's own. */
+const SHARED: string[] = [keys.world("")[0], keys.stories("")[0], keys.story("", "")[0], keys.chapter("", "", "")[0]];
+
+/** Shows other people's changes to a shared world within half a minute, while its tab is in view. */
+export function useSharedWorld(id: string, shared: boolean) {
+  const { mutate } = useSWRConfig();
+  useEffect(() => {
+    if (!shared) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void mutate((key) => Array.isArray(key) && SHARED.includes(key[0] as string) && key[1] === id);
+    }, REFRESH);
+    return () => clearInterval(timer);
+  }, [id, shared, mutate]);
 }
 
 export type WorldTab = "wiki" | "map" | "timeline" | "storyboard" | "write" | "lightspeed";

@@ -92,7 +92,7 @@ It's in private testing. Only the admin and people on the **Contributor** plan g
 | Address (on `worldbuilder.`) | Screen |
 | --- | --- |
 | `/login`, `/forgot`, `/reset`, `/pending` | Sign in. There is no sign-up here |
-| `/` | Your worlds |
+| `/` | Your worlds, those you've joined, and invitations |
 | `/world?id=…` | **Wiki**: pages for places, peoples, characters, factions, events, items and rules, or categories of your own with an icon, linked with `[[Page name]]` |
 | `/world?id=…&tab=map` | **Map**: land, regions, routes and landmarks, each of which can be a page's place on the map |
 | `/world?id=…&tab=timeline` | **Timeline**: eras, and events by year |
@@ -100,14 +100,16 @@ It's in private testing. Only the admin and people on the **Contributor** plan g
 | `/world?id=…&tab=write` | **Write**: the story chapter by chapter, with a spell checker, a personal dictionary and Lightspeed beside it |
 | `/world?id=…&tab=lightspeed` | **Lightspeed**: chat with the AI that reads the world, and check it for contradictions |
 
-- **Private.** Only the person who made a world can open it. Not even the admin panel shows it.
+- **Private.** Only the person who made a world, and the people they invite, can open it. Not even the admin panel shows it.
+- **Sharing.** The owner invites people by email address with the Share button at the top of a world (`src/server/people.ts`). The invitation waits at the top of that person's list of worlds until they join or decline; an email tells them, if email is set up. They need to be let in to Worldbuilder like anyone else. People who've joined can add, change and delete pages, the map, the timeline and what's in a story. Only the owner can rename or delete the world, delete a story, and invite or remove people. Everyone has their own conversation with Lightspeed, on their own plan's usage, and their own dictionary. What someone wrote stays when they leave or delete their account.
+- **Two people at once.** A shared world is fetched again every 30 seconds. A save never passes over someone else's: a page or the eras changed meanwhile are refused, and for the map, a storyboard or a chapter the person picks which version to keep. There's no live typing together.
 - **Lightspeed is the AI's name here.** It always runs on the Standard tier, whatever the plan's own tiers are, and counts towards the plan's usage at Standard's rate. There is no model to pick.
 - **Lightspeed proposes, the person decides.** Pages it suggests arrive as cards, and what it writes for a chapter shows beside it. Nothing is added or changed until the person presses the button.
 - **What Lightspeed reads.** About 24,000 characters per question (`canonFor` in `src/server/worlds.ts`): every page's name and one-line summary, the eras, rules, dated events and what the map shows, then full pages, starting with the ones the question names. A contradiction check says how many pages it read in full. For a chapter it also gets the scenes planned for it, the text around where the story is, and the meanings in the person's dictionary (`src/server/stories.ts`).
 - **Prompt.** One block, "Worldbuilder" on System prompts, replaces all of Study's.
 - **Spelling** is checked in the browser, in British English, by `nspell` in a web worker. The word list is SCOWL's en_GB-ise (`src/components/world/spelling/`, with its licence). It accepts -ise and -ize, every name in the world, and the person's dictionary, which all their worlds share.
-- **Saving.** The map, storyboard and chapters save by themselves a few seconds after a change (`autosave.ts`). If the same thing was changed in another tab, the person picks which to keep.
-- **Limits.** 20 worlds each, 400 pages and 400 map shapes per world, 6,000 characters per article (`WORLD_LIMITS` in `src/lib/worlds.ts`); 20 stories per world, 100 chapters each, 100,000 characters per chapter (`STORY_LIMITS` in `src/lib/stories.ts`).
+- **Saving.** The map, storyboard and chapters save by themselves a few seconds after a change (`autosave.ts`). If the same thing was changed in another tab or by someone else, the person picks which to keep.
+- **Limits.** 20 worlds each, 10 invited people per world, 400 pages and 400 map shapes per world, 6,000 characters per article (`WORLD_LIMITS` in `src/lib/worlds.ts`); 20 stories per world, 100 chapters each, 100,000 characters per chapter (`STORY_LIMITS` in `src/lib/stories.ts`).
 
 ## Where things live
 
@@ -143,7 +145,7 @@ src/
   app/world-app/        Worldbuilder (worldbuilder. subdomain), shown at its own paths by proxy.ts
   components/world/     Worldbuilder's screens: wiki, map, timeline, storyboard, Write, Lightspeed, its icons and the chart backdrop
   lib/worlds.ts         Worldbuilder's shapes and limits; wiki.ts has its [[links]], world-map.ts its geometry, stories.ts its stories
-  server/worlds.ts      Worldbuilder on the server: saving, and what Lightspeed is told; stories.ts has stories and the dictionary
+  server/worlds.ts      Worldbuilder on the server: saving, and what Lightspeed is told; stories.ts has stories and the dictionary, people.ts invitations
   lib/products.ts       Which product (Study, Chat or Worldbuilder) a request is for, and whether a plan covers it
   app/site/             The main website (products page)
   components/site/      The website's starfield, product art, chat preview and motion
@@ -183,7 +185,7 @@ Settings the server reads:
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Creates the admin account, and resets its password on each start |
 | `ADMIN_NAME` | Name shown for the admin (default "Admin") |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Online payments through Stripe Checkout (DEPLOY.md, online payments) |
-| `RESEND_API_KEY`, `MAIL_FROM`, `APP_ORIGIN` | Send password-reset emails through Resend; `APP_ORIGIN` is the address put in the link (DEPLOY.md, password-reset email) |
+| `RESEND_API_KEY`, `MAIL_FROM`, `APP_ORIGIN` | Send password-reset emails and Worldbuilder invitations through Resend; `APP_ORIGIN` is the address put in the link (DEPLOY.md, password-reset email) |
 | `ADMIN_BACKUP_HASH` | Hash of the admin's backup code, a second way to sign in as the admin if the password or phone is lost (DEPLOY.md step 9) |
 | `DATA_DIR` | Where the database and files are kept |
 | `APP_SECRET` | Secret used to encrypt saved API keys (optional) |
@@ -195,7 +197,7 @@ Settings the server reads:
 | `ADMIN_ORIGIN` | Where `/admin` on the other sites is sent (default `https://home.` + the main domain) |
 | `CHAT_ORIGIN` | The Chat site's address, for Study's old `/chat` link and reset emails asked for there (default `https://chat.` + the main domain) |
 | `WORLD_HOSTS` | Hosts that show Worldbuilder (default `worldbuilder.` + the main domain, and `worldbuilder.localhost`) |
-| `WORLD_ORIGIN` | Worldbuilder's address, for reset emails asked for there (default `https://worldbuilder.` + the main domain) |
+| `WORLD_ORIGIN` | Worldbuilder's address, for invitations and reset emails asked for there (default `https://worldbuilder.` + the main domain) |
 
 ### The AI's system prompt
 

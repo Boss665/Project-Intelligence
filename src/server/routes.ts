@@ -108,12 +108,13 @@ import * as games from "./games";
 import * as relax from "./relax";
 import * as stories from "./stories";
 import * as worlds from "./worlds";
+import * as people from "./people";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 import { checkTotp, newTotpSecret, totpUri } from "./totp";
 import { adminLog, adminSignedIn, logAdmin } from "./admin-log";
 import { adminIpAllowed } from "./client-ip";
-import { canonicalEmail, signupFlags } from "./signup-checks";
+import { canonicalEmail, EMAIL, signupFlags } from "./signup-checks";
 import { ownSubscription, paymentMethod, renewingSubscription, startPayment, startResetPayment, subscriptionsOf, waitingPayment } from "./payments";
 import { cardPortal, checkPayment, handleWebhook, setRenewal, stopCharges, stripeReady } from "./stripe";
 import { decideRefund, refundOffers, requestRefund } from "./refunds";
@@ -231,7 +232,6 @@ function withCookie(data: unknown, cookie: string) {
 
 /* ---------- accounts ---------- */
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const WINDOW = 15 * 60_000;
 
 const signUp: Handler = async ({ request }) => {
@@ -2281,6 +2281,11 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/dictionary", "student", async ({ user, request }) => stories.addWord(user, await body(request))],
   ["PUT", "/dictionary/:word", "student", async ({ user, params, request }) => stories.editWord(user, params.word, await body(request))],
   ["DELETE", "/dictionary/:word", "student", ({ user, params }) => stories.deleteWord(user, params.word)],
+  ["GET", "/worlds/:id/people", "student", ({ user, params }) => people.listPeople(user, params.id)],
+  ["POST", "/worlds/:id/people", "student", async ({ user, params, request }) => people.invite(user, params.id, await body(request))],
+  ["DELETE", "/worlds/:id/people/:person", "student", ({ user, params }) => people.removePerson(user, params.id, params.person)],
+  ["GET", "/world-invites", "student", ({ user }) => people.listInvites(user)],
+  ["POST", "/world-invites/:invite", "student", async ({ user, params, request }) => people.answerInvite(user, params.invite, await body(request))],
   ["POST", "/worlds/:id/proposals/:proposal", "student", async ({ user, params, request }) => worlds.answerProposal(user, params.id, params.proposal, await body(request))],
 
   ["GET", "/family", "parent", getFamily],

@@ -11,6 +11,7 @@ import { createWorld, keys, listWorlds } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { WORLD_LIMITS, type WorldCard, type WorldSummary } from "@/lib/worlds";
 import { MiniMap } from "./mini-map";
+import { Invites } from "./people";
 import { WorldShell } from "./shell";
 import { ago, problemOf, worldHref } from "./use-world";
 
@@ -37,6 +38,7 @@ function Worlds() {
   if (worlds.length === 0) {
     return (
       <Page>
+        <Invites />
         <PageHeader
           title="Make your first world"
           description="Name it and say what it's about. You then get a private wiki, a map, a timeline, a place to plan and write its stories, and Lightspeed, an AI that reads all of it before it answers."
@@ -49,9 +51,10 @@ function Worlds() {
   }
   return (
     <Page wide>
+      <Invites />
       <PageHeader
         title="Your worlds"
-        description="Only you can see them."
+        description="Each one is private to you and the people you invite to it."
         actions={
           !adding && (
             <Button variant="primary" onClick={() => setAdding(true)}>
@@ -91,7 +94,7 @@ function WorldPlate({ world, large = false }: { world: WorldCard; large?: boolea
         </span>
         {world.premise && <span className={cn("max-w-[60ch] font-prose text-ink/85", large ? "line-clamp-4 text-[16.5px] leading-relaxed" : "line-clamp-2 text-[15px] leading-normal")}>{world.premise}</span>}
         <span className="text-[13.5px] text-muted">
-          {[world.genre, `${world.pages} page${world.pages === 1 ? "" : "s"}`, `changed ${ago(world.updatedAt)}`].filter(Boolean).join(" · ")}
+          {[world.genre, `${world.pages} page${world.pages === 1 ? "" : "s"}`, `changed ${ago(world.updatedAt)}`, world.owner ? `made by ${world.owner}` : world.people > 0 && `shared with ${world.people}`].filter(Boolean).join(" · ")}
         </span>
       </span>
     </Link>

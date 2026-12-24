@@ -76,7 +76,7 @@ import type {
   Worksheet,
 } from "./types";
 import type { ChapterText, Chapter, DictionaryWord, HelpAction, Story, StorySummary } from "./stories";
-import type { CanonCheck, Category, EntryDraft, Era, World, WorldCard, WorldEntry, WorldMessage, WorldSummary } from "./worlds";
+import type { CanonCheck, Category, EntryDraft, Era, World, WorldCard, WorldEntry, WorldInvite, WorldMessage, WorldPerson, WorldSummary } from "./worlds";
 import type { MapShape } from "./world-map";
 
 /** Keys the screens use to cache each kind of data (see `useSWR`). */
@@ -116,6 +116,8 @@ export const keys = {
   relax: "relax",
   worlds: "worlds",
   world: (id: string) => ["world", id] as const,
+  worldPeople: (id: string) => ["world/people", id] as const,
+  worldInvites: "world-invites",
   worldChat: (id: string) => ["world/chat", id] as const,
   stories: (world: string) => ["world/stories", world] as const,
   story: (world: string, id: string) => ["world/story", world, id] as const,
@@ -323,6 +325,13 @@ export const getWorld = (id: string) => get<World>(`/worlds/${id}`);
 export const createWorld = (input: WorldBasics) => call<World>("POST", "/worlds", input, true);
 export const editWorld = (id: string, input: WorldBasics) => call<World>("PATCH", `/worlds/${id}`, input, true);
 export const deleteWorld = (id: string) => call<void>("DELETE", `/worlds/${id}`, undefined, true);
+export const listPeople = (world: string) => get<WorldPerson[]>(`/worlds/${world}/people`);
+/** Invites an email address; `emailed` says whether the email went out. */
+export const invitePerson = (world: string, email: string) => call<{ people: WorldPerson[]; emailed: boolean }>("POST", `/worlds/${world}/people`, { email }, true);
+/** Takes someone out of a world, takes back an invitation, or leaves it. */
+export const removePerson = (world: string, person: string) => call<void>("DELETE", `/worlds/${world}/people/${person}`, undefined, true);
+export const listInvites = () => get<WorldInvite[]>("/world-invites");
+export const answerInvite = (id: string, answer: "join" | "decline") => call<{ worldId: string | null }>("POST", `/world-invites/${id}`, { answer }, true);
 export const createEntry = (world: string, draft: EntryDraft) => call<WorldEntry>("POST", `/worlds/${world}/entries`, draft, true);
 /** Saves a page; `updatedAt` is the version it was edited from. */
 export const editEntry = (world: string, id: string, draft: Partial<EntryDraft> & { updatedAt: number }) =>
@@ -356,9 +365,9 @@ export const listWords = () => get<DictionaryWord[]>("/dictionary");
 export const addWord = (word: string, meaning = "") => call<DictionaryWord>("POST", "/dictionary", { word, meaning }, true);
 export const editWord = (id: string, word: string, meaning: string) => call<DictionaryWord>("PUT", `/dictionary/${id}`, { word, meaning }, true);
 export const deleteWord = (id: string) => call<void>("DELETE", `/dictionary/${id}`, undefined, true);
-/** Adds one of the AI's suggestions to the world, optionally edited first, or dismisses it. */
-export const answerProposal = (world: string, id: string, answer: "add" | "dismiss", entry?: EntryDraft) =>
-  call<WorldMessage[]>("POST", `/worlds/${world}/proposals/${id}`, { answer, entry }, true);
+/** Adds one of the AI's suggestions to the world, optionally edited first, or dismisses it. `updatedAt` is the version of the page the person was shown. */
+export const answerProposal = (world: string, id: string, answer: "add" | "dismiss", { entry, updatedAt }: { entry?: EntryDraft; updatedAt?: number }) =>
+  call<WorldMessage[]>("POST", `/worlds/${world}/proposals/${id}`, { answer, entry, updatedAt }, true);
 
 /* ---------- student: chat ---------- */
 

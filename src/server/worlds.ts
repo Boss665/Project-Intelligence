@@ -2,8 +2,9 @@
  * Worldbuilder: worlds, their wiki pages, map, eras and AI conversation.
  *
  * Every function takes the signed-in person and only ever reads or writes
- * their own worlds. The AI never changes a world by itself: what it suggests
- * is kept beside the conversation until the person adds it (answerProposal).
+ * worlds they own or have joined (worldRow; inviting people is in ./people.ts).
+ * The AI never changes a world by itself: what it suggests is kept beside the
+ * conversation until the person adds it (answerProposal).
  */
 import { cleanName, linkedNames, nameKey, renameLinks } from "@/lib/wiki";
 import { mapFacts, MAP_LIMITS, MAP_STYLES, MIN_POINTS, onMap, simplify, type MapShape, type Point, type ShapeKind } from "@/lib/world-map";
@@ -25,6 +26,7 @@ import {
   type WorldCard,
   type WorldEntry,
   type WorldMessage,
+  type WorldSummary,
 } from "@/lib/worlds";
 import { chapterName, type Chapter } from "@/lib/stories";
 import { checkProduct, generate, parseJsonReply } from "./ai";
@@ -136,6 +138,9 @@ interface WorldRow {
   categories: string;
   created_at: number;
   updated_at: number;
+  owner_name: string;
+  pages: number;
+  people: number;
 }
 interface EntryRow {
   id: string;
@@ -152,14 +157,21 @@ interface EntryRow {
   updated_at: number;
 }
 
-const NOT_FOUND = "That world doesn't exist, or it was deleted.";
-export const STALE = "This was changed somewhere else since you opened it, perhaps in another tab. Copy anything you want to keep, then reload the page.";
+const NOT_FOUND = "That world doesn't exist, or you can't open it any more.";
+export const STALE = "This was changed since you opened it, in another tab or by someone who shares this world. Copy anything you want to keep, then reload the page.";
 
-/** The person's own world, once they're allowed in Worldbuilder at all. */
-export function worldRow(user: UserRow, id: string): WorldRow {
+/** The worlds someone may open, their own and those they've joined, with what a list shows beside each. Takes their ID twice. */
+const OPEN_WORLDS = `SELECT w.*, (SELECT name FROM users u WHERE u.id = w.user_id) AS owner_name,
+    (SELECT COUNT(*) FROM world_entries e WHERE e.world_id = w.id) AS pages,
+    (SELECT COUNT(*) FROM world_members m WHERE m.world_id = w.id AND m.user_id != '') AS people
+  FROM worlds w WHERE (w.user_id = ? OR w.id IN (SELECT world_id FROM world_members WHERE user_id = ?))`;
+
+/** A world the person owns or has joined, once they're allowed in Worldbuilder at all. "owner" is for what only its owner may do. */
+export function worldRow(user: UserRow, id: string, only?: "owner"): WorldRow {
   checkProduct(user, "world");
-  const row = db().prepare("SELECT * FROM worlds WHERE id = ? AND user_id = ?").get(id, user.id) as WorldRow | undefined;
+  const row = db().prepare(`${OPEN_WORLDS} AND w.id = ?`).get(user.id, user.id, id) as unknown as WorldRow | undefined;
   if (!row) throw new HttpError(404, NOT_FOUND);
+  if (only === "owner" && row.user_id !== user.id) throw new HttpError(403, "Only the person who made this world can do that.", "not-owner");
   return row;
 }
 
@@ -189,16 +201,21 @@ function entryOf(worldId: string, id: string) {
 
 const categoriesIn = (row: WorldRow) => JSON.parse(row.categories) as Category[];
 
-function toWorld(row: WorldRow): World {
-  const entries = entriesOf(row.id);
+const toSummary = (user: UserRow, row: WorldRow): WorldSummary => ({
+  id: row.id,
+  name: row.name,
+  genre: row.genre,
+  premise: row.premise,
+  pages: row.pages,
+  updatedAt: row.updated_at,
+  owner: row.user_id === user.id ? null : row.owner_name,
+  people: row.people,
+});
+
+function toWorld(user: UserRow, row: WorldRow): World {
   return {
-    id: row.id,
-    name: row.name,
-    genre: row.genre,
-    premise: row.premise,
-    pages: entries.length,
-    updatedAt: row.updated_at,
-    entries,
+    ...toSummary(user, row),
+    entries: entriesOf(row.id),
     categories: categoriesIn(row),
     eras: JSON.parse(row.eras),
     erasRev: row.eras_rev,
@@ -230,10 +247,8 @@ const sketchOf = (map: MapShape[]): MapShape[] => map.slice(0, 120).map((s) => (
 
 export function listWorlds(user: UserRow): WorldCard[] {
   checkProduct(user, "world");
-  const rows = db()
-    .prepare("SELECT w.*, (SELECT COUNT(*) FROM world_entries e WHERE e.world_id = w.id) AS pages FROM worlds w WHERE w.user_id = ? ORDER BY w.updated_at DESC")
-    .all(user.id) as unknown as Array<WorldRow & { pages: number }>;
-  return rows.map((r) => ({ id: r.id, name: r.name, genre: r.genre, premise: r.premise, pages: r.pages, updatedAt: r.updated_at, map: sketchOf(JSON.parse(r.map) as MapShape[]) }));
+  const rows = db().prepare(`${OPEN_WORLDS} ORDER BY w.updated_at DESC`).all(user.id, user.id) as unknown as WorldRow[];
+  return rows.map((r) => ({ ...toSummary(user, r), map: sketchOf(JSON.parse(r.map) as MapShape[]) }));
 }
 
 function readWorld(input: Input) {
@@ -253,28 +268,33 @@ export function createWorld(user: UserRow, input: Input): World {
   return getWorld(user, id);
 }
 
-export const getWorld = (user: UserRow, id: string) => toWorld(worldRow(user, id));
+export const getWorld = (user: UserRow, id: string) => toWorld(user, worldRow(user, id));
 
 export function editWorld(user: UserRow, id: string, input: Input): World {
-  worldRow(user, id);
+  worldRow(user, id, "owner");
   const { name, genre, premise } = readWorld(input);
   db().prepare("UPDATE worlds SET name = ?, genre = ?, premise = ?, updated_at = ? WHERE id = ?").run(name, genre, premise, Date.now(), id);
   return getWorld(user, id);
 }
 
 export function deleteWorld(user: UserRow, id: string) {
-  worldRow(user, id);
-  together(() => {
-    for (const table of ["world_entries", "world_texts", "world_stories"]) db().prepare(`DELETE FROM ${table} WHERE world_id = ?`).run(id);
-    db().prepare("DELETE FROM worlds WHERE id = ?").run(id);
-    deleteItem(user.id, CHAT, chatId(id));
-  });
+  const row = worldRow(user, id, "owner");
+  together(() => eraseWorld(row));
+}
+
+/** Everything in a world, everyone's conversation about it included. Call it inside `together`. */
+function eraseWorld(world: Pick<WorldRow, "id" | "user_id">) {
+  const people = db().prepare("SELECT user_id FROM world_members WHERE world_id = ? AND user_id != ''").all(world.id) as Array<{ user_id: string }>;
+  for (const id of [world.user_id, ...people.map((p) => p.user_id)]) forgetChat(world, id);
+  for (const table of ["world_entries", "world_texts", "world_stories", "world_members"]) db().prepare(`DELETE FROM ${table} WHERE world_id = ?`).run(world.id);
+  db().prepare("DELETE FROM worlds WHERE id = ?").run(world.id);
 }
 
 /* ---------- pages ---------- */
 
 export function createEntry(user: UserRow, worldId: string, input: Input): WorldEntry {
-  const draft = readDraft(input, categoriesIn(worldRow(user, worldId)));
+  const world = worldRow(user, worldId);
+  const draft = readDraft(input, categoriesIn(world));
   const entries = entriesOf(worldId);
   if (entries.length >= LIMITS.entries) throw new HttpError(409, `A world can have up to ${LIMITS.entries} pages. Delete some to make room.`);
   checkNameFree(entries, draft.name);
@@ -284,7 +304,7 @@ export function createEntry(user: UserRow, worldId: string, input: Input): World
     .prepare(
       "INSERT INTO world_entries (id, world_id, user_id, type, name, summary, body, year, year_end, date_label, facts, links, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )
-    .run(id, worldId, user.id, draft.type, draft.name, draft.summary, draft.body, draft.year, draft.yearEnd, draft.dateLabel, JSON.stringify(draft.facts), JSON.stringify(draft.links), now, now);
+    .run(id, worldId, world.user_id, draft.type, draft.name, draft.summary, draft.body, draft.year, draft.yearEnd, draft.dateLabel, JSON.stringify(draft.facts), JSON.stringify(draft.links), now, now);
   touch(worldId);
   return entryOf(worldId, id);
 }
@@ -513,7 +533,8 @@ export function canonFor(world: World, recentText: string, more: MoreCanon = {})
 /* ---------- asking the AI ---------- */
 
 const CHAT = "world-chat";
-const chatId = (worldId: string) => `wc_${worldId}`;
+/** Everyone has a conversation of their own about a world. An item's ID can't be used twice, so a collaborator's also has theirs in it. */
+const chatId = (world: Pick<WorldRow, "id" | "user_id">, userId: string) => `wc_${world.id}${world.user_id === userId ? "" : `_${userId}`}`;
 /** Most messages kept in a world's conversation (the AI sees fewer: see MAX_HISTORY in ./ai.ts). */
 const MAX_MESSAGES = 60;
 /** Longest reply, on every tier: room for the suggestion cards after the answer. */
@@ -526,21 +547,15 @@ interface SavedChat {
   messages: WorldMessage[];
 }
 
-const readChat = (user: UserRow, worldId: string) => getItem<SavedChat>(user.id, CHAT, chatId(worldId))?.messages ?? [];
-function writeChat(user: UserRow, worldId: string, messages: WorldMessage[]) {
-  const saved: SavedChat = { id: chatId(worldId), messages: messages.slice(-MAX_MESSAGES) };
+const readChat = (user: UserRow, world: WorldRow) => getItem<SavedChat>(user.id, CHAT, chatId(world, user.id))?.messages ?? [];
+function writeChat(user: UserRow, world: WorldRow, messages: WorldMessage[]) {
+  const saved: SavedChat = { id: chatId(world, user.id), messages: messages.slice(-MAX_MESSAGES) };
   saveItem(user.id, CHAT, saved);
 }
+export const forgetChat = (world: Pick<WorldRow, "id" | "user_id">, userId: string) => deleteItem(userId, CHAT, chatId(world, userId));
 
-export function getChat(user: UserRow, worldId: string): WorldMessage[] {
-  worldRow(user, worldId);
-  return readChat(user, worldId);
-}
-
-export function clearChat(user: UserRow, worldId: string) {
-  worldRow(user, worldId);
-  deleteItem(user.id, CHAT, chatId(worldId));
-}
+export const getChat = (user: UserRow, worldId: string): WorldMessage[] => readChat(user, worldRow(user, worldId));
+export const clearChat = (user: UserRow, worldId: string) => forgetChat(worldRow(user, worldId), user.id);
 
 const proposalFormat = (own: Category[]) => `SUGGESTING PAGES
 When the person wants something added to the world or changed in it, write your normal reply first, then end with one block exactly like this:
@@ -597,10 +612,11 @@ function proposalNotes(messages: WorldMessage[]) {
 }
 
 export async function ask(user: UserRow, worldId: string, input: Input): Promise<WorldMessage[]> {
-  const world = getWorld(user, worldId);
+  const row = worldRow(user, worldId);
+  const world = toWorld(user, row);
   const question = prose(input.text, 6000);
   if (!question) throw new HttpError(400, "Type a message first.");
-  const before = readChat(user, worldId);
+  const before = readChat(user, row);
   const recent = [...before.slice(-3).map((m) => m.text), question].join("\n");
   const reply = await generate(user, {
     mode: "world",
@@ -611,7 +627,7 @@ export async function ask(user: UserRow, worldId: string, input: Input): Promise
   // The world may have changed while the AI was writing, so read it (and the conversation) again.
   const { text, proposals, lost } = readProposals(reply, getWorld(user, worldId));
   const messages: WorldMessage[] = [
-    ...readChat(user, worldId),
+    ...readChat(user, row),
     { id: newId("m"), role: "user", text: question },
     {
       id: newId("m"),
@@ -621,14 +637,14 @@ export async function ask(user: UserRow, worldId: string, input: Input): Promise
       ...(lost ? { lost } : {}),
     },
   ];
-  writeChat(user, worldId, messages);
-  return readChat(user, worldId);
+  writeChat(user, row, messages);
+  return readChat(user, row);
 }
 
 /** Adds one of the AI's suggestions to the world (as it is, or as the person edited it), or dismisses it. */
 export function answerProposal(user: UserRow, worldId: string, proposalId: string, input: Input): WorldMessage[] {
-  worldRow(user, worldId);
-  const messages = readChat(user, worldId);
+  const row = worldRow(user, worldId);
+  const messages = readChat(user, row);
   const proposal = messages.flatMap((m) => m.proposals ?? []).find((p) => p.id === proposalId);
   if (!proposal) throw new HttpError(404, "That suggestion isn't here any more. Ask the AI again.");
   if (proposal.status !== "waiting") throw new HttpError(409, proposal.status === "added" ? "That's already in your world." : "You already dismissed that one.", "answered");
@@ -639,13 +655,14 @@ export function answerProposal(user: UserRow, worldId: string, proposalId: strin
       const now = entryOf(worldId, proposal.entryId!);
       // A name in an untouched suggestion only says which page it's for; the page may have been renamed since.
       const change = edited ?? { ...proposal.draft, name: now.name };
-      editEntry(user, worldId, now.id, { ...change, updatedAt: now.updatedAt });
+      // The version the person was looking at, so a change someone else made meanwhile isn't lost.
+      editEntry(user, worldId, now.id, { ...change, updatedAt: input.updatedAt ?? now.updatedAt });
     } else {
       createEntry(user, worldId, edited ?? { ...proposal.draft });
     }
   }
   proposal.status = input.answer === "add" ? "added" : "dismissed";
-  writeChat(user, worldId, messages);
+  writeChat(user, row, messages);
   return messages;
 }
 
@@ -678,7 +695,13 @@ export async function checkCanon(user: UserRow, worldId: string, input: Input): 
   return { issues, readInFull: canon.readInFull, total: world.entries.length };
 }
 
-/** Removes everything Worldbuilder keeps for someone, when their account is deleted. (Conversations are `items`, removed with the rest.) */
+/**
+ * Removes everything Worldbuilder keeps for someone, when their account is deleted: call it inside `together`, before
+ * the account goes. What they wrote in other people's worlds stays there. (Their conversations are `items`, removed with the rest.)
+ */
 export function deleteWorldsOf(userId: string) {
-  for (const table of ["world_entries", "world_texts", "world_stories", "world_words", "worlds"]) db().prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
+  const worlds = db().prepare("SELECT id, user_id FROM worlds WHERE user_id = ?").all(userId) as Array<Pick<WorldRow, "id" | "user_id">>;
+  worlds.forEach(eraseWorld);
+  db().prepare("DELETE FROM world_members WHERE user_id = ? OR email = (SELECT email FROM users WHERE id = ?)").run(userId, userId);
+  db().prepare("DELETE FROM world_words WHERE user_id = ?").run(userId);
 }

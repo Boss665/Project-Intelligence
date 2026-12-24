@@ -9,10 +9,11 @@ import { categoriesOf } from "@/lib/worlds";
 import { PartIcon } from "./icons";
 import { Lightspeed } from "./lightspeed";
 import { MapEditor } from "./map-editor";
+import { ShareButton } from "./people";
 import { WorldShell } from "./shell";
 import { Storyboard } from "./storyboard";
 import { Timeline } from "./timeline";
-import { useWorld, worldHref, type WorldTab } from "./use-world";
+import { useSharedWorld, useWorld, worldHref, type WorldTab } from "./use-world";
 import { Wiki } from "./wiki";
 import { Write } from "./write";
 
@@ -31,6 +32,7 @@ export function WorldScreen() {
   const id = params.get("id") ?? "";
   const tab = TABS.find((t) => t.id === params.get("tab"))?.id ?? "wiki";
   const { world, error } = useWorld(id);
+  useSharedWorld(id, (world?.people ?? 0) > 0);
 
   // On a phone the row of tabs scrolls; keep the open one in view.
   const tabsRef = useCallback((nav: HTMLElement | null) => {
@@ -70,6 +72,7 @@ export function WorldScreen() {
         </Link>
       }
       tabs={id ? tabs : undefined}
+      actions={world && <ShareButton world={world} />}
       fill={tab === "map" || tab === "timeline"}
     >
       {world && tab === "map" ? (

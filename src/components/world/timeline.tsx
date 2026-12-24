@@ -463,6 +463,8 @@ function ErasDialog({ world, onClose }: { world: World; onClose: () => void }) {
   const [list, setList] = useState<EraRow[]>(() =>
     world.eras.length > 0 ? world.eras.map((e) => ({ id: e.id, name: e.name, start: String(e.start), end: e.end === null ? "" : String(e.end) })) : [blank]
   );
+  /** The version this list was opened on. The world refreshes underneath, and a save must not pass over someone else's. */
+  const [rev] = useState(world.erasRev);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   // Eras are looked up by name nowhere, so two may share one; each row is told apart by its place.
@@ -480,7 +482,7 @@ function ErasDialog({ world, onClose }: { world: World; onClose: () => void }) {
     setProblem("");
     try {
       const eras: Era[] = used.map((row) => ({ id: row.id, name: row.name, start: parseYear(row.start)!, end: parseYear(row.end) }));
-      await show(await saveEras(world.id, eras, world.erasRev));
+      await show(await saveEras(world.id, eras, rev));
       onClose();
     } catch (e) {
       setProblem(problemOf(e));

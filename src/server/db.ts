@@ -329,6 +329,7 @@ CREATE TABLE IF NOT EXISTS relax_plays (
   score INTEGER
 );
 -- Worldbuilder (see ./worlds.ts). The *_rev numbers go up with each save, so a stale tab can't overwrite a newer one.
+-- user_id is the world's owner on everything in it, whoever wrote it.
 CREATE TABLE IF NOT EXISTS worlds (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -390,6 +391,17 @@ CREATE TABLE IF NOT EXISTS world_texts (
 );
 CREATE INDEX IF NOT EXISTS world_texts_by_world ON world_texts (world_id);
 CREATE INDEX IF NOT EXISTS world_texts_by_user ON world_texts (user_id);
+-- People invited to someone else's world (see ./people.ts). user_id is empty until the person with that email joins.
+CREATE TABLE IF NOT EXISTS world_members (
+  id TEXT PRIMARY KEY,
+  world_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  user_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  UNIQUE (world_id, email)
+);
+CREATE INDEX IF NOT EXISTS world_members_by_user ON world_members (user_id);
+CREATE INDEX IF NOT EXISTS world_members_by_email ON world_members (email);
 -- Someone's personal dictionary, shared by all their worlds.
 CREATE TABLE IF NOT EXISTS world_words (
   id TEXT PRIMARY KEY,

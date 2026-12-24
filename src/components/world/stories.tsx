@@ -145,10 +145,12 @@ function StoryMenu({ world, story, stories, tab }: { world: World; story: Story;
             <Pencil size={16} className="text-muted" aria-hidden="true" />
             Rename this story
           </button>
-          <button type="button" onClick={remove} className={itemClass}>
-            <Trash2 size={16} className="text-muted" aria-hidden="true" />
-            Delete this story
-          </button>
+          {world.owner === null && (
+            <button type="button" onClick={remove} className={itemClass}>
+              <Trash2 size={16} className="text-muted" aria-hidden="true" />
+              Delete this story
+            </button>
+          )}
         </div>
       )}
       <Dialog open={dialog !== ""} onClose={() => setDialog("")} title={dialog === "rename" ? "Rename this story" : "New story"}>

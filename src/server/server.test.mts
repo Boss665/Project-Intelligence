@@ -3222,9 +3222,12 @@ test("Worldbuilder is for Contributors and the admin only, on every address, and
     ["PUT", chapter, { text: "Taken", rev: 0 }],
     ["POST", `${chapter}/help`, { action: "ideas" }],
     ["DELETE", story],
+    ["GET", `${w}/people`],
+    ["POST", `${w}/people`, { email: "friend@test.sg" }],
+    ["DELETE", `${w}/people/x`],
     ["DELETE", w],
   ];
-  for (const [method, route, json] of [["GET", "worlds"], ["POST", "worlds", { name: "New" }], ["GET", "dictionary"], ["POST", "dictionary", { word: "skerrow" }], ["PUT", "dictionary/x", { word: "skerrow" }], ["DELETE", "dictionary/x"], ...calls] as typeof calls) {
+  for (const [method, route, json] of [["GET", "worlds"], ["POST", "worlds", { name: "New" }], ["GET", "dictionary"], ["POST", "dictionary", { word: "skerrow" }], ["PUT", "dictionary/x", { word: "skerrow" }], ["DELETE", "dictionary/x"], ["GET", "world-invites"], ["POST", "world-invites/x", { answer: "join" }], ...calls] as typeof calls) {
     resetRateLimits();
     const res = await api(method, route, { cookie: outsider, json });
     assert.equal(res.status, 403, `${method} ${route} is refused on a paid plan`);
@@ -3362,6 +3365,7 @@ test("the AI only suggests: nothing is canon until it's added, once, and a dismi
     assert.equal((await world.call("POST", maren, { answer: "add" })).status, 409, "only once");
     // The page is renamed before the change is accepted: the change still lands on it, under its new name.
     assert.equal((await world.call("PUT", `/entries/${vell.id}`, { name: "New Vell", updatedAt: vell.updatedAt })).status, 200);
+    assert.equal((await world.call("POST", change, { answer: "add", updatedAt: vell.updatedAt })).status, 409, "but not over a page that changed since it was shown");
     assert.equal((await world.call("POST", change, { answer: "add" })).status, 200);
     assert.equal((await world.call("POST", bell, { answer: "dismiss" })).status, 200);
     assert.equal((await world.call("POST", bell, { answer: "add" })).status, 409);
@@ -3399,6 +3403,172 @@ test("the contradiction check names real pages and says how much it read", async
   } finally {
     gateway.close();
   }
+});
+
+type TestPerson = { id: string; name: string; email: string; joined: boolean; you: boolean };
+const emailOf = (id: string) => (db().prepare("SELECT email FROM users WHERE id = ?").get(id) as { email: string }).email;
+
+/** Another tester, invited to a world and joined, with the same short ways to call it. */
+async function joinWorld(world: Awaited<ReturnType<typeof testWorld>>) {
+  const userId = addTester();
+  const cookie = cookieFor(userId);
+  assert.equal((await world.call("POST", "/people", { email: ` ${emailOf(userId).toUpperCase()} ` })).status, 200);
+  const [invite] = (await (await api("GET", "world-invites", { cookie })).json()) as Array<{ id: string; world: string; from: string }>;
+  assert.equal((await api("GET", `worlds/${world.id}`, { cookie })).status, 404, "being invited isn't being in it");
+  const joined = await api("POST", `world-invites/${invite.id}`, { cookie, json: { answer: "join" } });
+  assert.deepEqual(await joined.json(), { worldId: world.id });
+  const call = (method: string, route: string, json?: unknown) => api(method, `worlds/${world.id}${route}`, { cookie, json });
+  return { userId, cookie, inviteId: invite.id, call };
+}
+
+test("a world is worked on together: people join by invitation, change what's in it, and leave without taking anything", async () => {
+  const mine = await testWorld();
+  const page = await mine.page({ type: "place", name: "Vell" });
+  const guest = await joinWorld(mine);
+  type Card = { id: string; owner: string | null; people: number };
+  const seen = (await (await api("GET", "worlds", { cookie: guest.cookie })).json()) as Card[];
+  const ownerName = (db().prepare("SELECT name FROM users WHERE id = ?").get(mine.userId) as { name: string }).name;
+  assert.deepEqual(seen.map((w) => [w.id, w.owner, w.people]), [[mine.id, ownerName, 1]]);
+  const own = (await mine.read()) as unknown as Card;
+  assert.deepEqual([own.owner, own.people], [null, 1]);
+
+  // Pages, the map, eras, categories and stories are everyone's; the version check keeps two people from undoing each other.
+  const edited = await guest.call("PUT", `/entries/${page.id}`, { summary: "A drowned city", updatedAt: page.updatedAt });
+  assert.equal(edited.status, 200);
+  assert.equal((await mine.call("PUT", `/entries/${page.id}`, { summary: "Mine", updatedAt: page.updatedAt })).status, 409);
+  assert.equal((await guest.call("POST", "/entries", { type: "character", name: "Maren" })).status, 200);
+  assert.equal((await guest.call("PUT", "/map", { map: [], rev: 0 })).status, 200);
+  assert.equal((await guest.call("PUT", "/eras", { eras: [], rev: 0 })).status, 200);
+  assert.equal((await guest.call("POST", "/categories", { label: "Spell" })).status, 200);
+  const story = (await (await guest.call("POST", "/stories", { title: "Low Water" })).json()) as TestStory;
+  assert.equal((await guest.call("PUT", `/stories/${story.id}/chapters/${story.board[0].id}`, { text: "The boat was late.", rev: 0 })).status, 200);
+
+  // What only its owner may do.
+  for (const [method, route, json] of [["PATCH", "", { name: "Taken" }], ["DELETE", ""], ["DELETE", `/stories/${story.id}`], ["POST", "/people", { email: "friend@test.sg" }]] as Array<[string, string, unknown?]>) {
+    const res = await guest.call(method, route, json);
+    assert.equal(res.status, 403, `${method} ${route}`);
+    assert.equal(((await res.json()) as { code: string }).code, "not-owner");
+  }
+
+  // Each has a conversation of their own.
+  const gateway = await scriptedGateway(() => "The tide keeps its own time.");
+  try {
+    assert.equal((await mine.call("POST", "/ask", { text: "What is Vell?" })).status, 200);
+    assert.equal((await guest.call("POST", "/ask", { text: "Who is Maren?" })).status, 200);
+    const said = async (call: typeof mine.call) => ((await (await call("GET", "/chat")).json()) as Array<{ role: string; text: string }>).filter((m) => m.role === "user").map((m) => m.text);
+    assert.deepEqual(await said(mine.call), ["What is Vell?"]);
+    assert.deepEqual(await said(guest.call), ["Who is Maren?"]);
+  } finally {
+    gateway.close();
+  }
+
+  // A second guest sees names, never email addresses or who hasn't answered.
+  const second = await joinWorld(mine);
+  await mine.call("POST", "/people", { email: "waiting@test.sg" });
+  const all = (await (await mine.call("GET", "/people")).json()) as TestPerson[];
+  assert.deepEqual(all.map((p) => [p.email, p.joined]), [[emailOf(guest.userId), true], [emailOf(second.userId), true], ["waiting@test.sg", false]]);
+  const shown = (await (await second.call("GET", "/people")).json()) as TestPerson[];
+  assert.deepEqual(shown.map((p) => [p.email, p.joined, p.you]), [["", true, false], ["", true, true]]);
+  assert.equal((await second.call("DELETE", `/people/${guest.inviteId}`)).status, 404, "one guest can't remove another");
+
+  // Leaving, or being removed: they're out at once, their conversation goes, and what they wrote stays.
+  const chats = (id: string) => (db().prepare("SELECT COUNT(*) AS n FROM items WHERE user_id = ? AND kind = 'world-chat'").get(id) as { n: number }).n;
+  assert.equal(chats(guest.userId), 1);
+  assert.equal((await guest.call("DELETE", `/people/${guest.inviteId}`)).status, 200);
+  assert.equal((await mine.call("DELETE", `/people/${second.inviteId}`)).status, 200);
+  assert.equal(chats(guest.userId), 0);
+  assert.equal(chats(mine.userId), 1);
+  assert.equal((await guest.call("GET", "")).status, 404);
+  assert.equal((await second.call("PUT", `/entries/${page.id}`, { summary: "Taken", updatedAt: 0 })).status, 404);
+  assert.deepEqual((await mine.read()).entries.map((e) => [e.name, e.summary]), [["Maren", ""], ["Vell", "A drowned city"]]);
+});
+
+test("an invitation is only for the address it was sent to, and can be turned down or taken back", async () => {
+  const mine = await testWorld();
+  const friend = addTester();
+  const asFriend = cookieFor(friend);
+  const invitesOf = async (cookie: string) => (await (await api("GET", "world-invites", { cookie })).json()) as Array<{ id: string; world: string }>;
+  const send = (email: string) => mine.call("POST", "/people", { email });
+
+  assert.equal((await send("not an address")).status, 400);
+  assert.equal((await send(emailOf(mine.userId))).status, 400, "not yourself");
+  assert.equal((await send(emailOf(friend))).status, 200);
+  assert.equal((await send(emailOf(friend))).status, 409, "once is enough");
+  const [invite] = await invitesOf(asFriend);
+  assert.equal(invite.world, "Orrin");
+  const other = cookieFor(addTester());
+  assert.deepEqual(await invitesOf(other), []);
+  assert.equal((await api("POST", `world-invites/${invite.id}`, { cookie: other, json: { answer: "join" } })).status, 404);
+  assert.equal((await api("POST", `world-invites/${invite.id}`, { cookie: asFriend, json: {} })).status, 400);
+  assert.deepEqual(await (await api("POST", `world-invites/${invite.id}`, { cookie: asFriend, json: { answer: "decline" } })).json(), { worldId: null });
+  assert.equal((await mine.call("GET", "/people").then((r) => r.json()) as TestPerson[]).length, 0);
+  assert.equal((await api("POST", `world-invites/${invite.id}`, { cookie: asFriend, json: { answer: "join" } })).status, 404, "it can't be answered twice");
+
+  await send(emailOf(friend));
+  const [again] = await invitesOf(asFriend);
+  assert.equal((await mine.call("DELETE", `/people/${again.id}`)).status, 200);
+  assert.equal((await api("POST", `world-invites/${again.id}`, { cookie: asFriend, json: { answer: "join" } })).status, 404, "taken back");
+
+  // An address gets three a day at most, and a world holds ten people.
+  assert.equal((await send(emailOf(friend))).status, 200);
+  await mine.call("DELETE", `/people/${(await invitesOf(asFriend))[0].id}`);
+  assert.equal((await send(emailOf(friend))).status, 429);
+  for (let i = 0; i < 10; i++) assert.equal((await send(`full-${i}@test.sg`)).status, 200);
+  assert.equal((await send("one-more@test.sg")).status, 409);
+});
+
+test("the invitation email names who sent it and the world, without links of theirs, and the app says if it didn't go out", async (t) => {
+  const { inviteEmail } = await import("./mail");
+  const mail = inviteEmail("Maren\nhttps://evil.example/k", "Orrin: evil.example Low Water", "https://world.test");
+  assert.equal(mail.subject, "Maren invited you to a world on Nightfall Worldbuilder");
+  assert.ok(mail.text.includes("on Orrin: Low Water, in"), mail.text);
+  assert.deepEqual(mail.text.match(/https?:\S+/g), ["https://world.test"]);
+  assert.ok(!mail.text.includes("evil"));
+
+  const mine = await testWorld();
+  const send = async (email: string) => ((await (await mine.call("POST", "/people", { email })).json()) as { emailed: boolean }).emailed;
+  assert.equal(await send("no-mail@test.sg"), false, "email isn't set up");
+  const before = [process.env.RESEND_API_KEY, process.env.MAIL_FROM];
+  process.env.RESEND_API_KEY = "re_test";
+  process.env.MAIL_FROM = "Test <no-reply@test.sg>";
+  const sent: Array<{ to: string[] }> = [];
+  let ok = true;
+  t.mock.method(globalThis, "fetch", async (_: unknown, init?: RequestInit) => {
+    sent.push(JSON.parse(String(init?.body)) as { to: string[] });
+    return new Response("{}", { status: ok ? 200 : 500 });
+  });
+  try {
+    assert.equal(await send("got-it@test.sg"), true);
+    assert.deepEqual(sent[0].to, ["got-it@test.sg"]);
+    ok = false;
+    assert.equal(await send("bounced@test.sg"), false);
+  } finally {
+    for (const [i, key] of ["RESEND_API_KEY", "MAIL_FROM"].entries()) {
+      if (before[i] === undefined) delete process.env[key];
+      else process.env[key] = before[i];
+    }
+  }
+  assert.equal(((await (await mine.call("GET", "/people")).json()) as TestPerson[]).length, 3, "the invitations wait in the app either way");
+});
+
+test("a shared world outlives a guest's account, and takes everyone's conversations with it when it goes", async () => {
+  const mine = await testWorld();
+  const [leaver, stayer] = [await joinWorld(mine), await joinWorld(mine)];
+  assert.equal((await leaver.call("POST", "/entries", { type: "place", name: "Vell" })).status, 200);
+  for (const guest of [leaver, stayer]) saveItem(guest.userId, "world-chat", { id: `wc_${mine.id}_${guest.userId}` });
+  saveItem(mine.userId, "world-chat", { id: `wc_${mine.id}` });
+  const elsewhere = await testWorld();
+  assert.equal((await elsewhere.call("POST", "/people", { email: emailOf(leaver.userId) })).status, 200);
+  db().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword("right-password"), leaver.userId);
+  assert.equal((await api("POST", "me/delete", { cookie: leaver.cookie, json: { password: "right-password" } })).status, 200);
+  assert.deepEqual((await mine.read()).entries.map((e) => e.name), ["Vell"], "their page stays");
+  assert.equal(((await (await mine.call("GET", "/people")).json()) as TestPerson[]).length, 1);
+  assert.equal(((await (await elsewhere.call("GET", "/people")).json()) as TestPerson[]).length, 0, "invitations to them go too");
+
+  assert.equal((await mine.call("DELETE", "")).status, 200);
+  for (const table of ["world_entries", "world_members"]) assert.equal((db().prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE world_id = ?`).get(mine.id) as { n: number }).n, 0);
+  assert.equal((db().prepare("SELECT COUNT(*) AS n FROM items WHERE id LIKE ?").get(`wc_${mine.id}%`) as { n: number }).n, 0);
+  assert.deepEqual(await (await api("GET", "worlds", { cookie: stayer.cookie })).json(), []);
 });
 
 test("deleting a page, a world or an account leaves nothing behind", async () => {

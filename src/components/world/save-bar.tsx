@@ -42,7 +42,7 @@ export function SaveNote<T>({ store, state: { status } }: Parts<T>) {
   );
 }
 
-/** Under the toolbar: why a save failed, or a clash with another tab to settle. `what` is "map", "storyboard" or "chapter". */
+/** Under the toolbar: why a save failed, or a clash with a newer version to settle. `what` is "map", "storyboard" or "chapter". */
 export function SaveProblem<T>({ store, state: { status, problem }, what }: Parts<T> & { what: string }) {
   if (status !== "failed" && status !== "stale") return null;
   return (
@@ -51,7 +51,7 @@ export function SaveProblem<T>({ store, state: { status, problem }, what }: Part
         problem
       ) : (
         <>
-          <span className="flex-1">This {what} was also changed somewhere else, perhaps in another tab. Which one do you want to keep?</span>
+          <span className="flex-1">This {what} was also changed in another tab, or by someone who shares this world. Keep one of the two: the other&apos;s changes are lost.</span>
           <Button size="sm" onClick={() => void store.settle("newer")}>
             Use the other one
           </Button>

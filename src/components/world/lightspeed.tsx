@@ -177,7 +177,8 @@ const PART_LABEL: Partial<Record<keyof EntryDraft, string>> = { type: "Category"
 function ProposalCard({ world, proposal }: { world: World; proposal: Proposal }) {
   const { mutate } = useSWRConfig();
   const { reload } = useWorld(world.id);
-  const [editing, setEditing] = useState(false);
+  /** Which version of the page the form was opened on, while it's open. */
+  const [editing, setEditing] = useState<{ from?: number }>();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const { draft, action, status } = proposal;
@@ -186,8 +187,8 @@ function ProposalCard({ world, proposal }: { world: World; proposal: Proposal })
   const full: EntryDraft = { ...EMPTY_DRAFT, ...existing, ...draft, name: existing?.name ?? draft.name };
   const gone = action === "change" && !existing;
 
-  async function answer(choice: "add" | "dismiss", entry?: EntryDraft) {
-    const messages = await answerProposal(world.id, proposal.id, choice, entry);
+  async function answer(choice: "add" | "dismiss", updatedAt?: number, entry?: EntryDraft) {
+    const messages = await answerProposal(world.id, proposal.id, choice, { entry, updatedAt });
     if (choice === "add") await reload();
     await mutate(keys.worldChat(world.id), messages, { revalidate: false });
   }
@@ -195,7 +196,7 @@ function ProposalCard({ world, proposal }: { world: World; proposal: Proposal })
     setBusy(true);
     setProblem("");
     try {
-      await answer(choice);
+      await answer(choice, existing?.updatedAt);
     } catch (e) {
       setProblem(problemOf(e));
     }
@@ -230,8 +231,8 @@ function ProposalCard({ world, proposal }: { world: World; proposal: Proposal })
           initial={full}
           pages={world.entries.filter((e) => e.id !== existing?.id)}
           submit={action === "add" ? "Add to world" : "Save the change"}
-          onCancel={() => setEditing(false)}
-          save={(entry) => answer("add", entry)}
+          onCancel={() => setEditing(undefined)}
+          save={(entry) => answer("add", editing.from, entry)}
         />
       ) : (
         <>
@@ -242,7 +243,7 @@ function ProposalCard({ world, proposal }: { world: World; proposal: Proposal })
             <Button variant="primary" onClick={() => press("add")} disabled={busy || gone}>
               {action === "add" ? "Add to world" : "Make this change"}
             </Button>
-            <Button onClick={() => setEditing(true)} disabled={busy || gone}>
+            <Button onClick={() => setEditing({ from: existing?.updatedAt })} disabled={busy || gone}>
               Edit first
             </Button>
             <Button variant="quiet" onClick={() => press("dismiss")} disabled={busy}>

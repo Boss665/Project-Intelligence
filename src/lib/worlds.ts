@@ -42,6 +42,8 @@ export const typeOf = (id: EntryType, own: readonly Category[]) => categoriesOf(
 /** Limits the server enforces; the forms use the same ones. */
 export const WORLD_LIMITS = {
   worlds: 20,
+  /** People invited to one world, joined or not. */
+  people: 10,
   entries: 400,
   name: 80,
   worldName: 80,
@@ -111,6 +113,29 @@ export interface WorldSummary {
   premise: string;
   pages: number;
   updatedAt: number;
+  /** The owner's name if it's someone else's world, or null if it's the person's own. */
+  owner: string | null;
+  /** How many people have joined it, not counting the owner. */
+  people: number;
+}
+
+/** Someone invited to a world. Its owner sees everyone invited; the others see the names of those who've joined. */
+export interface WorldPerson {
+  id: string;
+  /** Empty until they join. */
+  name: string;
+  /** Empty except for the owner. */
+  email: string;
+  joined: boolean;
+  /** Whether this is the person looking. */
+  you: boolean;
+}
+
+/** An invitation to someone else's world, waiting for an answer. */
+export interface WorldInvite {
+  id: string;
+  world: string;
+  from: string;
 }
 
 /** A world in the list, with a light copy of its map to show as a picture. */

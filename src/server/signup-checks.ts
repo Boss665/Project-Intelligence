@@ -7,6 +7,9 @@
 import { readFileSync } from "node:fs";
 import { resolve4, resolve6, resolveMx } from "node:dns/promises";
 
+/** What an email address looks like, near enough: something, an @, and a domain with a dot. */
+export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 /** Mail services where dots in the name don't matter (a.b@gmail.com is ab@gmail.com). */
 const DOTLESS = new Set(["gmail.com", "googlemail.com"]);
 

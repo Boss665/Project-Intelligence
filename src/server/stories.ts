@@ -1,6 +1,7 @@
 /**
  * Stories in Worldbuilder: storyboards, chapters and the personal dictionary.
- * Like ./worlds.ts, everything here only ever reaches the signed-in person's own.
+ * Like ./worlds.ts, everything here only ever reaches worlds the signed-in person
+ * owns or has joined. The dictionary is each person's own.
  */
 import { nameKey } from "@/lib/wiki";
 import {
@@ -79,6 +80,7 @@ function readBoard(value: unknown, entryIds: Set<string>): Chapter[] {
 
 interface StoryRow {
   id: string;
+  user_id: string;
   title: string;
   board: string;
   board_rev: number;
@@ -89,8 +91,8 @@ const DAY = 24 * 60 * 60 * 1000;
 /** How long a deleted chapter's text is kept, in case it's brought back with undo. */
 const KEEP_GONE = 30 * DAY;
 
-function storyRow(user: UserRow, worldId: string, id: string): StoryRow {
-  worldRow(user, worldId);
+function storyRow(user: UserRow, worldId: string, id: string, only?: "owner"): StoryRow {
+  worldRow(user, worldId, only);
   const row = db().prepare("SELECT * FROM world_stories WHERE id = ? AND world_id = ?").get(id, worldId) as unknown as StoryRow | undefined;
   if (!row) throw new HttpError(404, "That story doesn't exist, or it was deleted.");
   return row;
@@ -129,12 +131,13 @@ function readTitle(input: Input) {
 
 /** A new story, with one empty chapter to start in. */
 export function createStory(user: UserRow, worldId: string, input: Input): Story {
+  const world = worldRow(user, worldId);
   const title = readTitle(input);
   if (listStories(user, worldId).length >= LIMITS.stories) throw new HttpError(409, `A world can hold up to ${LIMITS.stories} stories. Delete one to make room.`);
   const id = newId("st");
   const now = Date.now();
   const board: Chapter[] = [{ id: newId("ch"), title: "", scenes: [] }];
-  db().prepare("INSERT INTO world_stories (id, world_id, user_id, title, board, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(id, worldId, user.id, title, JSON.stringify(board), now, now);
+  db().prepare("INSERT INTO world_stories (id, world_id, user_id, title, board, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(id, worldId, world.user_id, title, JSON.stringify(board), now, now);
   return getStory(user, worldId, id);
 }
 
@@ -144,8 +147,9 @@ export function renameStory(user: UserRow, worldId: string, id: string, input: I
   return getStory(user, worldId, id);
 }
 
+/** A story can be a book's worth of work and can't be brought back, so only the world's owner can delete one. */
 export function deleteStory(user: UserRow, worldId: string, id: string) {
-  storyRow(user, worldId, id);
+  storyRow(user, worldId, id, "owner");
   together(() => {
     db().prepare("DELETE FROM world_texts WHERE story_id = ?").run(id);
     db().prepare("DELETE FROM world_stories WHERE id = ?").run(id);
@@ -187,7 +191,8 @@ export function getText(user: UserRow, worldId: string, id: string, chapterId: s
 }
 
 export function saveText(user: UserRow, worldId: string, id: string, chapterId: string, input: Input): { rev: number; words: number } {
-  chapterOf(storyRow(user, worldId, id), chapterId);
+  const story = storyRow(user, worldId, id);
+  chapterOf(story, chapterId);
   if (typeof input.text !== "string") throw new HttpError(400, "There's no text to save.");
   const text = input.text.replace(/\r\n?/g, "\n");
   // Refused, never cut short: this is someone's writing.
@@ -201,7 +206,7 @@ export function saveText(user: UserRow, worldId: string, id: string, chapterId: 
       .prepare(
         "INSERT INTO world_texts (story_id, chapter_id, world_id, user_id, text, words, rev, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (story_id, chapter_id) DO UPDATE SET text = excluded.text, words = excluded.words, rev = excluded.rev, updated_at = excluded.updated_at"
       )
-      .run(id, chapterId, worldId, user.id, text, words, was.rev + 1, now);
+      .run(id, chapterId, worldId, story.user_id, text, words, was.rev + 1, now);
     db().prepare("UPDATE world_stories SET updated_at = ? WHERE id = ?").run(now, id);
   });
   return { rev: was.rev + 1, words };
