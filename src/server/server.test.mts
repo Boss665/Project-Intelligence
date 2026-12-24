@@ -3122,9 +3122,12 @@ test("the admin isn't held to the per-minute upload cap or a plan's usage limits
 const { canonFor, CANON_CHARS, readProposals } = await import("./worlds");
 const { inside, mapFacts } = await import("../lib/world-map");
 const wiki = await import("../lib/wiki");
+const spelling = await import("../lib/spelling");
+const { countWords } = await import("../lib/stories");
 
 type TestEntry = { id: string; name: string; type: string; body: string; summary: string; updatedAt: number; links: Array<{ to: string; label: string }> };
 type TestWorld = Parameters<typeof canonFor>[0];
+type TestStory = { id: string; title: string; board: Array<{ id: string; title: string; scenes: Array<Record<string, unknown>> }>; boardRev: number; wordsIn: Record<string, number> };
 
 function addTester() {
   const id = addStudent();
@@ -3174,6 +3177,9 @@ test("Worldbuilder is for Contributors and the admin only, on every address, and
   assert.equal((await api("GET", "worlds", { cookie: cookieFor(admin.id) })).status, 200);
 
   const w = `worlds/${mine.id}`;
+  const made = (await (await mine.call("POST", "/stories", { title: "Mine" })).json()) as TestStory;
+  const story = `${w}/stories/${made.id}`;
+  const chapter = `${story}/chapters/${made.board[0].id}`;
   const calls: Array<[string, string, unknown?]> = [
     ["GET", w],
     ["PATCH", w, { name: "Taken" }],
@@ -3187,19 +3193,34 @@ test("Worldbuilder is for Contributors and the admin only, on every address, and
     ["POST", `${w}/ask`, { text: "Hi" }],
     ["POST", `${w}/check`, {}],
     ["POST", `${w}/proposals/x`, { answer: "add" }],
+    ["POST", `${w}/categories`, { label: "Spell" }],
+    ["PUT", `${w}/categories/x`, { label: "Spell" }],
+    ["DELETE", `${w}/categories/x`, {}],
+    ["GET", `${w}/stories`],
+    ["POST", `${w}/stories`, { title: "Intruder" }],
+    ["GET", story],
+    ["PATCH", story, { title: "Taken" }],
+    ["PUT", `${story}/board`, { board: [], rev: 0 }],
+    ["GET", chapter],
+    ["PUT", chapter, { text: "Taken", rev: 0 }],
+    ["POST", `${chapter}/help`, { action: "ideas" }],
+    ["DELETE", story],
     ["DELETE", w],
   ];
-  for (const [method, route, json] of [["GET", "worlds"], ["POST", "worlds", { name: "New" }], ...calls] as typeof calls) {
+  for (const [method, route, json] of [["GET", "worlds"], ["POST", "worlds", { name: "New" }], ["GET", "dictionary"], ["POST", "dictionary", { word: "skerrow" }], ["PUT", "dictionary/x", { word: "skerrow" }], ["DELETE", "dictionary/x"], ...calls] as typeof calls) {
+    resetRateLimits();
     const res = await api(method, route, { cookie: outsider, json });
     assert.equal(res.status, 403, `${method} ${route} is refused on a paid plan`);
     assert.equal(((await res.json()) as { code: string }).code, "no-product");
   }
-  resetRateLimits();
   for (const [method, route, json] of calls) {
+    resetRateLimits();
     assert.equal((await api(method, route, { cookie: other, json })).status, 404, `${method} ${route} is hidden from another tester`);
   }
+  resetRateLimits();
   const world = await mine.read();
   assert.equal(world.name, "Orrin");
+  assert.equal(((await (await mine.call("GET", "/stories")).json()) as TestStory[])[0].title, "Mine");
   assert.deepEqual(world.entries.map((e) => e.name), ["Vell"]);
 });
 
@@ -3291,7 +3312,7 @@ test("a big world stays within the AI's room, with rules and the pages being tal
     entry(2, "place", "Vell", "VELL-BODY"),
     ...Array.from({ length: 397 }, (_, i) => entry(i + 3, "place", `Hollow number ${i}`, "x".repeat(5900))),
   ];
-  const world = { id: "w", name: "Orrin", genre: "", premise: "", pages: 400, updatedAt: 0, entries, eras: [], erasRev: 0, map: [], mapRev: 0 } as unknown as TestWorld;
+  const world = { id: "w", name: "Orrin", genre: "", premise: "", pages: 400, updatedAt: 0, entries, categories: [], eras: [], erasRev: 0, map: [], mapRev: 0 } as unknown as TestWorld;
   const { text, readInFull } = canonFor(world, "Who does MAREN trust?");
   assert.ok(text.length <= CANON_CHARS, `${text.length} characters`);
   for (const body of ["RULE-BODY", "MAREN-BODY", "VELL-BODY"]) assert.ok(text.includes(body), body);
@@ -3342,8 +3363,8 @@ test("the AI only suggests: nothing is canon until it's added, once, and a dismi
 });
 
 test("a garbled suggestion block still gives the reply", () => {
-  assert.deepEqual(readProposals("An idea.\n```canon\n{\"pages\": [{\"name\": \"Ma", []), { text: "An idea.", proposals: [], lost: true });
-  const plain = readProposals("Sure:\n```json\n{\"a\": 1}\n```", []);
+  assert.deepEqual(readProposals("An idea.\n```canon\n{\"pages\": [{\"name\": \"Ma", { entries: [], categories: [] }), { text: "An idea.", proposals: [], lost: true });
+  const plain = readProposals("Sure:\n```json\n{\"a\": 1}\n```", { entries: [], categories: [] });
   assert.equal(plain.text, "Sure:\n```json\n{\"a\": 1}\n```", "JSON the person asked for stays");
   assert.equal(plain.lost, false);
 });
@@ -3375,16 +3396,170 @@ test("deleting a page, a world or an account leaves nothing behind", async () =>
   assert.deepEqual([after.map[0].entryId, after.map[0].name], ["", "Vell"], "the landmark keeps its label");
 
   const left = (id: string) =>
-    ["worlds", "world_entries", "items"].map((t) => (db().prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = ?`).get(id) as { n: number }).n);
+    ["worlds", "world_entries", "items", "world_stories", "world_texts", "world_words"].map((t) => (db().prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = ?`).get(id) as { n: number }).n);
   saveItem(world.userId, "world-chat", { id: `wc_${world.id}` });
+  /** A story with something written in it. */
+  const write = async (w: typeof world) => {
+    const story = (await (await w.call("POST", "/stories", { title: "Low Water" })).json()) as TestStory;
+    assert.equal((await w.call("PUT", `/stories/${story.id}/chapters/${story.board[0].id}`, { text: "The boat was late.", rev: 0 })).status, 200);
+    return story;
+  };
+  const gone = await write(world);
+  assert.equal((await world.call("DELETE", `/stories/${gone.id}`)).status, 200);
+  assert.deepEqual(left(world.userId).slice(3), [0, 0, 0], "a story takes its text with it");
+  await write(world);
   assert.equal((await world.call("DELETE", "")).status, 200);
-  assert.deepEqual(left(world.userId), [0, 0, 0]);
+  assert.deepEqual(left(world.userId), [0, 0, 0, 0, 0, 0]);
 
   const second = await testWorld();
   await second.page({ type: "place", name: "Vell" });
+  await write(second);
+  await api("POST", "dictionary", { cookie: second.cookie, json: { word: "skerrow" } });
+  assert.deepEqual(left(second.userId).slice(3), [1, 1, 1]);
   db().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword("right-password"), second.userId);
   assert.equal((await api("POST", "me/delete", { cookie: second.cookie, json: { password: "right-password" } })).status, 200);
-  assert.deepEqual(left(second.userId), [0, 0, 0]);
+  assert.deepEqual(left(second.userId), [0, 0, 0, 0, 0, 0]);
+});
+
+test("a world has categories of its own; deleting one moves its pages", async () => {
+  const world = await testWorld();
+  type Category = { id: string; label: string; plural: string; icon: string };
+  const add = (json: unknown) => world.call("POST", "/categories", json);
+  const spell = (await (await add({ label: "Spell", plural: "Spells", icon: "spell" })).json()) as Category;
+  assert.deepEqual([spell.label, spell.plural, spell.icon], ["Spell", "Spells", "spell"]);
+  assert.equal((await add({ label: "" })).status, 400);
+  assert.equal((await add({ label: "spells" })).status, 409, "its own name twice");
+  assert.equal((await add({ label: "PLACE" })).status, 409, "a built-in name");
+  assert.equal(((await (await add({ label: "Dish", plural: "Dishes", icon: "nope" })).json()) as Category).icon, "book", "an icon that isn't there");
+
+  const tide = await world.page({ type: spell.id, name: "Calling the Tide" });
+  assert.equal(tide.type, spell.id);
+  assert.equal((await world.call("PUT", `/categories/${spell.id}`, { label: "Rite", plural: "Rites", icon: "flame" })).status, 200);
+  assert.equal((await world.read()).categories.find((c) => c.id === spell.id)!.plural, "Rites");
+
+  const gateway = await scriptedGateway(() => 'Try this.\n\n```canon\n{"pages": [{"action": "add", "type": "Rite", "name": "Salt Oath"}]}\n```');
+  try {
+    const messages = (await (await world.call("POST", "/ask", { text: "Another rite?" })).json()) as Array<{ proposals?: Array<{ draft: { type: string } }> }>;
+    assert.equal(messages[1].proposals![0].draft.type, spell.id, "Lightspeed can use it");
+    assert.ok(gateway.seen[0].includes("Rite"));
+  } finally {
+    gateway.close();
+  }
+
+  assert.equal((await world.call("DELETE", `/categories/${spell.id}`, {})).status, 400, "its page needs somewhere to go");
+  assert.equal((await world.call("DELETE", `/categories/${spell.id}`, { moveTo: spell.id })).status, 400);
+  assert.equal((await world.call("DELETE", `/categories/${spell.id}`, { moveTo: "rule" })).status, 200);
+  const after = await world.read();
+  assert.deepEqual(after.categories.map((c) => c.label), ["Dish"]);
+  assert.equal(after.entries.find((e) => e.name === "Calling the Tide")!.type, "rule");
+});
+
+test("Worldbuilder's AI is Lightspeed, always on Standard, whatever the plan's own model", async () => {
+  const world = await testWorld();
+  const gateway = await scriptedGateway(() => "Tides, mostly.");
+  try {
+    assert.equal((await world.call("POST", "/ask", { text: "What do people fear?", tier: "pro" })).status, 200);
+    assert.ok(gateway.seen[0].includes("Lightspeed"));
+    const used = db().prepare("SELECT tier FROM usage WHERE user_id = ?").all(world.userId) as Array<{ tier: string }>;
+    assert.deepEqual(used.map((u) => u.tier), ["standard"]);
+  } finally {
+    gateway.close();
+  }
+});
+
+test("a storyboard is cleaned and saved in turn, and a deleted chapter comes back with its text", async () => {
+  const world = await testWorld();
+  const vell = await world.page({ type: "place", name: "Vell" });
+  const story = (await (await world.call("POST", "/stories", { title: " Low  Water " })).json()) as TestStory;
+  assert.equal(story.title, "Low Water");
+  assert.equal(story.board.length, 1, "it starts with a chapter");
+  assert.equal((await world.call("POST", "/stories", { title: " " })).status, 400);
+  const at = `/stories/${story.id}`;
+  const first = story.board[0].id;
+  const board = [
+    {
+      id: first,
+      title: "One",
+      scenes: [
+        { id: "sc_a", title: "The stair", note: "She waits.", pages: [vell.id, vell.id, "someone-elses"], sketch: [{ ink: "gold", width: 40, points: [-5, 9999, 10.4, 20, 7] }, { ink: "teal", width: 9, points: [] }] },
+        { id: "sc_a", title: "Same ID" },
+      ],
+    },
+    { id: "ch_two", title: "Two", scenes: [] },
+  ];
+  const saved = (await (await world.call("PUT", `${at}/board`, { board, rev: 0 })).json()) as TestStory;
+  assert.equal(saved.boardRev, 1);
+  const [a, b] = saved.board[0].scenes;
+  assert.deepEqual(a, { id: "sc_a", title: "The stair", note: "She waits.", pages: [vell.id], sketch: [{ ink: "silver", width: 3, points: [0, 360, 10, 20] }] });
+  assert.notEqual(b.id, "sc_a", "two scenes can't share an ID");
+  assert.equal((await world.call("PUT", `${at}/board`, { board, rev: 0 })).status, 409, "an older board can't replace a newer one");
+  assert.equal((await world.call("PUT", `${at}/board`, { board: [{ scenes: Array(41).fill({}) }], rev: 1 })).status, 400, "too many scenes are refused, not dropped");
+
+  const text = `${at}/chapters/ch_two`;
+  assert.deepEqual(await (await world.call("GET", text)).json(), { text: "", rev: 0 });
+  assert.deepEqual(await (await world.call("PUT", text, { text: "The tide's out.\r\nIt stays out.", rev: 0 })).json(), { rev: 1, words: 6 });
+  assert.equal((await world.call("PUT", text, { text: "Older", rev: 0 })).status, 409);
+  const long = await world.call("PUT", text, { text: "x".repeat(100_001), rev: 1 });
+  assert.equal(long.status, 400, "a chapter too long is refused, never cut short");
+  assert.equal((await world.call("GET", `${at}/chapters/nowhere`)).status, 404);
+
+  // Deleted, then brought back by undo.
+  assert.equal((await world.call("PUT", `${at}/board`, { board: [saved.board[0]], rev: 1 })).status, 200);
+  assert.equal((await world.call("GET", text)).status, 404);
+  assert.deepEqual(((await (await world.call("GET", at)).json()) as TestStory).wordsIn, {});
+  assert.equal((await world.call("PUT", `${at}/board`, { board: saved.board, rev: 2 })).status, 200);
+  assert.equal(((await (await world.call("GET", text)).json()) as { text: string }).text, "The tide's out.\nIt stays out.");
+  assert.equal(((await (await world.call("GET", "/stories")).json()) as Array<{ words: number }>)[0].words, 6);
+});
+
+test("Lightspeed helps with a chapter from the world, the plan and the person's dictionary, and changes nothing", async () => {
+  const world = await testWorld();
+  const vell = await world.page({ type: "place", name: "Vell", body: "VELL-BODY" });
+  await api("POST", "dictionary", { cookie: world.cookie, json: { word: "skerrow", meaning: "MUD-MEANING" } });
+  const story = (await (await world.call("POST", "/stories", { title: "Low Water" })).json()) as TestStory;
+  const chapter = story.board[0].id;
+  const at = `/stories/${story.id}/chapters/${chapter}`;
+  await world.call("PUT", `/stories/${story.id}/board`, { rev: 0, board: [{ id: chapter, title: "", scenes: [{ id: "sc_a", title: "The stair", note: "SCENE-NOTE", pages: [vell.id] }] }] });
+  const help = (json: unknown) => world.call("POST", `${at}/help`, json);
+  assert.equal((await help({ action: "continue" })).status, 400, "there's nothing to carry on from");
+  await world.call("PUT", at, { text: "They crossed the skerrow at dawn.", rev: 0 });
+  assert.equal((await help({ action: "rewrite" })).status, 400);
+  assert.equal((await help({ action: "ask", request: " " })).status, 400);
+  assert.equal((await help({ action: "constructor" })).status, 400);
+  const gateway = await scriptedGateway(() => "They crossed to [[Vell]], and [[Vell|the city]] woke.");
+  try {
+    const written = (await (await help({ action: "rewrite", selection: "at dawn" })).json()) as { text: string };
+    assert.equal(written.text, "They crossed to Vell, and the city woke.", "prose carries no wiki links");
+    for (const part of ["VELL-BODY", "SCENE-NOTE", "MUD-MEANING", "They crossed the skerrow at dawn.", "Lightspeed"]) assert.ok(gateway.seen[0].includes(part), part);
+    assert.equal(((await (await help({ action: "ideas" })).json()) as { text: string }).text.includes("[[Vell]]"), true, "ideas keep theirs, to press");
+  } finally {
+    gateway.close();
+  }
+  assert.equal(((await (await world.call("GET", at)).json()) as { text: string }).text, "They crossed the skerrow at dawn.");
+});
+
+test("the dictionary is one per person, with each word once", async () => {
+  const [mine, theirs] = [cookieFor(addTester()), cookieFor(addTester())];
+  const call = (cookie: string, method: string, route = "", json?: unknown) => api(method, `dictionary${route}`, { cookie, json });
+  const word = (await (await call(mine, "POST", "", { word: "Isa’s", meaning: "Hers" })).json()) as { id: string; word: string };
+  assert.equal(word.word, "Isa's", "apostrophes are kept one way");
+  assert.equal((await call(mine, "POST", "", { word: "ISA'S" })).status, 409);
+  assert.equal((await call(mine, "POST", "", { word: "123" })).status, 400);
+  assert.equal((await call(theirs, "PUT", `/${word.id}`, { word: "Taken" })).status, 404);
+  assert.equal((await call(theirs, "DELETE", `/${word.id}`)).status, 200);
+  assert.deepEqual(await (await call(theirs, "GET")).json(), []);
+  assert.equal((await call(mine, "PUT", `/${word.id}`, { word: "Isa", meaning: "The pilot's daughter" })).status, 200);
+  assert.deepEqual(await (await call(mine, "GET")).json(), [{ id: word.id, word: "Isa", meaning: "The pilot's daughter" }]);
+});
+
+test("the spell checker's words: found, counted and matched the way people write them", () => {
+  assert.deepEqual(spelling.wordsIn("Isa’s 3rd boat, a_b, 潮汐 well-known").map((w) => w.word), ["Isa’s", "boat", "well", "known"]);
+  assert.deepEqual(spelling.wordsIn("Oh, wich").at(-1), { word: "wich", start: 4, end: 8 });
+  assert.equal(spelling.iseOf("organizing"), "organising");
+  assert.equal(spelling.iseOf("prize-fight"), "prize-fight");
+  const known = spelling.knownWords(["The Tidewardens", "Vell"]);
+  for (const word of ["Vell’s", "VELL", "Tidewardens'"]) assert.ok(known.has(spelling.wordKey(word)), word);
+  assert.equal(countWords("The tide’s out: 潮汐, half-gone."), 6);
 });
 
 test("worldbuilder. shows its own pages, and Study and the Chat site are as they were", async () => {

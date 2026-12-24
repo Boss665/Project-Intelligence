@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import "@fontsource-variable/literata";
+import "@fontsource-variable/literata/wght-italic.css";
 import { ChartSky } from "@/components/world/chart-sky";
 import { WORLD_NAME } from "@/lib/config";
 

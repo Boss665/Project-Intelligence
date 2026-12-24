@@ -1,23 +1,28 @@
 "use client";
 
-import { BookOpen, MapIcon, MessagesSquare, Milestone, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useCallback } from "react";
 import { ButtonLink, ErrorNote, LoadingRows, Page } from "@/components/ui/core";
 import { cn } from "@/lib/cn";
-import { TYPE_IDS, type EntryType } from "@/lib/worlds";
-import { Ask } from "./ask";
+import { categoriesOf } from "@/lib/worlds";
+import { PartIcon } from "./icons";
+import { Lightspeed } from "./lightspeed";
 import { MapEditor } from "./map-editor";
 import { WorldShell } from "./shell";
+import { Storyboard } from "./storyboard";
 import { Timeline } from "./timeline";
 import { useWorld, worldHref, type WorldTab } from "./use-world";
 import { Wiki } from "./wiki";
+import { Write } from "./write";
 
-const TABS: ReadonlyArray<{ id: WorldTab; label: string; icon: LucideIcon }> = [
-  { id: "wiki", label: "Wiki", icon: BookOpen },
-  { id: "map", label: "Map", icon: MapIcon },
-  { id: "timeline", label: "Timeline", icon: Milestone },
-  { id: "ask", label: "Ask", icon: MessagesSquare },
+const TABS: ReadonlyArray<{ id: WorldTab; label: string }> = [
+  { id: "wiki", label: "Wiki" },
+  { id: "map", label: "Map" },
+  { id: "timeline", label: "Timeline" },
+  { id: "storyboard", label: "Storyboard" },
+  { id: "write", label: "Write" },
+  { id: "lightspeed", label: "Lightspeed" },
 ];
 
 /** One world. The address says which tab and page: see worldHref. */
@@ -27,21 +32,30 @@ export function WorldScreen() {
   const tab = TABS.find((t) => t.id === params.get("tab"))?.id ?? "wiki";
   const { world, error } = useWorld(id);
 
+  // On a phone the row of tabs scrolls; keep the open one in view.
+  const tabsRef = useCallback((nav: HTMLElement | null) => {
+    const row = nav?.parentElement;
+    const at = nav?.querySelector<HTMLElement>(`[data-tab="${tab}"]`);
+    if (row && at) row.scrollLeft = at.offsetLeft - (row.clientWidth - at.offsetWidth) / 2;
+  }, [tab]);
+
   const tabs = (
-    <nav aria-label="Parts of this world" className="flex w-max gap-1">
-      {TABS.map(({ id: t, label, icon: Icon }) => (
+    <nav ref={tabsRef} aria-label="Parts of this world" className="relative flex w-max gap-1">
+      {TABS.map(({ id: t, label }) => (
         <Link
           key={t}
-          href={worldHref(id, { tab: t })}
+          data-tab={t}
+          // The story that's open stays open between planning it and writing it.
+          href={worldHref(id, { tab: t, story: t === "storyboard" || t === "write" ? (params.get("story") ?? undefined) : undefined })}
           aria-current={t === tab ? "page" : undefined}
           className={cn(
-            "relative flex min-h-11 items-center gap-2 px-3 text-[14.5px] transition-colors duration-150 md:min-h-15",
+            "relative flex min-h-11 items-center gap-2 px-3 text-[14.5px] transition-colors duration-150 lg:min-h-15",
             t === tab
               ? "font-semibold text-ink after:absolute after:inset-x-3 after:bottom-0 after:h-[3px] after:rounded-t-full after:bg-accent"
               : "text-muted hover:text-ink"
           )}
         >
-          <Icon size={17} className={t === tab ? "text-accent" : undefined} aria-hidden="true" />
+          <PartIcon part={t} size={19} className={t === tab ? "text-accent" : undefined} />
           {label}
         </Link>
       ))}
@@ -62,16 +76,21 @@ export function WorldScreen() {
         <MapEditor key={world.id} world={world} focus={params.get("shape")} />
       ) : world && tab === "timeline" ? (
         <Timeline world={world} open={params.get("page")} />
-      ) : world && tab === "ask" ? (
-        <Ask key={params.get("say") ?? ""} world={world} say={params.get("say") ?? ""} />
+      ) : world && tab === "storyboard" ? (
+        <Storyboard world={world} storyId={params.get("story")} sceneId={params.get("scene")} />
+      ) : world && tab === "write" ? (
+        <Write world={world} storyId={params.get("story")} chapterId={params.get("chapter")} />
+      ) : world && tab === "lightspeed" ? (
+        <Lightspeed key={params.get("say") ?? ""} world={world} say={params.get("say") ?? ""} />
       ) : world ? (
         <Wiki
           world={world}
           page={params.get("page")}
+          category={categoriesOf(world.categories).find((t) => t.id === params.get("category"))?.id ?? null}
           editing={params.has("edit")}
           start={{
             name: params.get("name") ?? "",
-            type: TYPE_IDS.find((t) => t === params.get("type")) as EntryType | undefined,
+            type: categoriesOf(world.categories).find((t) => t.id === params.get("type"))?.id,
             year: params.get("year") ? Number(params.get("year")) : null,
           }}
         />

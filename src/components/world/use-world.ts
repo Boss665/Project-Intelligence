@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useEffectEvent, type RefObject } from "react";
 import useSWR from "swr";
 import { getWorld, keys } from "@/lib/api";
 import type { EntryDraft, EntryType, World, WorldEntry } from "@/lib/worlds";
@@ -22,7 +22,7 @@ export function useWorld(id: string) {
   };
 }
 
-export type WorldTab = "wiki" | "map" | "timeline" | "ask";
+export type WorldTab = "wiki" | "map" | "timeline" | "storyboard" | "write" | "lightspeed";
 
 /** Where things in a world live. Everything is in the address, so Back works and a page can be bookmarked. */
 export interface Place {
@@ -34,10 +34,16 @@ export interface Place {
   name?: string;
   type?: EntryType;
   year?: number;
-  /** Ask: a message to start from. */
+  /** Wiki: a category to list, by its ID. */
+  category?: EntryType;
+  /** Lightspeed: a message to start from. */
   say?: string;
   /** Map: the shape to pick out. */
   shape?: string;
+  /** Storyboard and Write: the open story, chapter and scene. */
+  story?: string;
+  chapter?: string;
+  scene?: string;
 }
 
 export function worldHref(id: string, { tab = "wiki", ...rest }: Place = {}) {
@@ -87,4 +93,24 @@ export function ago(at: number, now = Date.now()) {
   const days = Math.floor(hours / 24);
   if (days <= 30) return days === 1 ? "yesterday" : `${days} days ago`;
   return new Date(at).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** Closes a menu on a press outside it, or Escape. */
+export function useDismiss(open: boolean, wrap: RefObject<HTMLElement | null>, close: () => void) {
+  const onClose = useEffectEvent(close);
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!wrap.current?.contains(event.target as Node)) onClose();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, wrap]);
 }

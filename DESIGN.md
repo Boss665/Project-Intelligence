@@ -77,11 +77,16 @@ A meter turns red (`danger`) once it passes 90%, so it can't be mistaken for the
 - **The chart backdrop** (`ChartSky` in `src/components/world/chart-sky.tsx`, `.chart-*` in `globals.css`): contour lines of an invented country over a thin survey grid, with a few stars. The lines are worked out from a fixed seed on the server, so no script runs. The land drifts over two minutes while a patch of moonlight crosses it, brightening the lines under it. Lines stay at 13% strength (30% in the moonlight) so text reads over them. A screen with a `data-still` element (the map and the timeline) stops the drift and dims it, and it never moves with reduced motion.
 - **Links.** A solid teal underline goes to a page; a dashed grey one is a page not written yet, and pressing it starts one.
 - **The map** draws names and signs at one size whatever the zoom. Each coast has three soft waterlines, as on an engraved chart, and land drawn over land joins into one shape. Region tints are the product lights, dusk and silver.
+- **Its own icons** (`src/components/world/icons.tsx`): page categories, the six tabs and the 32 icons people can give a category of their own are one drawn family, 24px with a 1.6 stroke and a single small detail each. Lucide stays for controls (add, close, undo). Add to the family rather than mixing in another set.
+- **Atlas plates** (`MiniMap`): a world is shown by its own map, small, in a double-ruled frame like a plate in an atlas. A world without a map gets dashed hills.
+- **Literata** (`font-prose`) is for the person's own writing: articles, premises, chapters, and words in the dictionary. Never for controls or help text.
+- **Lightspeed's mark** (`LightspeedMark`) is a star with three streaks. It appears where Lightspeed speaks and nowhere else.
+- **Writing is a quiet page**: one column of about 68 characters, no box round it, with tools beside it. Misspelt words get a thin wavy coral line, never while they're still being typed. On a narrow screen the tools are a sheet from the bottom.
 - **One bar at the top, no sidebar**: the wiki's own index needs that side of the screen.
 
 ## Phones
 
-- On Worldbuilder the tabs move to a second row, the timeline becomes a list from top to bottom, and the map can be read and marked with landmarks but not drawn on.
+- On Worldbuilder the tabs move to a second row, the timeline becomes a list from top to bottom, and the map can be read and marked with landmarks but not drawn on. Sketching a scene works by finger.
 
 - The student sidebar becomes a top bar with a slide-in menu; the admin sidebar becomes a row of tabs that scrolls so the current tab is always in view.
 - The sign-in pages drop the night-sky panel and show the brand above the form.

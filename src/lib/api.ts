@@ -75,7 +75,8 @@ import type {
   UsageSummary,
   Worksheet,
 } from "./types";
-import type { CanonCheck, EntryDraft, Era, World, WorldEntry, WorldMessage, WorldSummary } from "./worlds";
+import type { ChapterText, Chapter, DictionaryWord, HelpAction, Story, StorySummary } from "./stories";
+import type { CanonCheck, Category, EntryDraft, Era, World, WorldCard, WorldEntry, WorldMessage, WorldSummary } from "./worlds";
 import type { MapShape } from "./world-map";
 
 /** Keys the screens use to cache each kind of data (see `useSWR`). */
@@ -116,6 +117,10 @@ export const keys = {
   worlds: "worlds",
   world: (id: string) => ["world", id] as const,
   worldChat: (id: string) => ["world/chat", id] as const,
+  stories: (world: string) => ["world/stories", world] as const,
+  story: (world: string, id: string) => ["world/story", world, id] as const,
+  chapter: (world: string, story: string, chapter: string) => ["world/chapter", world, story, chapter] as const,
+  dictionary: "dictionary",
   worldCheck: (id: string, entryId = "") => ["world/check", id, entryId] as const,
   papers: "admin/papers",
   paper: (id: string) => ["admin/paper", id] as const,
@@ -313,7 +318,7 @@ export const getPlans = () => get<Plan[]>("/plans");
 /* ---------- Worldbuilder (errors are shown beside the work, not as a toast) ---------- */
 
 type WorldBasics = Pick<WorldSummary, "name" | "genre" | "premise">;
-export const listWorlds = () => get<WorldSummary[]>("/worlds");
+export const listWorlds = () => get<WorldCard[]>("/worlds");
 export const getWorld = (id: string) => get<World>(`/worlds/${id}`);
 export const createWorld = (input: WorldBasics) => call<World>("POST", "/worlds", input, true);
 export const editWorld = (id: string, input: WorldBasics) => call<World>("PATCH", `/worlds/${id}`, input, true);
@@ -327,8 +332,30 @@ export const saveMap = (world: string, map: MapShape[], rev: number) => call<Pic
 export const saveEras = (world: string, eras: Era[], rev: number) => call<Pick<World, "eras" | "erasRev">>("PUT", `/worlds/${world}/eras`, { eras, rev }, true);
 export const getWorldChat = (world: string) => get<WorldMessage[]>(`/worlds/${world}/chat`);
 export const clearWorldChat = (world: string) => call<void>("DELETE", `/worlds/${world}/chat`, undefined, true);
-export const askWorld = (world: string, text: string, tier: TierId) => call<WorldMessage[]>("POST", `/worlds/${world}/ask`, { text, tier }, true);
-export const checkWorld = (world: string, tier: TierId, entryId?: string) => call<CanonCheck>("POST", `/worlds/${world}/check`, { tier, entryId }, true);
+export const askWorld = (world: string, text: string) => call<WorldMessage[]>("POST", `/worlds/${world}/ask`, { text }, true);
+export const checkWorld = (world: string, entryId?: string) => call<CanonCheck>("POST", `/worlds/${world}/check`, { entryId }, true);
+type CategoryInput = Omit<Category, "id">;
+export const createCategory = (world: string, input: CategoryInput) => call<Category>("POST", `/worlds/${world}/categories`, input, true);
+export const editCategory = (world: string, id: string, input: CategoryInput) => call<Category>("PUT", `/worlds/${world}/categories/${id}`, input, true);
+/** Deletes a category; its pages move to `moveTo`. */
+export const deleteCategory = (world: string, id: string, moveTo: string) => call<void>("DELETE", `/worlds/${world}/categories/${id}`, { moveTo }, true);
+export const listStories = (world: string) => get<StorySummary[]>(`/worlds/${world}/stories`);
+export const getStory = (world: string, id: string) => get<Story>(`/worlds/${world}/stories/${id}`);
+export const createStory = (world: string, title: string) => call<Story>("POST", `/worlds/${world}/stories`, { title }, true);
+export const renameStory = (world: string, id: string, title: string) => call<Story>("PATCH", `/worlds/${world}/stories/${id}`, { title }, true);
+export const deleteStory = (world: string, id: string) => call<void>("DELETE", `/worlds/${world}/stories/${id}`, undefined, true);
+export const saveBoard = (world: string, id: string, board: Chapter[], rev: number) => call<Pick<Story, "board" | "boardRev">>("PUT", `/worlds/${world}/stories/${id}/board`, { board, rev }, true);
+export const getChapter = (world: string, story: string, chapter: string) => get<ChapterText>(`/worlds/${world}/stories/${story}/chapters/${chapter}`);
+export const saveChapter = (world: string, story: string, chapter: string, text: string, rev: number) =>
+  call<{ rev: number; words: number }>("PUT", `/worlds/${world}/stories/${story}/chapters/${chapter}`, { text, rev }, true);
+/** Asks Lightspeed about a chapter, as last saved. */
+export const helpWrite = (world: string, story: string, chapter: string, input: { action: HelpAction; selection?: string; request?: string }) =>
+  call<{ text: string }>("POST", `/worlds/${world}/stories/${story}/chapters/${chapter}/help`, input, true);
+/** The person's own words, shared by all their worlds. */
+export const listWords = () => get<DictionaryWord[]>("/dictionary");
+export const addWord = (word: string, meaning = "") => call<DictionaryWord>("POST", "/dictionary", { word, meaning }, true);
+export const editWord = (id: string, word: string, meaning: string) => call<DictionaryWord>("PUT", `/dictionary/${id}`, { word, meaning }, true);
+export const deleteWord = (id: string) => call<void>("DELETE", `/dictionary/${id}`, undefined, true);
 /** Adds one of the AI's suggestions to the world, optionally edited first, or dismisses it. */
 export const answerProposal = (world: string, id: string, answer: "add" | "dismiss", entry?: EntryDraft) =>
   call<WorldMessage[]>("POST", `/worlds/${world}/proposals/${id}`, { answer, entry }, true);

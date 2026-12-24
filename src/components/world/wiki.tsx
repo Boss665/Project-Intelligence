@@ -1,19 +1,24 @@
 "use client";
 
-import { ArrowLeft, ChevronDown, MapIcon, MessagesSquare, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSWRConfig } from "swr";
 import { Button, ButtonLink, Card, ErrorNote, Tag } from "@/components/ui/core";
-import { Input, Select } from "@/components/ui/form";
+import { Input } from "@/components/ui/form";
 import { Markdown } from "@/components/ui/markdown";
 import { createEntry, deleteEntry, deleteWorld, editEntry, editWorld, keys } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { WIKI_HREF, headings, linkedNames, nameKey, pointsAt, toMarkdown } from "@/lib/wiki";
-import { EMPTY_DRAFT, ENTRY_TYPES, typeOf, whenOf, type EntryDraft, type EntryType, type World, type WorldEntry } from "@/lib/worlds";
+import type { MapShape } from "@/lib/world-map";
+import { EMPTY_DRAFT, ENTRY_TYPES, categoriesOf, typeOf, whenOf, type EntryDraft, type EntryType, type World, type WorldEntry } from "@/lib/worlds";
+import { forget } from "./autosave";
 import { CanonCheckPanel } from "./canon-check";
+import { CategoryIndex, CategoryPage } from "./categories";
 import { EntryForm } from "./entry-form";
+import { PartIcon } from "./icons";
+import { MiniMap } from "./mini-map";
 import { TypeIcon } from "./type-icon";
 import { ago, draftFor, draftKey, dropDraft, keepDraft, problemOf, useWorld, worldHref } from "./use-world";
 import { WorldForm } from "./worlds";
@@ -22,26 +27,30 @@ import { WorldForm } from "./worlds";
 export function Wiki({
   world,
   page,
+  category,
   editing,
   start,
 }: {
   world: World;
   /** The open page's ID, "new", or null for the front page. */
   page: string | null;
+  /** The category to list, or null. */
+  category: EntryType | null;
   editing: boolean;
   /** For a new page: what's filled in already. */
   start: { name: string; type?: EntryType; year: number | null };
 }) {
   const entry = world.entries.find((e) => e.id === page);
+  const front = !page && !category;
   return (
     <div className="mx-auto grid w-full max-w-[1320px] flex-1 items-start md:grid-cols-[264px_minmax(0,1fr)]">
       {/* On a phone the index is on the front page only; an open page has a link back to it. */}
-      <PageIndex world={world} open={page} className={page ? "hidden md:flex" : "flex"} />
-      <div className={cn("min-w-0 px-4 pt-6 pb-20 sm:px-6 md:order-none md:pt-9 lg:px-10", !page && "order-first")}>
-        {page && (
+      <PageIndex world={world} open={page} className={front ? "flex" : "hidden md:flex"} />
+      <div className={cn("min-w-0 px-4 pt-6 pb-20 sm:px-6 md:order-none md:pt-9 lg:px-10", front && "order-first")}>
+        {!front && (
           <ButtonLink href={worldHref(world.id)} variant="quiet" size="sm" className="mb-3 -ml-3 md:hidden">
             <ArrowLeft size={16} aria-hidden="true" />
-            All pages
+            The wiki
           </ButtonLink>
         )}
         {page === "new" ? (
@@ -55,6 +64,8 @@ export function Wiki({
             <ErrorNote>That page doesn&apos;t exist, or it was deleted.</ErrorNote>
             <ButtonLink href={worldHref(world.id)}>Back to the wiki</ButtonLink>
           </div>
+        ) : category ? (
+          <CategoryPage key={category} world={world} id={category} />
         ) : (
           <FrontPage world={world} />
         )}
@@ -67,16 +78,16 @@ export function Wiki({
 
 function PageIndex({ world, open, className }: { world: World; open: string | null; className: string }) {
   const [search, setSearch] = useState("");
-  const [type, setType] = useState<EntryType | "all">("all");
   const key = nameKey(search);
-  const shown = world.entries.filter((e) => (type === "all" || e.type === type) && (!key || nameKey(`${e.name} ${e.summary}`).includes(key) || nameKey(e.body).includes(key)));
-  const groups = ENTRY_TYPES.map((t) => ({ ...t, pages: shown.filter((e) => e.type === t.id) })).filter((g) => g.pages.length > 0);
-  const present = ENTRY_TYPES.filter((t) => world.entries.some((e) => e.type === t.id));
+  const shown = world.entries.filter((e) => !key || nameKey(`${e.name} ${e.summary}`).includes(key) || nameKey(e.body).includes(key));
+  const groups = categoriesOf(world.categories)
+    .map((t) => ({ ...t, pages: shown.filter((e) => e.type === t.id) }))
+    .filter((g) => g.pages.length > 0);
 
   return (
     <nav
       aria-label="Pages"
-      className={cn(className, "flex-col gap-3 px-4 pt-6 pb-16 sm:px-6 md:sticky md:top-[61px] md:h-[calc(100dvh-61px)] md:overflow-y-auto md:border-r md:border-line md:px-3 md:pt-5 md:pb-6")}
+      className={cn(className, "flex-col gap-3 px-4 pt-6 pb-16 sm:px-6 md:sticky md:top-[105px] md:h-[calc(100dvh-105px)] md:overflow-y-auto md:border-r md:border-line md:px-3 md:pt-5 md:pb-6 lg:top-[61px] lg:h-[calc(100dvh-61px)]")}
     >
       <ButtonLink href={worldHref(world.id, { page: "new" })} className="justify-between!">
         New page
@@ -89,21 +100,19 @@ function PageIndex({ world, open, className }: { world: World; open: string | nu
             <Search size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" aria-hidden="true" />
             <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search pages" className="pl-9" />
           </label>
-          {present.length > 1 && (
-            <Select
-              aria-label="Show one kind of page"
-              options={["All kinds of page", ...present.map((t) => t.plural)]}
-              value={present.find((t) => t.id === type)?.plural ?? "All kinds of page"}
-              onChange={(e) => setType(present.find((t) => t.plural === e.target.value)?.id ?? "all")}
-            />
-          )}
           {groups.map((group) => (
             <section key={group.id} className="flex flex-col">
-              <h2 className="flex items-center gap-2 px-2 pt-2 pb-1 text-[13px] font-medium text-muted">
-                <TypeIcon type={group.id} size={14} />
-                {group.plural}
-                <span className="font-normal tabular-nums">{group.pages.length}</span>
+              <h2>
+                <Link
+                  href={worldHref(world.id, { category: group.id })}
+                  className="group flex min-h-11 items-center gap-2 rounded-lg px-2 text-[13px] font-medium text-muted transition-colors duration-150 hover:text-ink md:min-h-9"
+                >
+                  <TypeIcon type={group.id} own={world.categories} size={17} className="text-world/80" />
+                  <span className="min-w-0 flex-1 truncate">{group.plural}</span>
+                  <span className="font-normal tabular-nums">{group.pages.length}</span>
+                </Link>
               </h2>
+              {/* Hung under its heading's name, so the icons make a column to scan down. */}
               <ul>
                 {group.pages.map((e) => (
                   <li key={e.id}>
@@ -111,7 +120,7 @@ function PageIndex({ world, open, className }: { world: World; open: string | nu
                       href={worldHref(world.id, { page: e.id })}
                       aria-current={open === e.id ? "page" : undefined}
                       className={cn(
-                        "flex min-h-11 items-center rounded-lg px-2 text-[14.5px] transition-colors duration-150 md:min-h-9",
+                        "flex min-h-11 items-center rounded-lg pr-2 pl-[33px] text-[14.5px] transition-colors duration-150 md:min-h-8",
                         open === e.id ? "bg-selected font-semibold text-ink" : "text-ink/90 hover:bg-hover hover:text-ink"
                       )}
                     >
@@ -125,11 +134,9 @@ function PageIndex({ world, open, className }: { world: World; open: string | nu
           {shown.length === 0 && (
             <p className="px-2 text-sm text-muted">
               Nothing matches.{" "}
-              {search.trim() && (
-                <Link href={worldHref(world.id, { page: "new", name: search.trim() })} className="text-ink underline">
-                  Write a page called {search.trim()}
-                </Link>
-              )}
+              <Link href={worldHref(world.id, { page: "new", name: search.trim() })} className="text-ink underline">
+                Write a page called {search.trim()}
+              </Link>
             </p>
           )}
         </>
@@ -153,6 +160,7 @@ function FrontPage({ world }: { world: World }) {
     if (!window.confirm(`Delete ${world.name}, with its ${world.entries.length} page${world.entries.length === 1 ? "" : "s"}, map, timeline and conversation? This can't be undone.`)) return;
     try {
       await deleteWorld(world.id);
+      forget(world.id);
       void mutate(keys.worlds);
       router.push("/");
     } catch (e) {
@@ -187,30 +195,42 @@ function FrontPage({ world }: { world: World }) {
   }
 
   return (
-    <div className="flex max-w-[820px] flex-col gap-10">
-      <header className="rise-in flex flex-col gap-3">
-        <div className="flex items-start justify-between gap-4">
-          <h1 className="min-w-0 font-display text-[clamp(30px,5vw,46px)] leading-[1.05] font-semibold text-balance break-words">{world.name}</h1>
-          <Button size="sm" variant="quiet" onClick={() => setEditing(true)}>
-            <Pencil size={15} aria-hidden="true" />
-            Edit
-          </Button>
+    <div className="flex max-w-[960px] flex-col gap-11">
+      <header className="rise-in grid items-start gap-x-10 gap-y-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-start justify-between gap-4">
+              <h1 className="min-w-0 font-display text-[34px] leading-[1.06] font-semibold text-balance break-words sm:text-[44px]">{world.name}</h1>
+              <Button size="sm" variant="quiet" onClick={() => setEditing(true)}>
+                <Pencil size={15} aria-hidden="true" />
+                Edit
+              </Button>
+            </div>
+            {world.genre && <p className="text-muted">{world.genre}</p>}
+          </div>
+          {world.premise ? (
+            <p className="max-w-[62ch] font-prose text-[18px] leading-[1.65] whitespace-pre-wrap text-ink/90">{world.premise}</p>
+          ) : (
+            <button type="button" onClick={() => setEditing(true)} className="min-h-11 self-start rounded-lg text-left text-muted underline underline-offset-4 hover:text-ink">
+              Add a premise, so Lightspeed knows what makes this world different
+            </button>
+          )}
         </div>
-        {world.genre && <p className="text-muted">{world.genre}</p>}
-        {world.premise ? (
-          <p className="max-w-[68ch] text-[17px] leading-relaxed whitespace-pre-wrap text-ink/90">{world.premise}</p>
-        ) : (
-          <button type="button" onClick={() => setEditing(true)} className="self-start rounded-lg text-muted underline underline-offset-4 hover:text-ink">
-            Add a premise, so the AI knows what makes this world different
-          </button>
-        )}
+        <Link href={worldHref(world.id, { tab: "map" })} className="group flex w-full max-w-[460px] flex-col gap-2 xl:max-w-none">
+          <MiniMap shapes={world.map} seed={world.id} className="transition-colors duration-150 group-hover:border-silver-dim" />
+          <span className="flex items-center gap-2 text-[14px] text-muted transition-colors duration-150 group-hover:text-ink">
+            <PartIcon part="map" size={17} />
+            {world.map.length > 0 ? "Open the map" : "Nobody has mapped this world yet. Draw it"}
+          </span>
+        </Link>
       </header>
 
       {world.entries.length === 0 ? (
         <FirstPages world={world} />
       ) : (
         <>
-          <section className="flex flex-col gap-2">
+          <CategoryIndex world={world} />
+          <section className="flex flex-col gap-3">
             <h2 className="font-display text-lg font-semibold">Recent changes</h2>
             <ul className="divide-y divide-line border-y border-line">
               {/* Fewer on a phone, where the index of pages is below. */}
@@ -232,7 +252,7 @@ function FrontPage({ world }: { world: World }) {
                   <li key={m.name}>
                     <Link
                       href={worldHref(world.id, { page: "new", name: m.name })}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-full border border-dashed border-line-strong px-4 text-sm transition-colors duration-150 hover:border-silver-dim hover:bg-hover"
+                      className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-dashed border-line-strong px-3.5 text-sm transition-colors duration-150 hover:border-silver-dim hover:bg-hover"
                     >
                       {m.name}
                       <span className="text-xs text-muted tabular-nums" title={`Linked from ${m.count} page${m.count === 1 ? "" : "s"}`}>
@@ -276,7 +296,7 @@ function FirstPages({ world }: { world: World }) {
         {ENTRY_TYPES.map((t) => (
           <li key={t.id}>
             <Link href={worldHref(world.id, { page: "new", type: t.id })} className="group flex min-h-14 items-center gap-4 px-2 py-2.5 transition-colors duration-150 hover:bg-hover/60">
-              <TypeIcon type={t.id} size={19} className="shrink-0 text-world" />
+              <TypeIcon type={t.id} own={[]} size={24} className="text-world" />
               <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-baseline sm:gap-4">
                 <span className="w-28 shrink-0 font-medium">{t.label}</span>
                 <span className="text-[14px] text-muted">{t.hint}</span>
@@ -287,12 +307,12 @@ function FirstPages({ world }: { world: World }) {
         ))}
       </ul>
       <div className="flex flex-wrap gap-2">
-        <ButtonLink href={worldHref(world.id, { tab: "ask", say: "Suggest three pages to start this world with, going by its premise." })}>
-          <MessagesSquare size={17} aria-hidden="true" />
-          Ask the AI for first ideas
+        <ButtonLink href={worldHref(world.id, { tab: "lightspeed", say: "Suggest three pages to start this world with, going by its premise." })}>
+          <PartIcon part="lightspeed" size={18} />
+          Ask Lightspeed for first ideas
         </ButtonLink>
         <ButtonLink href={worldHref(world.id, { tab: "map" })}>
-          <MapIcon size={17} aria-hidden="true" />
+          <PartIcon part="map" size={18} />
           Start with a map
         </ButtonLink>
       </div>
@@ -303,7 +323,7 @@ function FirstPages({ world }: { world: World }) {
 export function PageRow({ world, entry, note }: { world: World; entry: WorldEntry; note?: ReactNode }) {
   return (
     <Link href={worldHref(world.id, { page: entry.id })} className="flex min-h-14 items-center gap-3.5 px-2 py-2.5 transition-colors duration-150 hover:bg-hover/60">
-      <TypeIcon type={entry.type} size={17} className="shrink-0 text-muted" />
+      <TypeIcon type={entry.type} own={world.categories} size={21} className="text-world/85" />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate font-medium">{entry.name}</span>
         {entry.summary && <span className="truncate text-[13.5px] text-muted">{entry.summary}</span>}
@@ -402,10 +422,10 @@ function PageView({ world, entry }: { world: World; entry: WorldEntry }) {
       )}
       <header className="flex flex-col gap-3">
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-          <h1 className="min-w-0 flex-[1_1_320px] font-display text-[clamp(28px,4.4vw,42px)] leading-[1.06] font-semibold text-balance break-words">{entry.name}</h1>
+          <h1 className="min-w-0 flex-[1_1_320px] font-display text-[32px] leading-[1.08] font-semibold text-balance break-words sm:text-[40px]">{entry.name}</h1>
           <div className="flex gap-2">
-            <ButtonLink size="sm" href={worldHref(world.id, { tab: "ask", say: `About ${entry.name}: ` })}>
-              <MessagesSquare size={15} aria-hidden="true" />
+            <ButtonLink size="sm" href={worldHref(world.id, { tab: "lightspeed", say: `About ${entry.name}: ` })}>
+              <PartIcon part="lightspeed" size={17} />
               Ask
             </ButtonLink>
             <ButtonLink size="sm" variant="primary" href={worldHref(world.id, { page: entry.id, edit: true })}>
@@ -414,10 +434,12 @@ function PageView({ world, entry }: { world: World; entry: WorldEntry }) {
             </ButtonLink>
           </div>
         </div>
-        {entry.summary && <p className="max-w-[62ch] text-[17.5px] leading-snug text-ink/90">{entry.summary}</p>}
+        {entry.summary && <p className="max-w-[60ch] text-[17.5px] leading-snug text-pretty text-ink/90">{entry.summary}</p>}
         <p className="flex flex-wrap items-center gap-x-2 text-[13.5px] text-muted">
-          <TypeIcon type={entry.type} size={15} className="text-world" />
-          {typeOf(entry.type).label}
+          <Link href={worldHref(world.id, { category: entry.type })} className="flex min-h-11 items-center gap-2 text-ink/90 underline decoration-transparent underline-offset-4 transition-colors duration-150 hover:decoration-world sm:min-h-0">
+            <TypeIcon type={entry.type} own={world.categories} size={18} className="text-world" />
+            {typeOf(entry.type, world.categories).label}
+          </Link>
           <span aria-hidden="true">·</span>
           <span>changed {ago(entry.updatedAt)}</span>
         </p>
@@ -425,7 +447,8 @@ function PageView({ world, entry }: { world: World; entry: WorldEntry }) {
 
       <div className="grid items-start gap-x-12 gap-y-8 xl:grid-cols-[minmax(0,68ch)_minmax(240px,1fr)]">
         <aside className="flex flex-col gap-5 xl:order-2">
-          <FactBox world={world} entry={entry} when={when} shapeId={shape?.id} />
+          <FactBox world={world} entry={entry} when={when} />
+          {shape && <OnTheMap world={world} shape={shape} className="hidden xl:flex" />}
           {contents.length > 2 && (
             <nav aria-label="On this page" className="hidden flex-col gap-1 xl:flex">
               <h2 className="pb-1 text-[13px] font-medium text-muted">On this page</h2>
@@ -445,7 +468,7 @@ function PageView({ world, entry }: { world: World; entry: WorldEntry }) {
               </div>
             </details>
           )}
-          <div ref={articleRef} className="text-[16.5px] leading-[1.7] [&_[data-heading]]:mt-8 [&_[data-heading]]:scroll-mt-24 [&_h3]:text-[22px] [&_h4]:text-[17px] [&_p]:my-3.5">
+          <div ref={articleRef} className="font-prose text-[17.5px] leading-[1.72] text-ink/95 [&_[data-heading]]:text-ink [&_[data-heading]]:mt-8 [&_[data-heading]]:scroll-mt-24 [&_h3]:text-[22px] [&_h4]:text-[17px] [&_p]:my-3.5">
             {entry.body ? (
               <WikiText world={world}>{entry.body}</WikiText>
             ) : (
@@ -457,6 +480,8 @@ function PageView({ world, entry }: { world: World; entry: WorldEntry }) {
               </p>
             )}
           </div>
+          {/* Beside the article on a wide screen, under it otherwise. */}
+          {shape && <OnTheMap world={world} shape={shape} className="flex xl:hidden" />}
           {linkedFrom.length > 0 && (
             <section className="flex flex-col gap-2">
               <h2 className="font-display text-lg font-semibold">Linked from</h2>
@@ -501,11 +526,20 @@ function Contents({ contents, article }: { contents: Array<{ level: number; text
   ));
 }
 
-function FactBox({ world, entry, when, shapeId }: { world: World; entry: WorldEntry; when: string; shapeId?: string }) {
+function OnTheMap({ world, shape, className }: { world: World; shape: MapShape; className: string }) {
+  return (
+    <Link href={worldHref(world.id, { tab: "map", shape: shape.id })} className={cn("group w-full max-w-[460px] flex-col gap-2", className)}>
+      <MiniMap shapes={world.map} seed={world.id} focus={shape} className="transition-colors duration-150 group-hover:border-silver-dim" />
+      <span className="text-[13.5px] text-muted transition-colors duration-150 group-hover:text-ink">Show it on the map</span>
+    </Link>
+  );
+}
+
+function FactBox({ world, entry, when }: { world: World; entry: WorldEntry; when: string }) {
   // Relations with the same label share a row: "allied with: Vell, Orrin".
   const relations = new Map<string, string[]>();
   for (const { to, label } of entry.links) relations.set(label || "related to", [...(relations.get(label || "related to") ?? []), to]);
-  if (!when && !shapeId && entry.facts.length === 0 && relations.size === 0) return null;
+  if (!when && entry.facts.length === 0 && relations.size === 0) return null;
   return (
     <div className="surface flex flex-col rounded-2xl border border-line px-5 py-3 text-[14.5px]">
       <dl className="divide-y divide-line">
@@ -531,13 +565,6 @@ function FactBox({ world, entry, when, shapeId }: { world: World; entry: WorldEn
             ))}
           </Fact>
         ))}
-        {shapeId && (
-          <Fact label="On the map">
-            <Link href={worldHref(world.id, { tab: "map", shape: shapeId })} className="underline decoration-world/60 underline-offset-4 hover:decoration-world">
-              Show it
-            </Link>
-          </Fact>
-        )}
       </dl>
     </div>
   );
@@ -573,6 +600,7 @@ function PageEditor({ world, entry, start }: { world: World; entry?: WorldEntry;
       <h1 className="font-display text-xl font-semibold">{entry ? `Editing ${entry.name}` : "New page"}</h1>
       {kept && !entry && <p className="text-[14px] text-muted">This is the page you started earlier and hadn&apos;t saved.</p>}
       <EntryForm
+        world={world}
         initial={initial}
         pages={pages}
         submit={entry ? "Save" : "Add this page"}

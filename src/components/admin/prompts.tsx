@@ -49,7 +49,7 @@ const NOTES: Record<PromptBlock, string> = {
   teaching: "Sent after the shared rules for study help on the Study home screen and in Study, Worksheets and Tutoring.",
   chat_shared: "Sent first on the Chat site, instead of Study's shared rules. Chat members and students both use it.",
   general: "Sent after the Chat site rules, instead of the study help block.",
-  world: "The whole prompt for Worldbuilder. The app then adds its own rules, the person's world and how to suggest pages. Study's rules, levels and tier blocks aren't sent there.",
+  world: "The whole prompt for Worldbuilder, where the AI is called Lightspeed and always runs on Standard. The app then adds its own rules, the person's world and how to suggest pages. Study's rules, levels and tier blocks aren't sent there.",
   level_primary: "Sent after study help in every Study mode when the student is in Primary 1–6.",
   level_secondary: "Sent after study help in every Study mode when the student is in Secondary.",
   level_jc: "Sent after study help in every Study mode when the student is in JC.",

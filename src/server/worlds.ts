@@ -6,37 +6,39 @@
  * is kept beside the conversation until the person adds it (answerProposal).
  */
 import { cleanName, linkedNames, nameKey, renameLinks } from "@/lib/wiki";
-import { mapFacts, MAP_LIMITS, MAP_STYLES, MIN_POINTS, onMap, type MapShape, type Point, type ShapeKind } from "@/lib/world-map";
+import { mapFacts, MAP_LIMITS, MAP_STYLES, MIN_POINTS, onMap, simplify, type MapShape, type Point, type ShapeKind } from "@/lib/world-map";
 import {
   EMPTY_DRAFT,
-  TYPE_IDS,
+  ICON_IDS,
   WORLD_LIMITS as LIMITS,
+  categoriesOf,
   typeOf,
   whenOf,
   formatYear,
   type CanonCheck,
+  type Category,
   type EntryDraft,
   type EntryType,
   type Era,
   type Proposal,
   type World,
+  type WorldCard,
   type WorldEntry,
   type WorldMessage,
-  type WorldSummary,
 } from "@/lib/worlds";
-import type { TierId } from "@/lib/types";
+import { chapterName, type Chapter } from "@/lib/stories";
 import { checkProduct, generate, parseJsonReply } from "./ai";
 import { HttpError, type UserRow } from "./auth";
 import { newId } from "./crypto";
 import { db, deleteItem, getItem, saveItem } from "./db";
 
-type Input = Record<string, unknown>;
+export type Input = Record<string, unknown>;
 
 /* ---------- reading what the browser (or the AI) sends ---------- */
 
-const line = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "");
-const prose = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim().slice(0, max) : "");
-const list = (value: unknown): Input[] => (Array.isArray(value) ? value.filter((v): v is Input => Boolean(v) && typeof v === "object") : []);
+export const line = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "");
+export const prose = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim().slice(0, max) : "");
+export const list = (value: unknown): Input[] => (Array.isArray(value) ? value.filter((v): v is Input => Boolean(v) && typeof v === "object") : []);
 const pageName = (value: unknown) => cleanName(typeof value === "string" ? value : "").slice(0, LIMITS.name).trim();
 
 function year(value: unknown): number | null {
@@ -45,10 +47,16 @@ function year(value: unknown): number | null {
   return Number.isFinite(n) ? Math.max(-LIMITS.year, Math.min(LIMITS.year, n)) : null;
 }
 
+/** The category meant by an ID, or (as the AI writes it) a name. */
+function readType(value: unknown, own: Category[]): EntryType | undefined {
+  const key = typeof value === "string" ? nameKey(value) : "";
+  return categoriesOf(own).find((t) => t.id === value || nameKey(t.label) === key || nameKey(t.plural) === key)?.id;
+}
+
 /** A whole page, cleaned; fields left out stay as they were in `was`. */
-function readDraft(input: Input, was: EntryDraft = EMPTY_DRAFT): EntryDraft {
+function readDraft(input: Input, own: Category[], was: EntryDraft = EMPTY_DRAFT): EntryDraft {
   const has = (key: string) => input[key] !== undefined;
-  const type = TYPE_IDS.includes(input.type as EntryType) ? (input.type as EntryType) : was.type;
+  const type = readType(input.type, own) ?? was.type;
   const draft: EntryDraft = {
     type,
     name: has("name") ? pageName(input.name) : was.name,
@@ -125,6 +133,7 @@ interface WorldRow {
   map_rev: number;
   eras: string;
   eras_rev: number;
+  categories: string;
   created_at: number;
   updated_at: number;
 }
@@ -144,10 +153,10 @@ interface EntryRow {
 }
 
 const NOT_FOUND = "That world doesn't exist, or it was deleted.";
-const STALE = "This was changed somewhere else since you opened it, perhaps in another tab. Copy anything you want to keep, then reload the page.";
+export const STALE = "This was changed somewhere else since you opened it, perhaps in another tab. Copy anything you want to keep, then reload the page.";
 
 /** The person's own world, once they're allowed in Worldbuilder at all. */
-function worldRow(user: UserRow, id: string): WorldRow {
+export function worldRow(user: UserRow, id: string): WorldRow {
   checkProduct(user, "world");
   const row = db().prepare("SELECT * FROM worlds WHERE id = ? AND user_id = ?").get(id, user.id) as WorldRow | undefined;
   if (!row) throw new HttpError(404, NOT_FOUND);
@@ -178,6 +187,8 @@ function entryOf(worldId: string, id: string) {
   return toEntry(row);
 }
 
+const categoriesIn = (row: WorldRow) => JSON.parse(row.categories) as Category[];
+
 function toWorld(row: WorldRow): World {
   const entries = entriesOf(row.id);
   return {
@@ -188,6 +199,7 @@ function toWorld(row: WorldRow): World {
     pages: entries.length,
     updatedAt: row.updated_at,
     entries,
+    categories: categoriesIn(row),
     eras: JSON.parse(row.eras),
     erasRev: row.eras_rev,
     map: JSON.parse(row.map),
@@ -198,7 +210,7 @@ function toWorld(row: WorldRow): World {
 const touch = (worldId: string) => db().prepare("UPDATE worlds SET updated_at = ? WHERE id = ?").run(Date.now(), worldId);
 
 /** Runs several writes as one: all of them happen, or none. */
-function together<T>(work: () => T): T {
+export function together<T>(work: () => T): T {
   db().exec("BEGIN IMMEDIATE");
   try {
     const result = work();
@@ -226,12 +238,15 @@ function checkNameFree(entries: WorldEntry[], name: string, except?: string) {
 
 /* ---------- worlds ---------- */
 
-export function listWorlds(user: UserRow): WorldSummary[] {
+/** The map with fewer points and shapes and no names: enough for a small picture of it. */
+const sketchOf = (map: MapShape[]): MapShape[] => map.slice(0, 120).map((s) => ({ ...s, name: "", points: simplify(s.points, 5) }));
+
+export function listWorlds(user: UserRow): WorldCard[] {
   checkProduct(user, "world");
   const rows = db()
     .prepare("SELECT w.*, (SELECT COUNT(*) FROM world_entries e WHERE e.world_id = w.id) AS pages FROM worlds w WHERE w.user_id = ? ORDER BY w.updated_at DESC")
     .all(user.id) as unknown as Array<WorldRow & { pages: number }>;
-  return rows.map((r) => ({ id: r.id, name: r.name, genre: r.genre, premise: r.premise, pages: r.pages, updatedAt: r.updated_at }));
+  return rows.map((r) => ({ id: r.id, name: r.name, genre: r.genre, premise: r.premise, pages: r.pages, updatedAt: r.updated_at, map: sketchOf(JSON.parse(r.map) as MapShape[]) }));
 }
 
 function readWorld(input: Input) {
@@ -241,7 +256,9 @@ function readWorld(input: Input) {
 }
 
 export function createWorld(user: UserRow, input: Input): World {
-  if (listWorlds(user).length >= LIMITS.worlds) throw new HttpError(409, `You can keep up to ${LIMITS.worlds} worlds. Delete one to make room.`);
+  checkProduct(user, "world");
+  const { count } = db().prepare("SELECT COUNT(*) AS count FROM worlds WHERE user_id = ?").get(user.id) as { count: number };
+  if (count >= LIMITS.worlds) throw new HttpError(409, `You can keep up to ${LIMITS.worlds} worlds. Delete one to make room.`);
   const { name, genre, premise } = readWorld(input);
   const id = newId("w");
   const now = Date.now();
@@ -261,7 +278,7 @@ export function editWorld(user: UserRow, id: string, input: Input): World {
 export function deleteWorld(user: UserRow, id: string) {
   worldRow(user, id);
   together(() => {
-    db().prepare("DELETE FROM world_entries WHERE world_id = ?").run(id);
+    for (const table of ["world_entries", "world_texts", "world_stories"]) db().prepare(`DELETE FROM ${table} WHERE world_id = ?`).run(id);
     db().prepare("DELETE FROM worlds WHERE id = ?").run(id);
     deleteItem(user.id, CHAT, chatId(id));
   });
@@ -270,8 +287,7 @@ export function deleteWorld(user: UserRow, id: string) {
 /* ---------- pages ---------- */
 
 export function createEntry(user: UserRow, worldId: string, input: Input): WorldEntry {
-  worldRow(user, worldId);
-  const draft = readDraft(input);
+  const draft = readDraft(input, categoriesIn(worldRow(user, worldId)));
   const entries = entriesOf(worldId);
   if (entries.length >= LIMITS.entries) throw new HttpError(409, `A world can have up to ${LIMITS.entries} pages. Delete some to make room.`);
   checkNameFree(entries, draft.name);
@@ -288,10 +304,10 @@ export function createEntry(user: UserRow, worldId: string, input: Input): World
 
 /** Saves a page. `updatedAt` is the version it was edited from; a new name is followed by every link to the page. */
 export function editEntry(user: UserRow, worldId: string, id: string, input: Input): WorldEntry {
-  worldRow(user, worldId);
+  const own = categoriesIn(worldRow(user, worldId));
   const was = entryOf(worldId, id);
   if (Number(input.updatedAt) !== was.updatedAt) throw new HttpError(409, STALE, "stale");
-  const draft = readDraft(input, was);
+  const draft = readDraft(input, own, was);
   const entries = entriesOf(worldId);
   checkNameFree(entries, draft.name, id);
   together(() => {
@@ -334,6 +350,53 @@ export function deleteEntry(user: UserRow, worldId: string, id: string) {
   });
 }
 
+/* ---------- the person's own categories ---------- */
+
+function readCategory(input: Input, own: Category[], id: string): Category {
+  const label = pageName(input.label).slice(0, LIMITS.category).trim();
+  const plural = pageName(input.plural).slice(0, LIMITS.category).trim() || label;
+  if (!label) throw new HttpError(400, "Give the category a name.");
+  // The AI and the filters know categories by name, so each name can mean only one.
+  const others = categoriesOf(own.filter((c) => c.id !== id));
+  const twin = others.find((t) => [label, plural].some((n) => nameKey(n) === nameKey(t.label) || nameKey(n) === nameKey(t.plural) || nameKey(n) === t.id));
+  if (twin) throw new HttpError(409, `There's already a category called ${twin.plural}. Pick another name.`, "name-taken");
+  return { id, label, plural, icon: ICON_IDS.find((i) => i === input.icon) ?? ICON_IDS[0] };
+}
+
+function writeCategories(worldId: string, categories: Category[]) {
+  db().prepare("UPDATE worlds SET categories = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(categories), Date.now(), worldId);
+}
+
+export function createCategory(user: UserRow, worldId: string, input: Input): Category {
+  const own = categoriesIn(worldRow(user, worldId));
+  if (own.length >= LIMITS.categories) throw new HttpError(409, `A world can have up to ${LIMITS.categories} categories of its own.`);
+  const category = readCategory(input, own, newId("cat"));
+  writeCategories(worldId, [...own, category]);
+  return category;
+}
+
+export function editCategory(user: UserRow, worldId: string, id: string, input: Input): Category {
+  const own = categoriesIn(worldRow(user, worldId));
+  if (!own.some((c) => c.id === id)) throw new HttpError(404, "That category doesn't exist, or it was deleted.");
+  const category = readCategory(input, own, id);
+  writeCategories(worldId, own.map((c) => (c.id === id ? category : c)));
+  return category;
+}
+
+/** Deletes a category. Its pages aren't deleted: they move to the category in `moveTo`. */
+export function deleteCategory(user: UserRow, worldId: string, id: string, input: Input) {
+  const own = categoriesIn(worldRow(user, worldId));
+  if (!own.some((c) => c.id === id)) throw new HttpError(404, "That category doesn't exist, or it was deleted.");
+  const left = own.filter((c) => c.id !== id);
+  const pages = entriesOf(worldId).filter((e) => e.type === id);
+  const moveTo = readType(input.moveTo, left);
+  if (pages.length > 0 && !moveTo) throw new HttpError(400, "Choose a category for its pages to move to.");
+  together(() => {
+    for (const page of pages) writeEntry(page.id, { ...page, type: moveTo! }, page.updatedAt);
+    writeCategories(worldId, left);
+  });
+}
+
 /* ---------- the map and the eras ---------- */
 
 export function saveMap(user: UserRow, worldId: string, input: Input) {
@@ -357,11 +420,31 @@ export function saveEras(user: UserRow, worldId: string, input: Input) {
 /** Most characters of a world sent with one request (about 6k tokens). */
 export const CANON_CHARS = 24_000;
 
+/** What else the AI is told beside the world itself. */
+export interface MoreCanon {
+  stories?: string[];
+  words?: string[];
+}
+
+/** The person's stories in outline, latest first, and the words from their dictionary that come up in `text`. */
+export function moreCanon(user: UserRow, worldId: string, text: string): MoreCanon {
+  const stories = db().prepare("SELECT title, board FROM world_stories WHERE world_id = ? ORDER BY updated_at DESC").all(worldId) as Array<{ title: string; board: string }>;
+  const words = db().prepare("SELECT word, meaning FROM world_words WHERE user_id = ? ORDER BY word_key").all(user.id) as Array<{ word: string; meaning: string }>;
+  const said = text.toLowerCase().replaceAll("’", "'").replace(/\s+/g, " ");
+  return {
+    stories: stories.flatMap((s) => [
+      `${s.title}:`,
+      ...(JSON.parse(s.board) as Chapter[]).map((c, i) => `- ${chapterName(c, i)}: ${c.scenes.map((x) => [x.title, x.note.slice(0, 120)].filter(Boolean).join(", ")).filter(Boolean).join("; ") || "nothing planned yet"}`),
+    ]),
+    words: words.filter((w) => mentions(said, w.word)).map((w) => `- ${w.word}${w.meaning ? `: ${w.meaning}` : ""}`),
+  };
+}
+
 /** One page in full, as the AI reads it. */
-function pageText(e: WorldEntry) {
+function pageText(e: WorldEntry, own: Category[]) {
   const when = e.type === "event" ? whenOf(e) : "";
   return [
-    `## ${e.name} (${typeOf(e.type).label}${when ? `, ${when}` : ""})`,
+    `## ${e.name} (${typeOf(e.type, own).label}${when ? `, ${when}` : ""})`,
     e.summary,
     e.facts.map((f) => `${f.label}: ${f.value}`).join("; "),
     e.links.map((l) => `${l.label || "related to"}: ${l.to}`).join("; "),
@@ -379,11 +462,12 @@ function mentions(text: string, name: string) {
 
 /**
  * The world as text for the AI, within CANON_CHARS. Every page is listed by
- * name; then the eras, rules, dated events and map; then pages in full, the
+ * name; then the eras, dated events, map, stories and dictionary; then pages in full, the
  * ones the conversation names first, then those linked to them, then the
  * latest edits. Anything left out is said to be left out.
  */
-export function canonFor(world: World, recentText: string, cap = CANON_CHARS): { text: string; readInFull: number } {
+export function canonFor(world: World, recentText: string, more: MoreCanon = {}): { text: string; readInFull: number } {
+  const cap = CANON_CHARS;
   const parts: string[] = [];
   let room = cap;
   const push = (text: string) => {
@@ -407,7 +491,7 @@ export function canonFor(world: World, recentText: string, cap = CANON_CHARS): {
   const { entries } = world;
   push(`THE WORLD: ${world.name}${world.genre ? ` (${world.genre})` : ""}${world.premise ? `\n${world.premise}` : ""}`);
   // Summaries are dropped before names are: the AI should at least know every page exists.
-  const index = (summaryChars: number) => entries.map((e) => `- ${e.name} (${typeOf(e.type).label})${summaryChars && e.summary ? `: ${e.summary.slice(0, summaryChars)}` : ""}`);
+  const index = (summaryChars: number) => entries.map((e) => `- ${e.name} (${typeOf(e.type, world.categories).label})${summaryChars && e.summary ? `: ${e.summary.slice(0, summaryChars)}` : ""}`);
   const share = cap * 0.38;
   const lines = [LIMITS.summary, 90, 0].map(index).find((l) => l.join("\n").length < share - 60) ?? index(0);
   section(`EVERY PAGE (${entries.length})`, lines, share);
@@ -416,6 +500,9 @@ export function canonFor(world: World, recentText: string, cap = CANON_CHARS): {
   section("DATED EVENTS, IN ORDER", dated.map((e) => `- ${whenOf({ ...e, dateLabel: "" })}${e.dateLabel ? ` (${e.dateLabel})` : ""}: ${e.name}`), 2500);
   const names = new Map(entries.map((e) => [e.id, e.name]));
   section("THE MAP", mapFacts(world.map, (s) => names.get(s.entryId) ?? s.name).map((l) => `- ${l}`), 2500);
+
+  section("STORIES SET HERE, AS STORYBOARDED", more.stories ?? [], 3500);
+  section("THE PERSON'S OWN WORDS (spell them this way)", more.words ?? [], 1500);
 
   const said = recentText.toLowerCase().replace(/\s+/g, " ");
   const byName = new Map(entries.map((e) => [nameKey(e.name), e]));
@@ -426,7 +513,7 @@ export function canonFor(world: World, recentText: string, cap = CANON_CHARS): {
   const full: string[] = [];
   let left = room - 60;
   for (const e of order) {
-    const text = pageText(e);
+    const text = pageText(e, world.categories);
     // A long page that doesn't fit is skipped, so shorter ones after it still get in.
     if (text.length + 2 > left) continue;
     full.push(text);
@@ -468,18 +555,18 @@ export function clearChat(user: UserRow, worldId: string) {
   deleteItem(user.id, CHAT, chatId(worldId));
 }
 
-const PROPOSAL_FORMAT = `SUGGESTING PAGES
+const proposalFormat = (own: Category[]) => `SUGGESTING PAGES
 When the person wants something added to the world or changed in it, write your normal reply first, then end with one block exactly like this:
 \`\`\`canon
 {"pages": [{"action": "add", "type": "character", "name": "Maren Vell", "summary": "one line", "body": "a few short paragraphs in Markdown, with [[Page name]] links to other pages", "facts": [{"label": "Born", "value": "Vell"}], "links": [{"to": "Page name", "label": "child of"}]}]}
 \`\`\`
-- type is one of: ${TYPE_IDS.join(", ")}. An event can also have "year" and "yearEnd" (whole numbers) and "dateLabel" (the date in the world's words).
+- type is one of: ${categoriesOf(own).map((t) => t.label.toLowerCase()).join(", ")}. An event can also have "year" and "yearEnd" (whole numbers) and "dateLabel" (the date in the world's words).
 - To change a page, use "action": "change" with that page's exact name, and only the parts that change. "body" replaces the whole text, so include what should stay, and only rewrite a body you can see in full above.
 - At most ${MAX_PROPOSALS} pages. The app shows them as cards and the person decides, so never say something has been added or saved, and don't mention the block.
 - Leave the block out when nothing should be added or changed.`;
 
 /** Takes the ```canon block out of a reply and reads the suggestions in it. */
-export function readProposals(reply: string, entries: WorldEntry[]): { text: string; proposals: Proposal[]; lost: boolean } {
+export function readProposals(reply: string, { entries, categories }: Pick<World, "entries" | "categories">): { text: string; proposals: Proposal[]; lost: boolean } {
   // Smaller models sometimes call the block json, or forget to close it.
   const block = /```(?:canon|json)[ \t]*\n([\s\S]*?)(?:\n[ \t]*```|$)/.exec(reply);
   // Ordinary JSON the person asked for stays in the reply.
@@ -499,7 +586,7 @@ export function readProposals(reply: string, entries: WorldEntry[]): { text: str
     if (!name || taken.has(nameKey(name)) || (input.action === "change" && !existing)) return [];
     let clean: EntryDraft;
     try {
-      clean = readDraft({ ...input, name: existing?.name ?? name }, existing);
+      clean = readDraft({ ...input, name: existing?.name ?? name }, categories, existing);
     } catch {
       return [];
     }
@@ -522,7 +609,7 @@ function proposalNotes(messages: WorldMessage[]) {
   return `YOUR EARLIER SUGGESTIONS\n${all.map((p) => `- ${p.draft.name}: ${WORD[p.status]}`).join("\n")}`;
 }
 
-export async function ask(user: UserRow, worldId: string, input: Input, tier?: TierId): Promise<WorldMessage[]> {
+export async function ask(user: UserRow, worldId: string, input: Input): Promise<WorldMessage[]> {
   const world = getWorld(user, worldId);
   const question = prose(input.text, 6000);
   if (!question) throw new HttpError(400, "Type a message first.");
@@ -530,14 +617,12 @@ export async function ask(user: UserRow, worldId: string, input: Input, tier?: T
   const recent = [...before.slice(-3).map((m) => m.text), question].join("\n");
   const reply = await generate(user, {
     mode: "world",
-    tier,
-    instructions: [canonFor(world, recent).text, proposalNotes(before), PROPOSAL_FORMAT].filter(Boolean).join("\n\n"),
+    instructions: [canonFor(world, recent, moreCanon(user, worldId, recent)).text, proposalNotes(before), proposalFormat(world.categories)].filter(Boolean).join("\n\n"),
     messages: [...before, { role: "user" as const, text: question }],
     maxReplyTokens: REPLY_TOKENS,
   });
   // The world may have changed while the AI was writing, so read it (and the conversation) again.
-  const { entries } = getWorld(user, worldId);
-  const { text, proposals, lost } = readProposals(reply, entries);
+  const { text, proposals, lost } = readProposals(reply, getWorld(user, worldId));
   const messages: WorldMessage[] = [
     ...readChat(user, worldId),
     { id: newId("m"), role: "user", text: question },
@@ -580,14 +665,13 @@ export function answerProposal(user: UserRow, worldId: string, proposalId: strin
 /* ---------- checking for contradictions ---------- */
 
 /** Asks the AI for contradictions: between one page and the rest of the world, or anywhere in it. */
-export async function checkCanon(user: UserRow, worldId: string, input: Input, tier?: TierId): Promise<CanonCheck> {
+export async function checkCanon(user: UserRow, worldId: string, input: Input): Promise<CanonCheck> {
   const world = getWorld(user, worldId);
   if (world.entries.length < 2) throw new HttpError(400, "Add at least two pages first, so there's something to compare.");
   const entry = typeof input.entryId === "string" && input.entryId ? entryOf(worldId, input.entryId) : null;
   const canon = canonFor(world, entry?.name ?? "");
   const reply = await generate(user, {
     mode: "world",
-    tier,
     instructions:
       `${canon.text}\n\nOUTPUT FORMAT\nLook for real contradictions: dates that can't both be true, someone in two places or alive after they died, a rule the story breaks, a family or allegiance that doesn't fit, a place the map puts somewhere else. ` +
       "Not gaps, style or things that are merely unexplained. Don't guess about pages you can only see by summary. " +
@@ -609,6 +693,5 @@ export async function checkCanon(user: UserRow, worldId: string, input: Input, t
 
 /** Removes everything Worldbuilder keeps for someone, when their account is deleted. (Conversations are `items`, removed with the rest.) */
 export function deleteWorldsOf(userId: string) {
-  db().prepare("DELETE FROM world_entries WHERE user_id = ?").run(userId);
-  db().prepare("DELETE FROM worlds WHERE user_id = ?").run(userId);
+  for (const table of ["world_entries", "world_texts", "world_stories", "world_words", "worlds"]) db().prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
 }

@@ -110,6 +110,7 @@ import {
 import { QUESTION_TYPES_LINE, wordProblemRules } from "./question-rules";
 import * as games from "./games";
 import * as relax from "./relax";
+import * as stories from "./stories";
 import * as worlds from "./worlds";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
@@ -2303,18 +2304,6 @@ const putBilling: Handler = async ({ request }) => {
   return settings;
 };
 
-/* ---------- Worldbuilder (see ./worlds.ts) ---------- */
-
-const worldTier = (input: Record<string, unknown>) => (input.tier === undefined ? undefined : oneOf(input.tier, TIER_IDS, "Pick an AI mode."));
-const askWorld: Handler = async ({ user, params, request }) => {
-  const input = await body(request);
-  return worlds.ask(user, params.id, input, worldTier(input));
-};
-const checkWorld: Handler = async ({ user, params, request }) => {
-  const input = await body(request);
-  return worlds.checkCanon(user, params.id, input, worldTier(input));
-};
-
 /* ---------- the table ---------- */
 
 const ROUTES: Array<[method: string, pattern: string, access: Access, handler: Handler]> = [
@@ -2393,8 +2382,24 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["PUT", "/worlds/:id/eras", "student", async ({ user, params, request }) => worlds.saveEras(user, params.id, await body(request))],
   ["GET", "/worlds/:id/chat", "student", ({ user, params }) => worlds.getChat(user, params.id)],
   ["DELETE", "/worlds/:id/chat", "student", ({ user, params }) => worlds.clearChat(user, params.id)],
-  ["POST", "/worlds/:id/ask", "student", askWorld],
-  ["POST", "/worlds/:id/check", "student", checkWorld],
+  ["POST", "/worlds/:id/ask", "student", async ({ user, params, request }) => worlds.ask(user, params.id, await body(request))],
+  ["POST", "/worlds/:id/check", "student", async ({ user, params, request }) => worlds.checkCanon(user, params.id, await body(request))],
+  ["POST", "/worlds/:id/categories", "student", async ({ user, params, request }) => worlds.createCategory(user, params.id, await body(request))],
+  ["PUT", "/worlds/:id/categories/:category", "student", async ({ user, params, request }) => worlds.editCategory(user, params.id, params.category, await body(request))],
+  ["DELETE", "/worlds/:id/categories/:category", "student", async ({ user, params, request }) => worlds.deleteCategory(user, params.id, params.category, await body(request))],
+  ["GET", "/worlds/:id/stories", "student", ({ user, params }) => stories.listStories(user, params.id)],
+  ["POST", "/worlds/:id/stories", "student", async ({ user, params, request }) => stories.createStory(user, params.id, await body(request))],
+  ["GET", "/worlds/:id/stories/:story", "student", ({ user, params }) => stories.getStory(user, params.id, params.story)],
+  ["PATCH", "/worlds/:id/stories/:story", "student", async ({ user, params, request }) => stories.renameStory(user, params.id, params.story, await body(request))],
+  ["DELETE", "/worlds/:id/stories/:story", "student", ({ user, params }) => stories.deleteStory(user, params.id, params.story)],
+  ["PUT", "/worlds/:id/stories/:story/board", "student", async ({ user, params, request }) => stories.saveBoard(user, params.id, params.story, await body(request))],
+  ["GET", "/worlds/:id/stories/:story/chapters/:chapter", "student", ({ user, params }) => stories.getText(user, params.id, params.story, params.chapter)],
+  ["PUT", "/worlds/:id/stories/:story/chapters/:chapter", "student", async ({ user, params, request }) => stories.saveText(user, params.id, params.story, params.chapter, await body(request))],
+  ["POST", "/worlds/:id/stories/:story/chapters/:chapter/help", "student", async ({ user, params, request }) => stories.helpWrite(user, params.id, params.story, params.chapter, await body(request))],
+  ["GET", "/dictionary", "student", ({ user }) => stories.listWords(user)],
+  ["POST", "/dictionary", "student", async ({ user, request }) => stories.addWord(user, await body(request))],
+  ["PUT", "/dictionary/:word", "student", async ({ user, params, request }) => stories.editWord(user, params.word, await body(request))],
+  ["DELETE", "/dictionary/:word", "student", ({ user, params }) => stories.deleteWord(user, params.word)],
   ["POST", "/worlds/:id/proposals/:proposal", "student", async ({ user, params, request }) => worlds.answerProposal(user, params.id, params.proposal, await body(request))],
 
   ["GET", "/family", "parent", getFamily],
@@ -2497,6 +2502,7 @@ const HEAVY: Record<string, RateBucket> = {
   "POST /chat": "ai",
   "POST /worlds/:id/ask": "ai",
   "POST /worlds/:id/check": "ai",
+  "POST /worlds/:id/stories/:story/chapters/:chapter/help": "ai",
   "POST /study-sets": "ai",
   "POST /worksheets": "ai",
   "POST /tutoring": "ai",

@@ -1,10 +1,8 @@
-import { CalendarDays, Flag, Gem, MapPin, Scale, User, UsersRound, type LucideProps } from "lucide-react";
-import type { EntryType } from "@/lib/worlds";
+import type { ComponentProps } from "react";
+import type { Category, EntryType } from "@/lib/worlds";
+import { WorldIcon } from "./icons";
 
-const ICONS = { place: MapPin, people: UsersRound, character: User, faction: Flag, event: CalendarDays, item: Gem, rule: Scale };
-
-/** The icon for a kind of wiki page. */
-export function TypeIcon({ type, ...props }: { type: EntryType } & LucideProps) {
-  const Icon = ICONS[type];
-  return <Icon aria-hidden="true" {...props} />;
+/** The icon for a wiki page's category; `own` is the world's own categories. */
+export function TypeIcon({ type, own, ...props }: { type: EntryType; own: readonly Category[] } & Omit<ComponentProps<typeof WorldIcon>, "name" | "type">) {
+  return <WorldIcon name={own.find((c) => c.id === type)?.icon ?? type} {...props} />;
 }

@@ -227,7 +227,7 @@ function recentMessages(messages: GenerateInput["messages"]): WireMessage[] {
 
 export interface GenerateInput {
   mode: Mode;
-  /** Leave out to use the default tier (or the best one the plan allows). */
+  /** Leave out to use the default tier (or the best one the plan allows). Worldbuilder is always on Standard. */
   tier?: TierId;
   effort?: Effort;
   subject?: string;
@@ -321,8 +321,12 @@ export function checkProduct(user: UserRow, mode: Mode) {
   throw new HttpError(403, `Your plan doesn't include ${productName(product)}. Choose a plan that covers ${where} on the Plans page.`, "no-product");
 }
 
-/** The tier that marks practice answers: Standard, or the student's own if Standard is off or has no model. */
-function markingTier(user: UserRow): Tier {
+/**
+ * The tier for work that's always on Standard, whatever the plan includes:
+ * marking practice answers, and Lightspeed in Worldbuilder. The person's own
+ * tier if Standard is off or has no model.
+ */
+function standardTier(user: UserRow): Tier {
   const standard = getSetting<TierSettings>("tiers").tiers.find((t) => t.id === "standard");
   return standard?.enabled && standard.modelId.trim() ? standard : pickTier(user);
 }
@@ -330,7 +334,7 @@ function markingTier(user: UserRow): Tier {
 async function answer(user: UserRow, input: GenerateInput): Promise<string> {
   checkAccess(user);
   checkProduct(user, input.mode);
-  const tier = input.marking ? markingTier(user) : pickTier(user, input.tier);
+  const tier = input.marking || input.mode === "world" ? standardTier(user) : pickTier(user, input.tier);
   if (!tier.modelId.trim()) throw new HttpError(503, `${tier.name} isn't set up yet. Ask your admin to choose its model.`);
 
   // Admins aren't held to a plan's 5-hour, daily or weekly limits (reading uploads, generating, testing).

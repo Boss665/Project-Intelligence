@@ -58,7 +58,7 @@ export const onMap = ([x, y]: Point): Point => [round(clamp(x, MAP_W)), round(cl
 
 /* ---------- geometry ---------- */
 
-function toSegment([px, py]: Point, [ax, ay]: Point, [bx, by]: Point) {
+export function toSegment([px, py]: Point, [ax, ay]: Point, [bx, by]: Point) {
   const dx = bx - ax;
   const dy = by - ay;
   const length = dx * dx + dy * dy;

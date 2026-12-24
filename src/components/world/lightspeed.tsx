@@ -3,17 +3,14 @@
 import { Check, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { BrandMark } from "@/components/brand";
 import { Composer } from "@/components/chat/composer";
-import { useTierOptions } from "@/components/chat/tier-pickers";
 import { Button, ErrorNote, LoadingRows } from "@/components/ui/core";
-import { Picker } from "@/components/ui/overlay";
 import { answerProposal, askWorld, clearWorldChat, getWorldChat, keys } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type { TierId } from "@/lib/types";
 import { EMPTY_DRAFT, typeOf, whenOf, type EntryDraft, type Proposal, type World, type WorldMessage } from "@/lib/worlds";
 import { CanonCheckPanel } from "./canon-check";
 import { EntryForm } from "./entry-form";
+import { LightspeedMark } from "./icons";
 import { TypeIcon } from "./type-icon";
 import { problemOf, useWorld } from "./use-world";
 import { PageLink, WikiText } from "./wiki";
@@ -21,18 +18,15 @@ import { PageLink, WikiText } from "./wiki";
 /** The question being answered, in the page's cache so it still shows after a look at another tab. */
 const askingKey = (id: string) => ["world/asking", id] as const;
 
-/** Chat with an AI that reads the whole world. What it suggests becomes canon only when the person adds it. */
-export function Ask({ world, say }: { world: World; say: string }) {
+/** Chat with Lightspeed, the AI that reads the whole world. What it suggests becomes canon only when the person adds it. */
+export function Lightspeed({ world, say }: { world: World; say: string }) {
   const { mutate } = useSWRConfig();
   const { data: messages, error } = useSWR(keys.worldChat(world.id), () => getWorldChat(world.id));
   const { data: asking } = useSWR<string | null>(askingKey(world.id), null);
-  const { options, allowedIds, fallback } = useTierOptions();
-  const [picked, setPicked] = useState<TierId | null>(null);
   const [problem, setProblem] = useState("");
   const [unsent, setUnsent] = useState(say);
   /** The latest question, kept at the top so its answer and cards read downwards from there. */
   const lastRef = useRef<HTMLDivElement>(null);
-  const tier = picked && allowedIds.includes(picked) ? picked : fallback;
   const count = (messages?.length ?? 0) + (asking ? 1 : 0);
 
   useEffect(() => {
@@ -40,11 +34,10 @@ export function Ask({ world, say }: { world: World; say: string }) {
   }, [count]);
 
   async function send(text: string) {
-    if (!tier) return;
     setProblem("");
     await mutate(askingKey(world.id), text, { revalidate: false });
     try {
-      await mutate(keys.worldChat(world.id), await askWorld(world.id, text, tier), { revalidate: false });
+      await mutate(keys.worldChat(world.id), await askWorld(world.id, text), { revalidate: false });
       setUnsent("");
     } catch (e) {
       setProblem(problemOf(e));
@@ -81,26 +74,29 @@ export function Ask({ world, say }: { world: World; say: string }) {
       <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col gap-8 px-4 pt-7 pb-8 sm:px-6">
         {empty ? (
           <div className="flex flex-1 flex-col justify-center gap-8">
-            <div className="flex flex-col gap-2">
-              <h1 className="font-display text-[clamp(26px,4vw,36px)] leading-[1.1] font-semibold text-balance">Ask about {world.name}</h1>
-              <p className="max-w-[60ch] text-[16px] text-muted">
-                The AI reads your wiki, timeline and map before it answers. When it suggests a page, you get a card to add, edit or dismiss. Nothing goes into your world until you add it.
-              </p>
+            <div className="flex items-start gap-5 max-sm:flex-col">
+              <LightspeedMark className="size-16" />
+              <div className="flex flex-col gap-2">
+                <h1 className="font-display text-[30px] leading-[1.1] font-semibold text-balance sm:text-[34px]">Hello, I&apos;m Lightspeed</h1>
+                <p className="max-w-[58ch] text-[16px] text-muted">
+                  I read the wiki, timeline, map and stories of {world.name} before I answer. When I suggest a page, you get a card to add, edit or dismiss. Nothing goes into your world until you add it.
+                </p>
+              </div>
             </div>
             <ul className="divide-y divide-line border-y border-line">
               {starters.map((text) => (
                 <li key={text}>
-                  <button type="button" disabled={!tier} onClick={() => send(text)} className="flex min-h-13 w-full items-center px-2 py-2.5 text-left transition-colors duration-150 hover:bg-hover/60 disabled:cursor-not-allowed disabled:opacity-50">
+                  <button type="button" onClick={() => send(text)} className="flex min-h-13 w-full items-center px-2 py-2.5 text-left transition-colors duration-150 hover:bg-hover/60">
                     {text}
                   </button>
                 </li>
               ))}
             </ul>
-            <CanonCheckPanel world={world} tier={tier} />
+            <CanonCheckPanel world={world} />
           </div>
         ) : (
           <>
-            <CanonCheckPanel world={world} tier={tier} />
+            <CanonCheckPanel world={world} />
             <div className="flex flex-col gap-5" aria-live="polite">
               <div className="flex items-center justify-between gap-3">
                 <h1 className="font-display text-lg font-semibold">Conversation</h1>
@@ -110,22 +106,22 @@ export function Ask({ world, say }: { world: World; say: string }) {
                 </Button>
               </div>
               {messages.map((message) => (
-                <div key={message.id} ref={!asking && message.id === lastQuestion ? lastRef : undefined} className="scroll-mt-32 md:scroll-mt-20">
+                <div key={message.id} ref={!asking && message.id === lastQuestion ? lastRef : undefined} className="scroll-mt-32 lg:scroll-mt-20">
                   <Message world={world} message={message} />
                 </div>
               ))}
               {asking && (
                 <>
-                  <div ref={lastRef} className="scroll-mt-32 md:scroll-mt-20">
+                  <div ref={lastRef} className="scroll-mt-32 lg:scroll-mt-20">
                     <Said>{asking}</Said>
                   </div>
                   <div className="flex items-center gap-3">
-                    <BrandMark className="size-7" accent="var(--color-world)" />
+                    <LightspeedMark className="size-8" />
                     <span className="flex items-center gap-1.5 text-muted">
                       <span className="typing-dot size-1.5 rounded-full bg-accent" />
                       <span className="typing-dot size-1.5 rounded-full bg-accent [animation-delay:140ms]" />
                       <span className="typing-dot size-1.5 rounded-full bg-accent [animation-delay:280ms]" />
-                      <span className="sr-only">The AI is writing a reply</span>
+                      <span className="sr-only">Lightspeed is writing a reply</span>
                     </span>
                   </div>
                 </>
@@ -139,12 +135,7 @@ export function Ask({ world, say }: { world: World; say: string }) {
         <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2">
           {problem && <ErrorNote>{problem}</ErrorNote>}
           {/* A new key puts the text in the box: a question brought from another tab, or one that failed to send. */}
-          <Composer key={unsent} initial={unsent} onSend={send} disabled={Boolean(asking) || !tier} placeholder={`Ask about ${world.name}`} allowFiles={false} />
-          {tier && options.length > 1 && (
-            <div className="flex justify-end">
-              <Picker label="Model" value={tier} options={options} onChange={setPicked} placement="up" />
-            </div>
-          )}
+          <Composer key={unsent} initial={unsent} onSend={send} disabled={Boolean(asking)} placeholder={`Ask Lightspeed about ${world.name}`} allowFiles={false} />
         </div>
       </div>
     </div>
@@ -166,13 +157,13 @@ function Message({ world, message }: { world: World; message: WorldMessage }) {
   if (message.role === "user") return <Said>{message.text}</Said>;
   return (
     <div className="flex items-start gap-3">
-      <BrandMark className="mt-0.5 size-7" accent="var(--color-world)" />
+      <LightspeedMark className="mt-0.5 size-8" />
       <div className="flex min-w-0 flex-1 flex-col gap-4">
         <div className="text-[16px] leading-relaxed">
-          <span className="sr-only">AI said: </span>
+          <span className="sr-only">Lightspeed said: </span>
           <WikiText world={world}>{message.text}</WikiText>
         </div>
-        {message.lost && <p className="rounded-xl bg-warn-bg px-4 py-2.5 text-[14.5px] text-warn-ink">The AI tried to suggest pages, but they came back garbled. Ask it to suggest them again.</p>}
+        {message.lost && <p className="rounded-xl bg-warn-bg px-4 py-2.5 text-[14.5px] text-warn-ink">Lightspeed tried to suggest pages, but they came back garbled. Ask it to suggest them again.</p>}
         {message.proposals?.map((p) => <ProposalCard key={p.id} world={world} proposal={p} />)}
       </div>
     </div>
@@ -181,7 +172,7 @@ function Message({ world, message }: { world: World; message: WorldMessage }) {
 
 /* ---------- suggestions ---------- */
 
-const PART_LABEL: Partial<Record<keyof EntryDraft, string>> = { type: "Kind", summary: "In one line", body: "Article", year: "Year", yearEnd: "Ended", dateLabel: "Date", facts: "Facts", links: "Relations" };
+const PART_LABEL: Partial<Record<keyof EntryDraft, string>> = { type: "Category", summary: "In one line", body: "Article", year: "Year", yearEnd: "Ended", dateLabel: "Date", facts: "Facts", links: "Relations" };
 
 function ProposalCard({ world, proposal }: { world: World; proposal: Proposal }) {
   const { mutate } = useSWRConfig();
@@ -224,17 +215,18 @@ function ProposalCard({ world, proposal }: { world: World; proposal: Proposal })
   return (
     <section aria-label={`Suggestion: ${full.name}`} className="surface flex flex-col gap-4 rounded-2xl border border-line-strong/50 p-5">
       <header className="flex items-start gap-3">
-        <TypeIcon type={full.type} size={20} className="mt-0.5 shrink-0 text-world" />
+        <TypeIcon type={full.type} own={world.categories} size={24} className="text-world" />
         <div className="flex min-w-0 flex-col">
           <h2 className="font-display text-lg leading-tight font-semibold break-words">{full.name}</h2>
           <span className="text-[13.5px] text-muted">
-            {action === "add" ? `New ${typeOf(full.type).label.toLowerCase()}` : "Change to a page you have"}
+            {action === "add" ? `New ${typeOf(full.type, world.categories).label.toLowerCase()}` : "Change to a page you have"}
             {action === "add" && whenOf(full) && ` · ${whenOf(full)}`}
           </span>
         </div>
       </header>
       {editing ? (
         <EntryForm
+          world={world}
           initial={full}
           pages={world.entries.filter((e) => e.id !== existing?.id)}
           submit={action === "add" ? "Add to world" : "Save the change"}
@@ -334,5 +326,5 @@ function PartValue({ world, part, draft }: { world: World; part: keyof EntryDraf
       </ul>
     );
   }
-  return <p className="text-[14.5px] break-words">{part === "type" && draft.type ? typeOf(draft.type).label : String(value)}</p>;
+  return <p className="text-[14.5px] break-words">{part === "type" && draft.type ? typeOf(draft.type, world.categories).label : String(value)}</p>;
 }

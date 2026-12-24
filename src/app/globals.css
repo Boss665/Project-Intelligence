@@ -60,6 +60,8 @@
 
   --font-sans: "Inter Variable", system-ui, sans-serif;
   --font-display: "Archivo Variable", "Inter Variable", system-ui, sans-serif;
+  /* Worldbuilder only: articles and stories, where someone reads or writes at length. */
+  --font-prose: "Literata Variable", Georgia, "Times New Roman", serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, Menlo, Consolas, monospace;
 
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);

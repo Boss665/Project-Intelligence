@@ -339,6 +339,7 @@ CREATE TABLE IF NOT EXISTS worlds (
   map_rev INTEGER NOT NULL DEFAULT 0,
   eras TEXT NOT NULL DEFAULT '[]',
   eras_rev INTEGER NOT NULL DEFAULT 0,
+  categories TEXT NOT NULL DEFAULT '[]',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -361,6 +362,44 @@ CREATE TABLE IF NOT EXISTS world_entries (
 );
 CREATE INDEX IF NOT EXISTS world_entries_by_world ON world_entries (world_id, name);
 CREATE INDEX IF NOT EXISTS world_entries_by_user ON world_entries (user_id);
+-- Stories set in a world (see ./stories.ts). The board is the storyboard: chapters, each with its scenes.
+CREATE TABLE IF NOT EXISTS world_stories (
+  id TEXT PRIMARY KEY,
+  world_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  board TEXT NOT NULL DEFAULT '[]',
+  board_rev INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS world_stories_by_world ON world_stories (world_id, updated_at);
+CREATE INDEX IF NOT EXISTS world_stories_by_user ON world_stories (user_id);
+-- What's written in each chapter. gone_at is when its chapter left the board; undo brings it back, and it's removed for good after a while.
+CREATE TABLE IF NOT EXISTS world_texts (
+  story_id TEXT NOT NULL,
+  chapter_id TEXT NOT NULL,
+  world_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  words INTEGER NOT NULL,
+  rev INTEGER NOT NULL,
+  gone_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (story_id, chapter_id)
+);
+CREATE INDEX IF NOT EXISTS world_texts_by_world ON world_texts (world_id);
+CREATE INDEX IF NOT EXISTS world_texts_by_user ON world_texts (user_id);
+-- Someone's personal dictionary, shared by all their worlds.
+CREATE TABLE IF NOT EXISTS world_words (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  word TEXT NOT NULL,
+  word_key TEXT NOT NULL,
+  meaning TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  UNIQUE (user_id, word_key)
+);
 CREATE INDEX IF NOT EXISTS relax_plays_by_user ON relax_plays (user_id, started_at);
 CREATE TABLE IF NOT EXISTS question_uploads (
   id TEXT PRIMARY KEY,
@@ -632,6 +671,11 @@ function upgrade(conn: DatabaseSync) {
     conn.exec(`UPDATE ${table} SET level = 'O Levels' WHERE level IN ('Secondary 3', 'Secondary 4', 'Secondary 5')`);
   }
 
+  // Worldbuilder's first version had no categories of one's own.
+  const worldColumns = conn.prepare("PRAGMA table_info(worlds)").all() as Array<{ name: string }>;
+  if (!worldColumns.some((c) => c.name === "categories")) {
+    conn.exec("ALTER TABLE worlds ADD COLUMN categories TEXT NOT NULL DEFAULT '[]'");
+  }
   // Test papers can cost points to unlock.
   const paperColumns = conn.prepare("PRAGMA table_info(papers)").all() as Array<{ name: string }>;
   if (!paperColumns.some((c) => c.name === "unlock_cost")) {

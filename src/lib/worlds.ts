@@ -4,9 +4,19 @@
  */
 import type { MapShape } from "./world-map";
 
-export type EntryType = "place" | "people" | "character" | "faction" | "event" | "item" | "rule";
+/** One of the categories every world has (ENTRY_TYPES), or the ID of one the person made (World.categories). */
+export type EntryType = string;
 
-/** The kinds of wiki page, in the order they're listed. */
+/** A category someone made for their own world, such as Spells. */
+export interface Category {
+  id: string;
+  label: string;
+  plural: string;
+  /** One of WORLD_ICONS (src/components/world/icons.tsx). */
+  icon: string;
+}
+
+/** The categories every world starts with, in the order they're listed. */
 export const ENTRY_TYPES: ReadonlyArray<{ id: EntryType; label: string; plural: string; hint: string }> = [
   { id: "place", label: "Place", plural: "Places", hint: "A city, region, planet, building or ruin" },
   { id: "people", label: "People", plural: "Peoples", hint: "A culture, species or nation" },
@@ -14,11 +24,20 @@ export const ENTRY_TYPES: ReadonlyArray<{ id: EntryType; label: string; plural: 
   { id: "faction", label: "Faction", plural: "Factions", hint: "A group that wants something" },
   { id: "event", label: "Event", plural: "Events", hint: "Something that happened. Give it a year to place it on the timeline" },
   { id: "item", label: "Item", plural: "Items", hint: "An object that matters" },
-  { id: "rule", label: "Rule", plural: "Rules", hint: "How the world works: magic, physics, law. The AI always reads these in full" },
+  { id: "rule", label: "Rule", plural: "Rules", hint: "How the world works: magic, physics, law. Lightspeed always reads these in full" },
 ];
 
-export const TYPE_IDS = ENTRY_TYPES.map((t) => t.id);
-export const typeOf = (id: EntryType) => ENTRY_TYPES.find((t) => t.id === id) ?? ENTRY_TYPES[0];
+/** The icons to choose from for a category, by name. They're drawn in src/components/world/icons.tsx. */
+export const ICON_IDS = [
+  "book", "scroll", "spell", "potion", "rune", "eye", "crown", "sword",
+  "shield", "tower", "key", "coin", "ship", "wheel", "tree", "leaf",
+  "beast", "fish", "bird", "bone", "flame", "drop", "star", "moon",
+  "planet", "gear", "hourglass", "lantern", "mask", "bell", "bowl", "knot",
+] as const;
+
+/** Every category in a world: the built-in ones, then the person's own. */
+export const categoriesOf = (own: readonly Category[]): ReadonlyArray<{ id: EntryType; label: string; plural: string; hint?: string }> => [...ENTRY_TYPES, ...own];
+export const typeOf = (id: EntryType, own: readonly Category[]) => categoriesOf(own).find((t) => t.id === id) ?? { id, label: "Page", plural: "Pages" };
 
 /** Limits the server enforces; the forms use the same ones. */
 export const WORLD_LIMITS = {
@@ -36,6 +55,8 @@ export const WORLD_LIMITS = {
   label: 60,
   value: 200,
   eras: 30,
+  categories: 30,
+  category: 30,
   /** Years run from minus to plus this. */
   year: 10_000_000_000,
 } as const;
@@ -92,8 +113,14 @@ export interface WorldSummary {
   updatedAt: number;
 }
 
+/** A world in the list, with a light copy of its map to show as a picture. */
+export interface WorldCard extends WorldSummary {
+  map: MapShape[];
+}
+
 export interface World extends WorldSummary {
   entries: WorldEntry[];
+  categories: Category[];
   eras: Era[];
   erasRev: number;
   map: MapShape[];

@@ -1,8 +1,8 @@
 "use client";
 
-import { Maximize2, Minus, MousePointer2, Mountain, Plus, Redo2, Route, SquareDashed, MapPin, Trash2, Undo2, type LucideIcon } from "lucide-react";
+import { Maximize2, Minus, MousePointer2, Mountain, Plus, Route, SquareDashed, MapPin, Trash2, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Button, ButtonLink, ErrorNote } from "@/components/ui/core";
 import { Field, Input } from "@/components/ui/form";
 import { createEntry } from "@/lib/api";
@@ -10,8 +10,9 @@ import { cn } from "@/lib/cn";
 import { nameKey } from "@/lib/wiki";
 import { KIND_LABEL, MAP_H, MAP_LIMITS, MAP_STYLES, MAP_W, MIN_POINTS, coastlines, labelPoint, onMap, simplify, smoothPath, type MapShape, type Point, type ShapeKind } from "@/lib/world-map";
 import { EMPTY_DRAFT, WORLD_LIMITS, type World, type WorldEntry } from "@/lib/worlds";
+import { mapStore, useAutosave } from "./autosave";
 import { LandmarkSign, Mark, MarkLabel, REGION_INK, Waterlines, labelShift } from "./map-marks";
-import { mapStore, type MapState } from "./map-store";
+import { SaveNote, SaveProblem, UndoButtons } from "./save-bar";
 import { ZoomButton } from "./timeline";
 import { problemOf, useWorld, worldHref } from "./use-world";
 
@@ -47,7 +48,8 @@ const newId = () => `s_${crypto.randomUUID().slice(0, 12)}`;
 /** Draws the world: land, regions, routes and landmarks, each of which can be a page's place on the map. */
 export function MapEditor({ world, focus }: { world: World; focus: string | null }) {
   const store = mapStore(world);
-  const { shapes, canUndo, canRedo, status, problem } = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  const state = useAutosave(store);
+  const shapes = state.value;
   const svgRef = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   /** Null until the person moves it: then the whole map is fitted in. */
@@ -133,7 +135,7 @@ export function MapEditor({ world, focus }: { world: World; focus: string | null
 
   /* ---------- saving ---------- */
 
-  useEffect(() => store.adopt(world), [store, world]);
+  useEffect(() => store.adopt({ value: world.map, rev: world.mapRev }), [store, world]);
   useEffect(() => () => void store.save(), [store]);
 
   /* ---------- changing the map ---------- */
@@ -180,7 +182,7 @@ export function MapEditor({ world, focus }: { world: World; focus: string | null
     setDrawing([]);
     if (points.length >= MIN_POINTS.route) add("route", points);
   }
-  /** A route point close to a landmark goes exactly there, so the AI knows the route joins it. */
+  /** A route point close to a landmark goes exactly there, so Lightspeed knows the route joins it. */
   function snapped(point: Point): Point {
     const near = shapes.filter((s) => s.kind === "landmark").find((s) => between(s.points[0], point) * view.k < 16);
     return near ? near.points[0] : point;
@@ -352,25 +354,11 @@ export function MapEditor({ world, focus }: { world: World; focus: string | null
             </button>
           ))}
         </div>
-        <div className="flex gap-1">
-          <HistoryButton label="Undo" icon={Undo2} onClick={() => store.undo()} disabled={!canUndo} />
-          <HistoryButton label="Redo" icon={Redo2} onClick={() => store.redo()} disabled={!canRedo} />
-        </div>
+        <UndoButtons store={store} state={state} />
         <span className="flex-1" />
-        <SaveNote status={status} onRetry={() => void store.save()} />
+        <SaveNote store={store} state={state} />
       </div>
-      {status === "failed" && <Notice>{problem}</Notice>}
-      {status === "stale" && (
-        <Notice>
-          <span className="flex-1">This map was also changed somewhere else, perhaps in another tab. Which one do you want to keep?</span>
-          <Button size="sm" onClick={() => void store.settle("newer")}>
-            Use the other one
-          </Button>
-          <Button size="sm" onClick={() => void store.settle("this")}>
-            Keep this one
-          </Button>
-        </Notice>
-      )}
+      <SaveProblem store={store} state={state} what="map" />
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div className="relative min-h-0 min-w-0 flex-1">
@@ -431,7 +419,7 @@ export function MapEditor({ world, focus }: { world: World; focus: string | null
           {shapes.length === 0 && tool === "select" && (
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 text-center">
               <h2 className="font-display text-2xl font-semibold text-balance">An empty sea</h2>
-              <p className="max-w-[46ch] text-muted">Start with a made-up coastline and change it, or draw your own. The AI knows what you put here: what&apos;s in which region, and what each road joins.</p>
+              <p className="max-w-[46ch] text-muted">Start with a made-up coastline and change it, or draw your own. Lightspeed knows what you put here: what&apos;s in which region, and what each road joins.</p>
               <div className="pointer-events-auto flex flex-wrap justify-center gap-2">
                 <Button variant="primary" onClick={offerCoast}>
                   Start with a coastline
@@ -505,42 +493,6 @@ const GRID = [
   ...Array.from({ length: MAP_W / 100 - 1 }, (_, i) => `M${(i + 1) * 100} 0V${MAP_H}`),
   ...Array.from({ length: MAP_H / 100 - 1 }, (_, i) => `M0 ${(i + 1) * 100}H${MAP_W}`),
 ].join("");
-
-function HistoryButton({ label, icon: Icon, onClick, disabled }: { label: string; icon: LucideIcon; onClick: () => void; disabled: boolean }) {
-  return (
-    <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled} className="flex size-11 items-center justify-center rounded-xl text-ink transition-colors duration-150 enabled:hover:bg-hover disabled:cursor-not-allowed disabled:text-muted/40">
-      <Icon size={17} aria-hidden="true" />
-    </button>
-  );
-}
-
-function SaveNote({ status, onRetry }: { status: MapState["status"]; onRetry: () => void }) {
-  if (status === "failed") {
-    return (
-      <span className="flex items-center gap-2">
-        <span role="status" className="text-[13px] text-danger">
-          Not saved
-        </span>
-        <Button size="sm" onClick={onRetry}>
-          Try again
-        </Button>
-      </span>
-    );
-  }
-  return (
-    <span role="status" className="text-[13px] text-muted">
-      {status === "stale" ? "Not saved" : status === "saved" ? "Saved" : "Saving…"}
-    </span>
-  );
-}
-
-function Notice({ children }: { children: React.ReactNode }) {
-  return (
-    <div role="alert" className="flex flex-wrap items-center gap-2 bg-danger-bg px-5 py-2 text-[14.5px] text-danger-ink">
-      {children}
-    </div>
-  );
-}
 
 /* ---------- beside the map ---------- */
 

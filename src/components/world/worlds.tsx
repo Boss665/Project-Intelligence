@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
@@ -8,7 +8,9 @@ import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, ErrorNote, LoadingRows, Page, PageHeader } from "@/components/ui/core";
 import { Field, Input, Textarea } from "@/components/ui/form";
 import { createWorld, keys, listWorlds } from "@/lib/api";
-import { WORLD_LIMITS, type WorldSummary } from "@/lib/worlds";
+import { cn } from "@/lib/cn";
+import { WORLD_LIMITS, type WorldCard, type WorldSummary } from "@/lib/worlds";
+import { MiniMap } from "./mini-map";
 import { WorldShell } from "./shell";
 import { ago, problemOf, worldHref } from "./use-world";
 
@@ -37,7 +39,7 @@ function Worlds() {
       <Page>
         <PageHeader
           title="Make your first world"
-          description="Name it and say what it's about. You then get a private wiki, a map, a timeline, and an AI that reads all of it before it answers."
+          description="Name it and say what it's about. You then get a private wiki, a map, a timeline, a place to plan and write its stories, and Lightspeed, an AI that reads all of it before it answers."
         />
         <Card>
           <WorldForm submit="Make this world" />
@@ -46,7 +48,7 @@ function Worlds() {
     );
   }
   return (
-    <Page>
+    <Page wide>
       <PageHeader
         title="Your worlds"
         description="Only you can see them."
@@ -64,26 +66,35 @@ function Worlds() {
           <WorldForm submit="Make this world" onCancel={() => setAdding(false)} />
         </Card>
       )}
-      <ul className="flex flex-col gap-2">
-        {worlds.map((world) => (
-          <li key={world.id}>
-            <Link
-              href={worldHref(world.id)}
-              className="surface group flex items-center gap-4 rounded-2xl border border-line px-5 py-4 transition-colors duration-150 hover:border-line-strong/70"
-            >
-              <span className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="truncate font-display text-lg font-semibold">{world.name}</span>
-                {world.premise && <span className="line-clamp-2 max-w-[70ch] text-[14.5px] text-ink/85">{world.premise}</span>}
-                <span className="text-[13px] text-muted">
-                  {[world.genre, `${world.pages} page${world.pages === 1 ? "" : "s"}`, `changed ${ago(world.updatedAt)}`].filter(Boolean).join(" · ")}
-                </span>
-              </span>
-              <ChevronRight size={18} className="shrink-0 text-muted transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden="true" />
-            </Link>
-          </li>
-        ))}
-      </ul>
+      <WorldPlate world={worlds[0]} large />
+      {worlds.length > 1 && (
+        <ul className="grid gap-x-10 gap-y-8 border-t border-line pt-8 sm:grid-cols-2 lg:grid-cols-3">
+          {worlds.slice(1).map((world) => (
+            <li key={world.id}>
+              <WorldPlate world={world} />
+            </li>
+          ))}
+        </ul>
+      )}
     </Page>
+  );
+}
+
+/** One world, with its map as the picture. The one changed last is shown large, first. */
+function WorldPlate({ world, large = false }: { world: WorldCard; large?: boolean }) {
+  return (
+    <Link href={worldHref(world.id)} className={cn("group grid items-center gap-x-9 gap-y-4", large && "md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]")}>
+      <MiniMap shapes={world.map} seed={world.id} className="transition-colors duration-150 group-hover:border-silver-dim" />
+      <span className="flex min-w-0 flex-col gap-2">
+        <span className={cn("font-display font-semibold text-balance break-words underline decoration-transparent decoration-2 underline-offset-[5px] transition-colors duration-150 group-hover:decoration-world", large ? "text-[28px] leading-[1.12] sm:text-[34px]" : "text-[20px] leading-tight")}>
+          {world.name}
+        </span>
+        {world.premise && <span className={cn("max-w-[60ch] font-prose text-ink/85", large ? "line-clamp-4 text-[16.5px] leading-relaxed" : "line-clamp-2 text-[15px] leading-normal")}>{world.premise}</span>}
+        <span className="text-[13.5px] text-muted">
+          {[world.genre, `${world.pages} page${world.pages === 1 ? "" : "s"}`, `changed ${ago(world.updatedAt)}`].filter(Boolean).join(" · ")}
+        </span>
+      </span>
+    </Link>
   );
 }
 
@@ -137,7 +148,7 @@ export function WorldForm({
           <Input value={genre} onChange={(e) => setGenre(e.target.value)} maxLength={WORLD_LIMITS.genre} placeholder="Low fantasy, for a tabletop game" />
         </Field>
       </div>
-      <Field label="Premise (optional)" hint="A few sentences on what makes this world different. The AI reads this first, every time.">
+      <Field label="Premise (optional)" hint="A few sentences on what makes this world different. Lightspeed, the AI here, reads this first, every time.">
         <Textarea
           value={premise}
           onChange={(e) => setPremise(e.target.value)}

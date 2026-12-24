@@ -13,8 +13,8 @@ import { getMe, getPlans, keys, signOut } from "@/lib/api";
 import { CHAT_URL, STUDY_URL, WORLD_NAME } from "@/lib/config";
 import { cn } from "@/lib/cn";
 import { useMyPlan } from "@/lib/use-plan";
-import { mapsUnsaved } from "./map-store";
-import { useUnsavedWarning } from "./use-world";
+import { anythingUnsaved, saveEverything } from "./autosave";
+import { useDismiss, useUnsavedWarning } from "./use-world";
 
 const WORLD_COLOR = "var(--color-world)";
 
@@ -24,7 +24,15 @@ const WORLD_COLOR = "var(--color-world)";
  * window's height, for the map and the timeline, which scroll by themselves.
  */
 export function WorldShell({ name, tabs, fill = false, children }: { name?: ReactNode; tabs?: ReactNode; fill?: boolean; children: ReactNode }) {
-  useUnsavedWarning(mapsUnsaved);
+  useUnsavedWarning(anythingUnsaved);
+  // Leaving for another app or tab is a good moment to save; on a phone it can be the last one.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden") saveEverything();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, []);
   return (
     <div className={cn("flex flex-col", fill ? "h-dvh" : "min-h-dvh")}>
       <header className="glass sticky top-0 z-30 border-b border-line">
@@ -35,7 +43,7 @@ export function WorldShell({ name, tabs, fill = false, children }: { name?: Reac
                 <BrandMark className="size-8" accent={WORLD_COLOR} />
               </Link>
               <div className="min-w-0 flex-1">{name}</div>
-              <div className="hidden md:block">{tabs}</div>
+              <div className="hidden lg:block">{tabs}</div>
             </>
           ) : (
             <Link href="/" className="mr-auto rounded-xl py-1.5 pr-3 pl-1.5">
@@ -44,7 +52,7 @@ export function WorldShell({ name, tabs, fill = false, children }: { name?: Reac
           )}
           <AccountMenu />
         </div>
-        {tabs && <div className="overflow-x-auto border-t border-line px-3 [scrollbar-width:none] md:hidden">{tabs}</div>}
+        {tabs && <div className="overflow-x-auto border-t border-line px-3 [scrollbar-width:none] lg:hidden">{tabs}</div>}
       </header>
       <main className={cn("flex min-w-0 flex-1 flex-col", fill && "min-h-0")}>
         <Gate>{children}</Gate>
@@ -94,21 +102,7 @@ function AccountMenu() {
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  useDismiss(open, wrapRef, () => setOpen(false));
 
   const show = (which: "two-step" | "delete") => {
     setOpen(false);

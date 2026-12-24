@@ -3,24 +3,24 @@
 import { Plus, X } from "lucide-react";
 import { useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button, ErrorNote } from "@/components/ui/core";
-import { Field, Input, Segmented, Textarea } from "@/components/ui/form";
+import { Field, Input, Textarea } from "@/components/ui/form";
 import { cn } from "@/lib/cn";
 import { nameKey } from "@/lib/wiki";
-import { ENTRY_TYPES, WORLD_LIMITS, typeOf, type EntryDraft, type WorldEntry } from "@/lib/worlds";
+import { WORLD_LIMITS, type EntryDraft, type World, type WorldEntry } from "@/lib/worlds";
+import { CategoryPicker } from "./categories";
 import { TypeIcon } from "./type-icon";
 import { problemOf } from "./use-world";
-
-const TYPE_OPTIONS = ENTRY_TYPES.map((t) => ({ value: t.id, label: t.label }));
 
 /** A year typed in a box, or null while it's empty or not a number. */
 export const parseYear = (text: string) => (/^\s*[-−]?\d[\d,\s]*$/.test(text) ? Number(text.replace("−", "-").replace(/[,\s]/g, "")) : null);
 const yearText = (year: number | null) => (year === null ? "" : String(year));
 
 /**
- * Writes or edits one wiki page, and one of the AI's suggestions before it's
+ * Writes or edits one wiki page, and one of Lightspeed's suggestions before it's
  * added. Typing [[ in the text suggests pages to link to.
  */
 export function EntryForm({
+  world,
   initial,
   pages,
   submit,
@@ -28,6 +28,7 @@ export function EntryForm({
   onChange,
   onCancel,
 }: {
+  world: World;
   initial: EntryDraft;
   /** The world's other pages, to link to. */
   pages: WorldEntry[];
@@ -74,14 +75,11 @@ export function EntryForm({
   return (
     <form onSubmit={onSubmit} data-entry-form className="flex flex-col gap-7">
       <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-2">
-          <Segmented label="Kind of page" options={TYPE_OPTIONS} value={draft.type} onChange={(type) => set({ type })} />
-          <span className="text-[13px] text-muted">{typeOf(draft.type).hint}.</span>
-        </div>
+        <CategoryPicker world={world} value={draft.type} onChange={(type) => set({ type })} />
         <Field label="Name">
           <Input value={draft.name} onChange={(e) => set({ name: e.target.value })} maxLength={WORLD_LIMITS.name} required className="font-display text-lg font-semibold" />
         </Field>
-        <Field label="In one line" hint="Shown in lists and search. The AI always knows this much about every page.">
+        <Field label="In one line" hint="Shown in lists and search. Lightspeed always knows this much about every page.">
           <Input value={draft.summary} onChange={(e) => set({ summary: e.target.value })} maxLength={WORLD_LIMITS.summary} />
         </Field>
         {draft.type === "event" && (
@@ -115,7 +113,7 @@ export function EntryForm({
         )}
       </div>
 
-      <ArticleBox value={draft.body} onChange={(body) => set({ body })} pages={pages} />
+      <ArticleBox value={draft.body} onChange={(body) => set({ body })} pages={pages} world={world} />
 
       <fieldset className="flex flex-col gap-2.5">
         <legend className="mb-2.5 font-display text-base font-semibold">Fact box</legend>
@@ -176,7 +174,7 @@ function RemoveRow({ label, onClick }: { label: string; onClick: () => void }) {
 }
 
 /** The article, with page suggestions while a [[link is being typed. */
-function ArticleBox({ value, onChange, pages }: { value: string; onChange: (text: string) => void; pages: WorldEntry[] }) {
+function ArticleBox({ value, onChange, pages, world }: { value: string; onChange: (text: string) => void; pages: WorldEntry[]; world: World }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   /** Where the open [[ starts and what's typed after it, or null when none is open. */
   const [open, setOpen] = useState<{ at: number; typed: string } | null>(null);
@@ -267,7 +265,7 @@ function ArticleBox({ value, onChange, pages }: { value: string; onChange: (text
         onBlur={() => setOpen(null)}
         maxLength={WORLD_LIMITS.body}
         rows={12}
-        className="auto-grow min-h-72 text-[15.5px]"
+        className="auto-grow min-h-72 font-prose text-[16.5px]"
         placeholder={"What everyone in the world knows, and what they don't.\n\n## A heading\n\nType [[ to link to another page."}
       />
       <div className="flex flex-wrap justify-between gap-x-4 text-xs text-muted">
@@ -293,7 +291,7 @@ function ArticleBox({ value, onChange, pages }: { value: string; onChange: (text
                 onClick={() => choose(page.name)}
                 className={cn("flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-sm", i === pick ? "bg-selected" : "hover:bg-hover")}
               >
-                <TypeIcon type={page.type} size={16} className="shrink-0 text-muted" />
+                <TypeIcon type={page.type} own={world.categories} size={18} className="text-world/85" />
                 <span className="font-medium">{page.name}</span>
                 <span className="min-w-0 flex-1 truncate text-muted">{page.summary}</span>
               </li>

@@ -93,16 +93,21 @@ It's in private testing. Only the admin and people on the **Contributor** plan g
 | --- | --- |
 | `/login`, `/forgot`, `/reset`, `/pending` | Sign in. There is no sign-up here |
 | `/` | Your worlds |
-| `/world?id=…` | **Wiki**: pages for places, peoples, characters, factions, events, items and rules, linked with `[[Page name]]` |
+| `/world?id=…` | **Wiki**: pages for places, peoples, characters, factions, events, items and rules, or categories of your own with an icon, linked with `[[Page name]]` |
 | `/world?id=…&tab=map` | **Map**: land, regions, routes and landmarks, each of which can be a page's place on the map |
 | `/world?id=…&tab=timeline` | **Timeline**: eras, and events by year |
-| `/world?id=…&tab=ask` | **Ask**: chat with an AI that reads the world, and check it for contradictions |
+| `/world?id=…&tab=storyboard` | **Storyboard**: a story's chapters and scenes, each with a sketch, a note and the wiki pages in it. Drag scenes into order |
+| `/world?id=…&tab=write` | **Write**: the story chapter by chapter, with a spell checker, a personal dictionary and Lightspeed beside it |
+| `/world?id=…&tab=lightspeed` | **Lightspeed**: chat with the AI that reads the world, and check it for contradictions |
 
 - **Private.** Only the person who made a world can open it. Not even the admin panel shows it.
-- **The AI proposes, the person decides.** Pages the AI suggests arrive as cards. Nothing is added or changed until the person presses the button.
-- **What the AI reads.** About 24,000 characters per question (`canonFor` in `src/server/worlds.ts`): every page's name and one-line summary, the eras, rules, dated events and what the map shows, then full pages, starting with the ones the question names. A contradiction check says how many pages it read in full.
+- **Lightspeed is the AI's name here.** It always runs on the Standard tier, whatever the plan's own tiers are, and counts towards the plan's usage at Standard's rate. There is no model to pick.
+- **Lightspeed proposes, the person decides.** Pages it suggests arrive as cards, and what it writes for a chapter shows beside it. Nothing is added or changed until the person presses the button.
+- **What Lightspeed reads.** About 24,000 characters per question (`canonFor` in `src/server/worlds.ts`): every page's name and one-line summary, the eras, rules, dated events and what the map shows, then full pages, starting with the ones the question names. A contradiction check says how many pages it read in full. For a chapter it also gets the scenes planned for it, the text around where the story is, and the meanings in the person's dictionary (`src/server/stories.ts`).
 - **Prompt.** One block, "Worldbuilder" on System prompts, replaces all of Study's.
-- **Limits.** 20 worlds each, 400 pages and 400 map shapes per world, 6,000 characters per article (`WORLD_LIMITS` in `src/lib/worlds.ts`).
+- **Spelling** is checked in the browser, in British English, by `nspell` in a web worker. The word list is SCOWL's en_GB-ise (`src/components/world/spelling/`, with its licence). It accepts -ise and -ize, every name in the world, and the person's dictionary, which all their worlds share.
+- **Saving.** The map, storyboard and chapters save by themselves a few seconds after a change (`autosave.ts`). If the same thing was changed in another tab, the person picks which to keep.
+- **Limits.** 20 worlds each, 400 pages and 400 map shapes per world, 6,000 characters per article (`WORLD_LIMITS` in `src/lib/worlds.ts`); 20 stories per world, 100 chapters each, 100,000 characters per chapter (`STORY_LIMITS` in `src/lib/stories.ts`).
 
 ## Where things live
 
@@ -136,9 +141,9 @@ src/
   app/chat-app/         The Chat site (chat. subdomain), shown at its own paths by proxy.ts
   components/chat-site/ The Chat site's Plans page
   app/world-app/        Worldbuilder (worldbuilder. subdomain), shown at its own paths by proxy.ts
-  components/world/     Worldbuilder's screens: wiki, map, timeline, Ask and the chart backdrop
-  lib/worlds.ts         Worldbuilder's shapes and limits; wiki.ts has its [[links]], world-map.ts its geometry
-  server/worlds.ts      Worldbuilder on the server: saving, and what the AI is told
+  components/world/     Worldbuilder's screens: wiki, map, timeline, storyboard, Write, Lightspeed, its icons and the chart backdrop
+  lib/worlds.ts         Worldbuilder's shapes and limits; wiki.ts has its [[links]], world-map.ts its geometry, stories.ts its stories
+  server/worlds.ts      Worldbuilder on the server: saving, and what Lightspeed is told; stories.ts has stories and the dictionary
   lib/products.ts       Which product (Study, Chat or Worldbuilder) a request is for, and whether a plan covers it
   app/site/             The main website (products page)
   components/site/      The website's starfield, product art, chat preview and motion
