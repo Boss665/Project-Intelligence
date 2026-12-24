@@ -13,7 +13,6 @@ import { cleanProfile } from "@/lib/profile";
 import { cleanQuestion, normaliseWorksheet } from "@/lib/worksheet";
 import type {
   BillingSettings,
-  Subscription,
   Card,
   ChatList,
   ChatMessage,
@@ -58,13 +57,8 @@ import {
   DEFAULT_BILLING,
   linkCodeFor,
   listPayments,
-  newReference,
-  discounted,
-  type PaymentRow,
-  priceCents,
   settlePayment,
   startTrial,
-  unusedPromo,
 } from "./billing";
 import { usageWindows } from "./limits";
 import {
@@ -120,8 +114,8 @@ import { checkTotp, newTotpSecret, totpUri } from "./totp";
 import { adminLog, adminSignedIn, logAdmin } from "./admin-log";
 import { adminIpAllowed } from "./client-ip";
 import { canonicalEmail, signupFlags } from "./signup-checks";
-import { cardPortal, checkPayment, handleWebhook, openCheckout, setRenewal, stopCharges, stripeReady, type SubscriptionRow } from "./stripe";
-import { sgd } from "@/lib/refunds";
+import { ownSubscription, paymentMethod, renewingSubscription, startPayment, startResetPayment, subscriptionsOf, waitingPayment } from "./payments";
+import { cardPortal, checkPayment, handleWebhook, setRenewal, stopCharges, stripeReady } from "./stripe";
 import { decideRefund, refundOffers, requestRefund } from "./refunds";
 
 interface Ctx {
@@ -2056,91 +2050,6 @@ const linkChild: Handler = async ({ request, user }) => {
   return { ok: true };
 };
 
-/**
- * Starts a payment for a plan: a waiting payment row, then either a Stripe
- * Checkout page to send the payer to ("stripe" for one period by PayNow or
- * card, "subscription" to renew by card) or the PayNow transfer details
- * ("paynow"). One waiting payment per account: a new one replaces it.
- */
-async function startPayment(payer: UserRow, child: Pick<UserRow, "id">, plan: Plan, choice: PayChoice, returnTo: string) {
-  const method = choice === "paynow" ? "paynow" : "stripe";
-  if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please try again later.");
-  if (method === "stripe" && !stripeReady()) throw new HttpError(400, "Online payment isn't set up yet. Use the PayNow transfer instead.");
-  if (method === "paynow" && !billing().manualPayNow) throw new HttpError(400, "Please pay online.");
-  if (choice === "subscription" && renewingSubscription(child.id)) {
-    throw new HttpError(400, "This account already renews automatically. Turn off renewal first to switch plans.", "already-subscribed");
-  }
-  // A new choice replaces the waiting one. Paying online leaves a PayNow transfer waiting, as
-  // the parent may already have sent it; the admin confirms or rejects that one as usual.
-  db()
-    .prepare(`UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting' AND kind != 'reset' ${method === "stripe" ? "AND method = 'stripe'" : ""}`)
-    .run(child.id);
-  // A promo code the student entered on their Plans page comes off this payment.
-  const promo = unusedPromo(child.id);
-  const amount = promo ? `${discounted(plan.price, promo.discount_percent)} (${promo.discount_percent}% off with ${promo.code})` : plan.price;
-  const cents = priceCents(plan.price, promo?.discount_percent) ?? 0;
-  const id = newId("pay");
-  const reference = newReference();
-  db()
-    .prepare(
-      "INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, promo_code_id, status, method, amount_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)"
-    )
-    .run(id, payer.id, child.id, plan.id, amount, reference, promo?.id ?? "", method, cents, Date.now());
-  let checkoutUrl: string | null = null;
-  if (method === "stripe") {
-    if (cents === 0) {
-      // Fully covered by a promo code: nothing to pay, so it's confirmed now.
-      settlePayment(db().prepare("SELECT * FROM payments WHERE id = ?").get(id) as unknown as PaymentRow, "Promo code");
-    } else {
-      try {
-        const subscription = choice === "subscription" ? { fullCents: priceCents(plan.price) ?? cents, discountPercent: promo?.discount_percent ?? 0 } : undefined;
-        checkoutUrl = await openCheckout({ id, reference, child_id: child.id }, plan, cents, returnTo, payer.email, subscription);
-      } catch (error) {
-        db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ?").run(id);
-        throw error;
-      }
-    }
-  }
-  return { ...listPayments("p.id = ?", id)[0], checkoutUrl };
-}
-
-type PayChoice = "stripe" | "subscription" | "paynow";
-
-function paymentMethod(value: unknown): PayChoice {
-  return value === "stripe" || value === "subscription" ? value : "paynow";
-}
-
-/** A subscription that will charge again: active (or retrying a card) and not set to end. */
-function renewingSubscription(childId: string) {
-  return db()
-    .prepare("SELECT * FROM subscriptions WHERE child_id = ? AND status IN ('active', 'trialing', 'past_due') AND cancel_at_period_end = 0")
-    .get(childId) as SubscriptionRow | undefined;
-}
-
-/** The payer's subscriptions that haven't ended, for the Family and Plans pages. */
-function subscriptionsOf(payerId: string): Subscription[] {
-  const rows = db()
-    .prepare("SELECT s.*, u.name AS child_name FROM subscriptions s LEFT JOIN users u ON u.id = s.child_id WHERE s.payer_id = ? AND s.status IN ('active', 'trialing', 'past_due', 'unpaid') ORDER BY s.created_at DESC")
-    .all(payerId) as unknown as Array<SubscriptionRow & { child_name: string | null }>;
-  const plans = getSetting<Plan[]>("plans");
-  return rows.map((s) => ({
-    id: s.id,
-    childId: s.child_id,
-    childName: s.child_name ?? "Removed account",
-    planName: plans.find((p) => p.id === s.plan_id)?.name ?? s.plan_id,
-    amount: sgd(s.cents),
-    status: s.status === "past_due" || s.status === "unpaid" ? "card-problem" : "active",
-    renews: !s.cancel_at_period_end,
-    periodEnd: formatDate(s.current_period_end),
-  }));
-}
-
-function ownSubscription(user: UserRow, id: string) {
-  const sub = db().prepare("SELECT * FROM subscriptions WHERE id = ? AND payer_id = ?").get(id, user.id) as SubscriptionRow | undefined;
-  if (!sub) throw new HttpError(404, "Subscription not found.");
-  return sub;
-}
-
 /** Turns a subscription's automatic renewal off (it runs to the end of the paid period) or back on. */
 const putRenewal: Handler = async ({ request, params, user }) => {
   const sub = ownSubscription(user, params.id);
@@ -2166,31 +2075,11 @@ const requestPayment: Handler = async ({ request, user }) => {
   return startPayment(user, child, plan, paymentMethod(input.method), `${appOrigin()}/family`);
 };
 
-/** A parent buys their child a full limit reset, online only, at the price on the admin Payments screen. */
+/** A parent buys their child a full limit reset. */
 const buyChildReset: Handler = async ({ request, user }) => {
   checkPaymentsOpen();
   const child = ownChild(user, text((await body(request)).childId, 60));
-  const price = billing().resetPrice;
-  const cents = priceCents(price) ?? 0;
-  if (!price || cents <= 0) throw new HttpError(400, "Limit resets aren't on sale right now.");
-  if (!stripeReady()) throw new HttpError(400, "Online payment isn't set up yet, so resets can't be bought.");
-  if (!planResettable(planOf(child), "full")) throw new HttpError(400, "Resets don't cover the free trial. Choose a plan instead.");
-  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting' AND kind = 'reset'").run(child.id);
-  const id = newId("pay");
-  const reference = newReference();
-  db()
-    .prepare(
-      "INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, status, method, amount_cents, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, 'waiting', 'stripe', ?, 'reset', ?)"
-    )
-    .run(id, user.id, child.id, child.plan_id, price, reference, cents, Date.now());
-  try {
-    const plan = planOf(child);
-    const checkoutUrl = await openCheckout({ id, reference, child_id: child.id }, plan, cents, `${appOrigin()}/family`, user.email, undefined, `Full limit reset for ${child.name}`);
-    return { ...listPayments("p.id = ?", id)[0], checkoutUrl };
-  } catch (error) {
-    db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ?").run(id);
-    throw error;
-  }
+  return startResetPayment(user, child);
 };
 
 const cancelPayment: Handler = ({ user, params }) => {
@@ -2265,12 +2154,6 @@ const decideAdminRefund: Handler = async ({ request, params, user }) => {
   await decideRefund(user, params.id, action, text(input.note, 300));
   return adminPayments({ request, params, user } as never);
 };
-
-function waitingPayment(id: string) {
-  const row = db().prepare("SELECT * FROM payments WHERE id = ? AND status = 'waiting'").get(id) as PaymentRow | undefined;
-  if (!row) throw new HttpError(404, "That payment isn't waiting any more.");
-  return row;
-}
 
 const confirmPayment: Handler = ({ params, user }) => settlePayment(waitingPayment(params.id), user.name);
 

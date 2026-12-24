@@ -1839,7 +1839,8 @@ test("Recall Rush and Match Up use the student's flashcards", async () => {
   assert.equal(rush.source, "your flashcards");
   const match = (await (await api("POST", "games/match-up/start", { cookie: student })).json()) as { id: string; prompts: Array<{ id: string; prompt: string }>; matches: Array<{ id: string; text: string }> };
   assert.equal(match.prompts.length, 6);
-  assert.equal(match.matches.length, 6);
+  // Numbered in the order they're shown, so an ID gives nothing away.
+  assert.deepEqual(match.matches.map((m) => m.id), ["m0", "m1", "m2", "m3", "m4", "m5"]);
   db().prepare("UPDATE practice_sessions SET started_at = ? WHERE id = ?").run(Date.now() - 30_000, match.id);
   const answers = Object.fromEntries(match.prompts.map((p) => [p.id, match.matches.find((m) => m.text === `Meaning of ${/a (\w+)\?/.exec(p.prompt)![1]}`)!.id]));
   const result = (await (await api("POST", `games/rounds/${match.id}/finish`, { cookie: student, json: { answers } })).json()) as { correct: number; score: number };
@@ -3001,6 +3002,22 @@ test("repeated questions are found in code, the best copy is kept, and only conf
   assert.equal(((await (await find()).json()) as { groups: unknown[] }).groups.length, 0);
   assert.equal((await api("POST", "admin/questions/prune", { cookie: admin, json: { groups: [] } })).status, 400);
   void upload;
+});
+
+test("looking for repeated questions in a big bank lets other requests in", async () => {
+  const { insertQuestions } = await import("./question-bank");
+  const { findDuplicates } = await import("./question-prune");
+  // No numbers in them, so every question is compared with every other one.
+  const word = (n: number) => [...String(n)].map((d) => "abcdefghij"[Number(d)]).join("");
+  const drafts = Array.from({ length: 700 }, (_, i) => ({ topic: "Words", difficulty: 1 as const, type: "short" as const, text: `Use ${word(i + 100)} and ${word(i * 7 + 1000)} in one sentence about ${word(i * 13 + 2000)}`, marks: 1, answer: "any", explanation: "" }));
+  insertQuestions([...drafts, { ...drafts[0] }], { subject: "Prune Big Test", level: "Primary 6", source: "bank", status: "live" });
+  const admin = db().prepare("SELECT * FROM users WHERE role = 'admin'").get() as unknown as Parameters<typeof findDuplicates>[0];
+  let others = 0;
+  const timer = setInterval(() => others++, 0);
+  const scan = await findDuplicates(admin, { subject: "Prune Big Test", level: "Primary 6" });
+  clearInterval(timer);
+  assert.equal(scan.extras, 1);
+  assert.ok(others > 0, "something else ran while it was comparing");
 });
 
 test("the private writer finds reworded copies, and keeping a copy in review approves it in place of the live one removed", async () => {

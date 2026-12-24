@@ -113,8 +113,11 @@ function matchUp(user: UserRow) {
   if (chosen.length < 6) throw new HttpError(400, "Match Up needs six cards with different answers.");
   const answers: Record<string, string> = {};
   const prompts = chosen.map((c, i) => ({ id: `p${i}`, prompt: clip(c.front, 160) }));
-  const matches = shuffle(chosen.map((c, i) => ({ id: `m${i}`, text: clip(c.back, 160) })));
-  chosen.forEach((_, i) => (answers[`p${i}`] = `m${i}`));
+  // Numbered after shuffling, so a card's ID doesn't say which term it belongs to.
+  const matches = shuffle(chosen).map((c, i) => {
+    answers[`p${chosen.indexOf(c)}`] = `m${i}`;
+    return { id: `m${i}`, text: clip(c.back, 160) };
+  });
   return { prompts, answers, matches, source };
 }
 
