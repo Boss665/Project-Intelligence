@@ -29,6 +29,7 @@ const BLOCKS = [
   { value: "teaching", label: "Study · Study help" },
   { value: "chat_shared", label: "Chat site · Rules" },
   { value: "general", label: "Chat site · Everyday chat" },
+  { value: "world", label: "Worldbuilder" },
   { value: "level_primary", label: "Level · Primary" },
   { value: "level_secondary", label: "Level · Secondary" },
   { value: "level_jc", label: "Level · JC" },
@@ -48,6 +49,7 @@ const NOTES: Record<PromptBlock, string> = {
   teaching: "Sent after the shared rules for study help on the Study home screen and in Study, Worksheets and Tutoring.",
   chat_shared: "Sent first on the Chat site, instead of Study's shared rules. Chat members and students both use it.",
   general: "Sent after the Chat site rules, instead of the study help block.",
+  world: "The whole prompt for Worldbuilder. The app then adds its own rules, the person's world and how to suggest pages. Study's rules, levels and tier blocks aren't sent there.",
   level_primary: "Sent after study help in every Study mode when the student is in Primary 1–6.",
   level_secondary: "Sent after study help in every Study mode when the student is in Secondary.",
   level_jc: "Sent after study help in every Study mode when the student is in JC.",
@@ -255,6 +257,7 @@ const TIERS: ReadonlyArray<{ value: TierId; label: string }> = [
 const MODES: ReadonlyArray<{ value: Mode; label: string }> = [
   { value: "chat", label: "Study chat" },
   { value: "general", label: "Chat site" },
+  { value: "world", label: "Worldbuilder" },
   { value: "study", label: "Study" },
   { value: "worksheets", label: "Worksheets" },
   { value: "tutoring", label: "Tutoring" },

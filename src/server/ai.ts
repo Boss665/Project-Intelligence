@@ -175,7 +175,7 @@ function systemPrompt(user: UserRow, tier: TierId, input: GenerateInput) {
   const stageBlock = stageBlockFor(input.mode, level);
   const levelBlock = levelBlockFor(input.mode, level);
   const chatSite = input.mode === "general";
-  const blockList: PromptBlock[] = [chatSite ? "chat_shared" : "shared", chatSite ? "general" : "teaching", ...(levelBlock ? [levelBlock] : []), tier, ...(stageBlock ? [stageBlock] : [])];
+  const blockList: PromptBlock[] = input.mode === "world" ? ["world"] : [chatSite ? "chat_shared" : "shared", chatSite ? "general" : "teaching", ...(levelBlock ? [levelBlock] : []), tier, ...(stageBlock ? [stageBlock] : [])];
   for (const block of blockList) {
     const text = currentPrompt(block);
     if (text.trim()) blocks[block] = text;
@@ -187,7 +187,7 @@ function systemPrompt(user: UserRow, tier: TierId, input: GenerateInput) {
       subject: input.subject,
       level,
       effort: input.effort,
-      syllabusText: input.mode === "general" ? undefined : syllabusText(user.id, input.subject, level),
+      syllabusText: input.mode === "general" || input.mode === "world" ? undefined : syllabusText(user.id, input.subject, level),
       instructions: input.instructions,
       profile: readProfile(user),
     },
@@ -312,10 +312,11 @@ export async function generate(user: UserRow, input: GenerateInput): Promise<str
   }
 }
 
-/** Throws a friendly 403 if the person's plan doesn't cover this mode's product (Study or Chat). */
+/** Throws a friendly 403 if the person's plan doesn't cover this mode's product (Study, Chat or Worldbuilder). */
 export function checkProduct(user: UserRow, mode: Mode) {
   const product = productOfMode(mode);
   if (user.role === "admin" || planIncludes(planOf(user), product)) return;
+  if (product === "world") throw new HttpError(403, "Worldbuilder is in private testing, so your account can't open it yet.", "no-product");
   const where = product === "chat" ? "the Chat site" : "Nightfall Study";
   throw new HttpError(403, `Your plan doesn't include ${productName(product)}. Choose a plan that covers ${where} on the Plans page.`, "no-product");
 }

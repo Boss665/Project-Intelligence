@@ -11,13 +11,13 @@ export type TierId = "lite" | "standard" | "pro";
  * "standard", "plus" and "contributor" (not sold). The admin can add more on Plans & limits.
  */
 export type PlanId = string;
-/** The Nightfall products a plan can cover: Study (app.) and Chat (chat.). */
-export type Product = "study" | "chat";
+/** The Nightfall products: Study (app.), Chat (chat.) and Worldbuilder (worldbuilder.). */
+export type Product = "study" | "chat" | "world";
 /** The usage limits each plan has. "total" never resets (used by the free trial). */
 export type LimitWindow = "fiveHour" | "daily" | "weekly" | "total";
 export type Effort = "quick" | "balanced" | "deep";
-/** chat is study help on the home screen; general is the everyday chat. */
-export type Mode = "chat" | "general" | "study" | "worksheets" | "tutoring";
+/** chat is study help on the home screen; general is the everyday chat; world is Worldbuilder. */
+export type Mode = "chat" | "general" | "world" | "study" | "worksheets" | "tutoring";
 export type HelpLevel = "hints" | "steps" | "walkthrough";
 /**
  * student: signed up on Study, with a school level; a parent pays.
@@ -921,13 +921,15 @@ export interface ProviderDraft extends Provider {
  * shared goes first in Study (chat_shared on the Chat site); teaching (study
  * tools) or general (the Chat site) follows; then, in Study, the level_*
  * block for the student's stage; then the tier block; the
- * primary_* blocks add mode-specific rules for Primary 1–6.
+ * primary_* blocks add mode-specific rules for Primary 1–6. Worldbuilder
+ * gets the world block only.
  */
 export type PromptBlock =
   | "shared"
   | "teaching"
   | "general"
   | "chat_shared"
+  | "world"
   | "level_primary"
   | "level_secondary"
   | "level_jc"

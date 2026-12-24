@@ -208,6 +208,8 @@ export function SignInForm({ recovery = false, site = "study" }: { recovery?: bo
           <button type="button" onClick={switchMode} className={linkClass}>
             Sign in with a password instead
           </button>
+        ) : site === "world" ? (
+          "Worldbuilder is in private testing. Sign in with your Nightfall account."
         ) : (
           <>
             New here?{" "}

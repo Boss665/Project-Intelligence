@@ -11,6 +11,8 @@ const WHAT_GOES = {
   parent: "Your children keep their own accounts but are no longer linked to you, and any payment you haven't finished is cancelled.",
   // Shown on the Chat site, to chat members and students alike: one account covers both sites.
   member: "Your saved chats are deleted and you're signed out. The same account works on Nightfall Study, so it closes there too.",
+  // Shown on Worldbuilder.
+  world: "Your worlds, with every page, map and conversation, are deleted and you're signed out. The same account works on Nightfall Study and Chat, so it closes there too, and everything saved there goes with it.",
 };
 
 /** Deletes the signed-in person's own account (not the admin's), after they type their password. */

@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -12,9 +13,10 @@ const components: Components = {
   p: ({ children }) => <p className="my-2 first:mt-0 last:mb-0">{children}</p>,
   strong: ({ children }) => <strong className="font-semibold text-ink">{children}</strong>,
   em: ({ children }) => <em className="italic">{children}</em>,
-  h1: ({ children }) => <h3 className="mt-4 mb-2 font-display text-lg font-semibold first:mt-0">{children}</h3>,
-  h2: ({ children }) => <h3 className="mt-4 mb-2 font-display text-lg font-semibold first:mt-0">{children}</h3>,
-  h3: ({ children }) => <h4 className="mt-3 mb-1.5 font-display text-base font-semibold first:mt-0">{children}</h4>,
+  // data-heading marks # to ### for the wiki's contents list.
+  h1: ({ children }) => <h3 data-heading className="mt-4 mb-2 font-display text-lg font-semibold first:mt-0">{children}</h3>,
+  h2: ({ children }) => <h3 data-heading className="mt-4 mb-2 font-display text-lg font-semibold first:mt-0">{children}</h3>,
+  h3: ({ children }) => <h4 data-heading className="mt-3 mb-1.5 font-display text-base font-semibold first:mt-0">{children}</h4>,
   h4: ({ children }) => <h4 className="mt-3 mb-1.5 font-semibold first:mt-0">{children}</h4>,
   ul: ({ children }) => <ul className="my-2 flex list-disc flex-col gap-1 pl-5 marker:text-silver-dim">{children}</ul>,
   ol: ({ children }) => <ol className="my-2 flex list-decimal flex-col gap-1 pl-5 marker:text-silver-dim">{children}</ol>,
@@ -44,10 +46,16 @@ const components: Components = {
   td: ({ children }) => <td className="border-b border-line px-2.5 py-1.5 align-top">{children}</td>,
 };
 
-export function Markdown({ children }: { children: string }) {
+/** `link` draws some links itself (the wiki's own pages); return null to leave one as an ordinary link. */
+export function Markdown({ children, link }: { children: string; link?: (href: string, children: ReactNode) => ReactNode }) {
+  const used = useMemo<Components>(() => {
+    const Plain = components.a as (props: { children?: ReactNode; href?: string }) => ReactNode;
+    if (!link) return components;
+    return { ...components, a: ({ children, href }) => link(href ?? "", children) ?? Plain({ children, href }) };
+  }, [link]);
   return (
     <div className="min-w-0 break-words">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={used}>
         {children}
       </ReactMarkdown>
     </div>

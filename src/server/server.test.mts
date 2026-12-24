@@ -3116,3 +3116,297 @@ test("the admin isn't held to the per-minute upload cap or a plan's usage limits
     gateway.close();
   }
 });
+
+/* ---------- Worldbuilder ---------- */
+
+const { canonFor, CANON_CHARS, readProposals } = await import("./worlds");
+const { inside, mapFacts } = await import("../lib/world-map");
+const wiki = await import("../lib/wiki");
+
+type TestEntry = { id: string; name: string; type: string; body: string; summary: string; updatedAt: number; links: Array<{ to: string; label: string }> };
+type TestWorld = Parameters<typeof canonFor>[0];
+
+function addTester() {
+  const id = addStudent();
+  db().prepare("UPDATE users SET plan_id = 'contributor' WHERE id = ?").run(id);
+  return id;
+}
+
+/** A tester with one world, and short ways to call its addresses. */
+async function testWorld() {
+  const userId = addTester();
+  const cookie = cookieFor(userId);
+  const world = (await (await api("POST", "worlds", { cookie, json: { name: "Orrin", genre: "Fantasy", premise: "Tides run backwards." } })).json()) as TestWorld;
+  const call = (method: string, route: string, json?: unknown) => api(method, `worlds/${world.id}${route}`, { cookie, json });
+  const page = async (draft: Record<string, unknown>) => (await (await call("POST", "/entries", draft)).json()) as TestEntry;
+  const read = async () => (await (await call("GET", "")).json()) as TestWorld;
+  return { userId, cookie, id: world.id, call, page, read };
+}
+
+/** A stand-in gateway whose replies the test writes; `seen` is each request's system prompt. */
+async function scriptedGateway(reply: () => string) {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      seen.push((JSON.parse(raw) as { messages: Array<{ content: string }> }).messages[0].content);
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ choices: [{ message: { content: reply() } }], usage: { prompt_tokens: 10, completion_tokens: 5 } }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  setSetting("gateway", { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, keyEnc: encrypt("test-key"), keyLast4: "-key", autoFailover: false });
+  const tiers = getSetting<{ tiers: Array<{ modelId: string }> }>("tiers");
+  tiers.tiers.forEach((t) => (t.modelId = "test-model"));
+  setSetting("tiers", tiers);
+  return { seen, close: () => server.close() };
+}
+
+test("Worldbuilder is for Contributors and the admin only, on every address, and nobody sees another person's world", async () => {
+  const mine = await testWorld();
+  const entry = await mine.page({ type: "place", name: "Vell" });
+  const paid = addStudent();
+  addPaidDays(paid, 30, "plus");
+  const outsider = cookieFor(paid);
+  const other = cookieFor(addTester());
+  const admin = db().prepare("SELECT id FROM users WHERE role = 'admin'").get() as { id: string };
+  assert.equal((await api("GET", "worlds", { cookie: cookieFor(admin.id) })).status, 200);
+
+  const w = `worlds/${mine.id}`;
+  const calls: Array<[string, string, unknown?]> = [
+    ["GET", w],
+    ["PATCH", w, { name: "Taken" }],
+    ["POST", `${w}/entries`, { type: "place", name: "Intruder" }],
+    ["PUT", `${w}/entries/${entry.id}`, { name: "Taken", updatedAt: entry.updatedAt }],
+    ["DELETE", `${w}/entries/${entry.id}`],
+    ["PUT", `${w}/map`, { map: [], rev: 0 }],
+    ["PUT", `${w}/eras`, { eras: [], rev: 0 }],
+    ["GET", `${w}/chat`],
+    ["DELETE", `${w}/chat`],
+    ["POST", `${w}/ask`, { text: "Hi" }],
+    ["POST", `${w}/check`, {}],
+    ["POST", `${w}/proposals/x`, { answer: "add" }],
+    ["DELETE", w],
+  ];
+  for (const [method, route, json] of [["GET", "worlds"], ["POST", "worlds", { name: "New" }], ...calls] as typeof calls) {
+    const res = await api(method, route, { cookie: outsider, json });
+    assert.equal(res.status, 403, `${method} ${route} is refused on a paid plan`);
+    assert.equal(((await res.json()) as { code: string }).code, "no-product");
+  }
+  resetRateLimits();
+  for (const [method, route, json] of calls) {
+    assert.equal((await api(method, route, { cookie: other, json })).status, 404, `${method} ${route} is hidden from another tester`);
+  }
+  const world = await mine.read();
+  assert.equal(world.name, "Orrin");
+  assert.deepEqual(world.entries.map((e) => e.name), ["Vell"]);
+});
+
+test("wiki links: found, renamed everywhere, and names stay unique", async () => {
+  assert.deepEqual(wiki.linkedNames("[[Vell]] and [[vell|the city]] by [[The Glass Coast]]"), ["Vell", "The Glass Coast"]);
+  assert.equal(wiki.toMarkdown("See [[Vell (old)|the *city*]]."), "See [the \\*city\\*](#page:Vell%20%28old%29).");
+  assert.deepEqual(wiki.headings("# One\n```\n# not this\n```\n## [[Vell|Two]]"), [{ level: 1, text: "One" }, { level: 2, text: "Two" }]);
+
+  const { page, call, read } = await testWorld();
+  const vell = await page({ type: "place", name: "Vell", body: "[[Vell]] is old." });
+  await page({ type: "character", name: "Maren", body: "Born in [[vell]], ruler of [[Vell|the city]].", links: [{ to: "Vell", label: "rules" }] });
+  assert.equal((await call("POST", "/entries", { type: "place", name: " VELL " })).status, 409, "the same name in capitals is the same page");
+  assert.equal((await call("POST", "/entries", { type: "place", name: " [[]] " })).status, 400);
+
+  assert.equal((await call("PUT", `/entries/${vell.id}`, { name: "New Vell", updatedAt: vell.updatedAt })).status, 200);
+  const after = (await read()).entries;
+  const maren = after.find((e) => e.name === "Maren")!;
+  assert.equal(maren.body, "Born in [[New Vell]], ruler of [[New Vell|the city]].");
+  assert.deepEqual(maren.links, [{ to: "New Vell", label: "rules" }]);
+  assert.equal(after.find((e) => e.name === "New Vell")!.body, "[[New Vell]] is old.");
+});
+
+test("a stale save is refused, for pages, the map and the eras", async () => {
+  const { page, call, read } = await testWorld();
+  const vell = await page({ type: "place", name: "Vell" });
+  assert.equal((await call("PUT", `/entries/${vell.id}`, { summary: "First", updatedAt: vell.updatedAt })).status, 200);
+  const stale = await call("PUT", `/entries/${vell.id}`, { summary: "Second", updatedAt: vell.updatedAt });
+  assert.equal(stale.status, 409);
+  assert.equal(((await stale.json()) as { code: string }).code, "stale");
+  const mark = { id: "s1", kind: "landmark", points: [[10, 10]], entryId: vell.id, name: "", style: "town" };
+  assert.equal((await call("PUT", "/map", { map: [mark], rev: 0 })).status, 200);
+  assert.equal((await call("PUT", "/map", { map: [], rev: 0 })).status, 409);
+  assert.equal((await call("PUT", "/eras", { eras: [{ name: "First Age", start: 0, end: null }], rev: 0 })).status, 200);
+  assert.equal((await call("PUT", "/eras", { eras: [], rev: 0 })).status, 409);
+  const world = await read();
+  assert.equal(world.entries[0].summary, "First");
+  assert.equal(world.map.length, 1);
+  assert.equal(world.eras[0].name, "First Age");
+});
+
+test("events carry years in order; eras and maps are cleaned", async () => {
+  const { page, call } = await testWorld();
+  assert.equal((await call("POST", "/entries", { type: "event", name: "Backwards", year: 10, yearEnd: 5 })).status, 400);
+  const war = (await page({ type: "event", name: "The Long War", year: -20, yearEnd: 5 })) as TestEntry & { year: number };
+  assert.equal(war.year, -20);
+  const town = (await page({ type: "place", name: "Vell", year: 5 })) as TestEntry & { year: number | null };
+  assert.equal(town.year, null, "only events are dated");
+  assert.equal((await call("PUT", "/eras", { eras: [{ name: "Bad", start: 5, end: 1 }], rev: 0 })).status, 400);
+  const saved = (await (
+    await call("PUT", "/map", {
+      rev: 0,
+      map: [
+        { id: "a", kind: "landmark", points: [[-50, 5000]], entryId: "someone-elses", name: "Edge", style: "nope" },
+        { id: "a", kind: "landmark", points: [[1, 1]] },
+        { id: "b", kind: "region", points: [[1, 1], [2, 2]] },
+        { id: "c", kind: "constructor", points: [[1, 1]] },
+      ],
+    })
+  ).json()) as { map: Array<Record<string, unknown>> };
+  assert.deepEqual(saved.map, [{ id: "a", kind: "landmark", points: [[0, 1000]], entryId: "", name: "Edge", style: "town" }]);
+});
+
+test("the map is told to the AI in words", () => {
+  assert.equal(inside([5, 5], [[0, 0], [10, 0], [10, 10], [0, 10]]), true);
+  assert.equal(inside([15, 5], [[0, 0], [10, 0], [10, 10], [0, 10]]), false);
+  const shape = (kind: string, name: string, points: number[][], style = "") => ({ id: name, kind, name, points, style, entryId: "" });
+  const facts = mapFacts(
+    [
+      shape("region", "Ashfall", [[0, 0], [500, 0], [500, 300], [0, 300]]),
+      shape("landmark", "Vell", [[100, 100]], "capital"),
+      shape("landmark", "Port Orr", [[900, 100]], "port"),
+      shape("landmark", "Far Isle", [[1500, 900]], "ruin"),
+      shape("route", "The North Road", [[910, 110], [90, 90]], "road"),
+    ] as Parameters<typeof mapFacts>[0],
+    (s) => s.name
+  );
+  assert.ok(facts.includes("Vell (capital): northwest of the map, in Ashfall."));
+  assert.ok(facts.includes("Far Isle (ruin): southeast of the map."));
+  assert.ok(facts.includes("The North Road (road): joins Port Orr, then Vell."));
+});
+
+test("a big world stays within the AI's room, with rules and the pages being talked about in full", () => {
+  const entry = (i: number, type: string, name: string, body: string, links: unknown[] = []) => ({
+    id: `e${i}`, type, name, body, links, summary: "s".repeat(200), year: null, yearEnd: null, dateLabel: "", facts: [], createdAt: i, updatedAt: i,
+  });
+  const entries = [
+    entry(0, "rule", "Magic has a price", "RULE-BODY"),
+    entry(1, "character", "Maren", "MAREN-BODY", [{ to: "Vell", label: "rules" }]),
+    entry(2, "place", "Vell", "VELL-BODY"),
+    ...Array.from({ length: 397 }, (_, i) => entry(i + 3, "place", `Hollow number ${i}`, "x".repeat(5900))),
+  ];
+  const world = { id: "w", name: "Orrin", genre: "", premise: "", pages: 400, updatedAt: 0, entries, eras: [], erasRev: 0, map: [], mapRev: 0 } as unknown as TestWorld;
+  const { text, readInFull } = canonFor(world, "Who does MAREN trust?");
+  assert.ok(text.length <= CANON_CHARS, `${text.length} characters`);
+  for (const body of ["RULE-BODY", "MAREN-BODY", "VELL-BODY"]) assert.ok(text.includes(body), body);
+  assert.ok(text.includes("more not shown"), "it says when pages are left out of the list");
+  assert.ok(readInFull >= 3 && readInFull < 20);
+});
+
+test("the AI only suggests: nothing is canon until it's added, once, and a dismissed idea stays out", async () => {
+  const world = await testWorld();
+  const vell = await world.page({ type: "place", name: "Vell", summary: "A port", body: "Old text." });
+  const pages = [
+    { action: "add", type: "character", name: "Maren", summary: "A queen", body: "Rules [[Vell]].", links: [{ to: "Vell", label: "rules" }] },
+    { action: "change", name: "vell", summary: "A drowned port" },
+    { action: "add", type: "item", name: "The Bell" },
+    { action: "change", name: "Nowhere", summary: "?" },
+  ];
+  const gateway = await scriptedGateway(() => `Here are some ideas.\n\n\`\`\`canon\n${JSON.stringify({ pages })}\n\`\`\``);
+  try {
+    const messages = (await (await world.call("POST", "/ask", { text: "Who rules Vell?" })).json()) as Array<{ text: string; proposals?: Array<{ id: string; action: string; draft: Record<string, unknown> }> }>;
+    const reply = messages[1];
+    assert.equal(reply.text, "Here are some ideas.");
+    assert.deepEqual(reply.proposals!.map((p) => p.action), ["add", "change", "add"], "a change to a page that isn't there is dropped");
+    assert.deepEqual(reply.proposals![1].draft, { name: "Vell", summary: "A drowned port" });
+    assert.ok(gateway.seen[0].includes("Old text."), "the AI is sent the page being asked about");
+    assert.ok(!gateway.seen[0].includes("Primary 5") && !gateway.seen[0].includes("PSLE"), "and none of Study's rules");
+    assert.equal((await world.read()).entries.length, 1, "nothing was added yet");
+
+    const [maren, change, bell] = reply.proposals!.map((p) => `/proposals/${p.id}`);
+    assert.equal((await world.call("POST", maren, { answer: "add" })).status, 200);
+    assert.equal((await world.call("POST", maren, { answer: "add" })).status, 409, "only once");
+    // The page is renamed before the change is accepted: the change still lands on it, under its new name.
+    assert.equal((await world.call("PUT", `/entries/${vell.id}`, { name: "New Vell", updatedAt: vell.updatedAt })).status, 200);
+    assert.equal((await world.call("POST", change, { answer: "add" })).status, 200);
+    assert.equal((await world.call("POST", bell, { answer: "dismiss" })).status, 200);
+    assert.equal((await world.call("POST", bell, { answer: "add" })).status, 409);
+    const { entries } = await world.read();
+    assert.deepEqual(entries.map((e) => e.name), ["Maren", "New Vell"]);
+    assert.equal(entries[1].summary, "A drowned port");
+    assert.equal(entries[1].body, "Old text.", "a change keeps what it didn't mention");
+
+    await world.call("POST", "/ask", { text: "More?" });
+    assert.ok(gateway.seen[1].includes("- The Bell: turned down"));
+    const usage = db().prepare("SELECT mode FROM usage WHERE user_id = ?").all(world.userId) as Array<{ mode: string }>;
+    assert.deepEqual(usage.map((u) => u.mode), ["world", "world"]);
+  } finally {
+    gateway.close();
+  }
+});
+
+test("a garbled suggestion block still gives the reply", () => {
+  assert.deepEqual(readProposals("An idea.\n```canon\n{\"pages\": [{\"name\": \"Ma", []), { text: "An idea.", proposals: [], lost: true });
+  const plain = readProposals("Sure:\n```json\n{\"a\": 1}\n```", []);
+  assert.equal(plain.text, "Sure:\n```json\n{\"a\": 1}\n```", "JSON the person asked for stays");
+  assert.equal(plain.lost, false);
+});
+
+test("the contradiction check names real pages and says how much it read", async () => {
+  const world = await testWorld();
+  assert.equal((await world.call("POST", "/check", {})).status, 400, "nothing to compare yet");
+  await world.page({ type: "place", name: "Vell" });
+  await world.page({ type: "character", name: "Maren" });
+  const gateway = await scriptedGateway(() => JSON.stringify({ issues: [{ pages: ["maren", "Vell", "Made up"], problem: "Maren was born before Vell.", fix: "Move her birth." }] }));
+  try {
+    const result = (await (await world.call("POST", "/check", {})).json()) as { issues: Array<{ pages: string[] }>; readInFull: number; total: number };
+    assert.deepEqual(result.issues[0].pages, ["Maren", "Vell"]);
+    assert.deepEqual([result.readInFull, result.total], [2, 2]);
+  } finally {
+    gateway.close();
+  }
+});
+
+test("deleting a page, a world or an account leaves nothing behind", async () => {
+  const world = await testWorld();
+  const vell = await world.page({ type: "place", name: "Vell" });
+  await world.page({ type: "character", name: "Maren", body: "From [[Vell]].", links: [{ to: "Vell", label: "rules" }, { to: "Orr", label: "fears" }] });
+  await world.call("PUT", "/map", { rev: 0, map: [{ id: "s1", kind: "landmark", points: [[10, 10]], entryId: vell.id, name: "", style: "town" }] });
+  assert.equal((await world.call("DELETE", `/entries/${vell.id}`)).status, 200);
+  const after = await world.read();
+  assert.deepEqual(after.entries[0].links, [{ to: "Orr", label: "fears" }]);
+  assert.equal(after.entries[0].body, "From [[Vell]].");
+  assert.deepEqual([after.map[0].entryId, after.map[0].name], ["", "Vell"], "the landmark keeps its label");
+
+  const left = (id: string) =>
+    ["worlds", "world_entries", "items"].map((t) => (db().prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = ?`).get(id) as { n: number }).n);
+  saveItem(world.userId, "world-chat", { id: `wc_${world.id}` });
+  assert.equal((await world.call("DELETE", "")).status, 200);
+  assert.deepEqual(left(world.userId), [0, 0, 0]);
+
+  const second = await testWorld();
+  await second.page({ type: "place", name: "Vell" });
+  db().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword("right-password"), second.userId);
+  assert.equal((await api("POST", "me/delete", { cookie: second.cookie, json: { password: "right-password" } })).status, 200);
+  assert.deepEqual(left(second.userId), [0, 0, 0]);
+});
+
+test("worldbuilder. shows its own pages, and Study and the Chat site are as they were", async () => {
+  const { proxy } = await import("../proxy");
+  const { NextRequest } = await import("next/server");
+  const go = (host: string, path: string, signedIn = true) => {
+    const res = proxy(new NextRequest(`http://${host}${path}`, { headers: { host, ...(signedIn ? { cookie: "sid=x" } : {}) } }));
+    const rewrite = res.headers.get("x-middleware-rewrite");
+    return res.headers.get("location") ?? (rewrite ? `shows ${new URL(rewrite).pathname}${new URL(rewrite).search}` : "as is");
+  };
+  assert.equal(go("worldbuilder.localhost", "/"), "shows /world-app");
+  assert.equal(go("worldbuilder.localhost", "/world?id=w1"), "shows /world-app/world?id=w1");
+  assert.equal(go("worldbuilder.localhost", "/", false), "http://worldbuilder.localhost/login");
+  assert.equal(go("worldbuilder.localhost", "/login", false), "shows /world-app/login");
+  assert.equal(go("worldbuilder.localhost", "/signup"), "http://worldbuilder.localhost/login");
+  assert.equal(go("worldbuilder.localhost", "/world-app/world"), "http://worldbuilder.localhost/");
+  assert.ok(go("worldbuilder.localhost", "/family").startsWith("https://app."));
+  assert.equal(go("chat.localhost", "/"), "shows /chat-app");
+  assert.equal(go("chat.localhost", "/plans"), "shows /chat-app/plans");
+  assert.equal(go("chat.localhost", "/signup", false), "shows /chat-app/signup");
+  assert.equal(go("chat.localhost", "/chat"), "http://chat.localhost/");
+  assert.equal(go("localhost", "/study"), "as is");
+  assert.ok(go("localhost", "/world-app").startsWith("https://worldbuilder."));
+  assert.ok(go("localhost", "/chat").startsWith("https://chat."));
+});

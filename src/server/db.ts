@@ -328,6 +328,39 @@ CREATE TABLE IF NOT EXISTS relax_plays (
   used_ms INTEGER NOT NULL DEFAULT 0,
   score INTEGER
 );
+-- Worldbuilder (see ./worlds.ts). The *_rev numbers go up with each save, so a stale tab can't overwrite a newer one.
+CREATE TABLE IF NOT EXISTS worlds (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  genre TEXT NOT NULL DEFAULT '',
+  premise TEXT NOT NULL DEFAULT '',
+  map TEXT NOT NULL DEFAULT '[]',
+  map_rev INTEGER NOT NULL DEFAULT 0,
+  eras TEXT NOT NULL DEFAULT '[]',
+  eras_rev INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS worlds_by_user ON worlds (user_id, updated_at);
+CREATE TABLE IF NOT EXISTS world_entries (
+  id TEXT PRIMARY KEY,
+  world_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  name TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  year INTEGER,
+  year_end INTEGER,
+  date_label TEXT NOT NULL DEFAULT '',
+  facts TEXT NOT NULL DEFAULT '[]',
+  links TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS world_entries_by_world ON world_entries (world_id, name);
+CREATE INDEX IF NOT EXISTS world_entries_by_user ON world_entries (user_id);
 CREATE INDEX IF NOT EXISTS relax_plays_by_user ON relax_plays (user_id, started_at);
 CREATE TABLE IF NOT EXISTS question_uploads (
   id TEXT PRIMARY KEY,

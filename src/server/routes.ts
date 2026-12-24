@@ -83,7 +83,7 @@ import {
   type UserRow,
 } from "./auth";
 import { decrypt, encrypt, hashPassword, newId, newToken, sha256, verifyPassword } from "./crypto";
-import { appOrigin, chatOrigin, resetEmail, sendMail } from "./mail";
+import { appOrigin, chatOrigin, resetEmail, sendMail, worldOrigin } from "./mail";
 import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, type StoredGateway, type StoredWriter } from "./db";
 import { extractText } from "./extract";
 import * as bank from "./question-bank";
@@ -110,6 +110,7 @@ import {
 import { QUESTION_TYPES_LINE, wordProblemRules } from "./question-rules";
 import * as games from "./games";
 import * as relax from "./relax";
+import * as worlds from "./worlds";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 import { checkTotp, newTotpSecret, totpUri } from "./totp";
@@ -430,8 +431,9 @@ const forgotPassword: Handler = async ({ request }) => {
       .prepare("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
       .run(sha256(token), user.id, Date.now() + RESET_MINUTES * 60_000);
     // The link opens on the site the form was sent from, so it matches the site the person uses.
-    const origin = input.site === "chat" ? chatOrigin() : appOrigin();
-    const mail = resetEmail(user.name, `${origin}/reset?token=${token}`, input.site === "chat");
+    const site = input.site === "chat" || input.site === "world" ? input.site : "study";
+    const origin = { study: appOrigin, chat: chatOrigin, world: worldOrigin }[site]();
+    const mail = resetEmail(user.name, `${origin}/reset?token=${token}`, site);
     // Not awaited: how long this takes mustn't tell anyone whether the address has an account.
     sendMail(user.email, mail.subject, mail.text).catch((e) => console.error("[mail] Couldn't send:", e instanceof Error ? e.message : e));
   }
@@ -1406,6 +1408,7 @@ async function deleteAccount(id: string) {
   for (const table of ["sessions", "items", "syllabus_docs", "promo_redemptions", "practice_sessions", "attempts", "topic_mastery", "point_ledger", "inventory"]) {
     db().prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
   }
+  worlds.deleteWorldsOf(id);
   db().prepare("DELETE FROM users WHERE id = ?").run(id);
   await removeDocFiles(docs.map((d) => d.id));
 }
@@ -1872,17 +1875,17 @@ const getUsage: Handler = ({ url }) => {
     };
   });
 
-  // The Chat site is the "general" mode; every other mode is Study.
+  // The Chat site is the "general" mode and Worldbuilder is "world"; every other mode is Study.
   const productRows = conn
     .prepare(
-      "SELECT CASE mode WHEN 'general' THEN 'chat' ELSE 'study' END AS product, SUM(ok) AS messages, COUNT(DISTINCT CASE WHEN ok = 1 THEN user_id END) AS people, SUM(units) AS units, SUM(cost) AS cost FROM usage WHERE created_at >= ? GROUP BY product"
+      "SELECT CASE mode WHEN 'general' THEN 'chat' WHEN 'world' THEN 'world' ELSE 'study' END AS product, SUM(ok) AS messages, COUNT(DISTINCT CASE WHEN ok = 1 THEN user_id END) AS people, SUM(units) AS units, SUM(cost) AS cost FROM usage WHERE created_at >= ? GROUP BY product"
     )
     .all(since) as Array<{ product: Product; messages: number; people: number; units: number; cost: number }>;
-  const byProduct = (["study", "chat"] as Product[]).map((product): ProductUsageRow => {
+  const byProduct = (["study", "chat", "world"] as Product[]).map((product): ProductUsageRow => {
     const row = productRows.find((r) => r.product === product);
     return {
       product,
-      name: product === "chat" ? "Chat site" : "Study",
+      name: { study: "Study", chat: "Chat site", world: "Worldbuilder" }[product],
       messages: row?.messages ?? 0,
       people: row?.people ?? 0,
       units: Math.round(row?.units ?? 0),
@@ -2300,6 +2303,18 @@ const putBilling: Handler = async ({ request }) => {
   return settings;
 };
 
+/* ---------- Worldbuilder (see ./worlds.ts) ---------- */
+
+const worldTier = (input: Record<string, unknown>) => (input.tier === undefined ? undefined : oneOf(input.tier, TIER_IDS, "Pick an AI mode."));
+const askWorld: Handler = async ({ user, params, request }) => {
+  const input = await body(request);
+  return worlds.ask(user, params.id, input, worldTier(input));
+};
+const checkWorld: Handler = async ({ user, params, request }) => {
+  const input = await body(request);
+  return worlds.checkCanon(user, params.id, input, worldTier(input));
+};
+
 /* ---------- the table ---------- */
 
 const ROUTES: Array<[method: string, pattern: string, access: Access, handler: Handler]> = [
@@ -2365,6 +2380,22 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/relax", "student", getRelax],
   ["POST", "/relax/:id/start", "student", startRelax],
   ["POST", "/relax/plays/:id/beat", "student", beatRelax],
+
+  ["GET", "/worlds", "student", ({ user }) => worlds.listWorlds(user)],
+  ["POST", "/worlds", "student", async ({ user, request }) => worlds.createWorld(user, await body(request))],
+  ["GET", "/worlds/:id", "student", ({ user, params }) => worlds.getWorld(user, params.id)],
+  ["PATCH", "/worlds/:id", "student", async ({ user, params, request }) => worlds.editWorld(user, params.id, await body(request))],
+  ["DELETE", "/worlds/:id", "student", ({ user, params }) => worlds.deleteWorld(user, params.id)],
+  ["POST", "/worlds/:id/entries", "student", async ({ user, params, request }) => worlds.createEntry(user, params.id, await body(request))],
+  ["PUT", "/worlds/:id/entries/:entry", "student", async ({ user, params, request }) => worlds.editEntry(user, params.id, params.entry, await body(request))],
+  ["DELETE", "/worlds/:id/entries/:entry", "student", ({ user, params }) => worlds.deleteEntry(user, params.id, params.entry)],
+  ["PUT", "/worlds/:id/map", "student", async ({ user, params, request }) => worlds.saveMap(user, params.id, await body(request))],
+  ["PUT", "/worlds/:id/eras", "student", async ({ user, params, request }) => worlds.saveEras(user, params.id, await body(request))],
+  ["GET", "/worlds/:id/chat", "student", ({ user, params }) => worlds.getChat(user, params.id)],
+  ["DELETE", "/worlds/:id/chat", "student", ({ user, params }) => worlds.clearChat(user, params.id)],
+  ["POST", "/worlds/:id/ask", "student", askWorld],
+  ["POST", "/worlds/:id/check", "student", checkWorld],
+  ["POST", "/worlds/:id/proposals/:proposal", "student", async ({ user, params, request }) => worlds.answerProposal(user, params.id, params.proposal, await body(request))],
 
   ["GET", "/family", "parent", getFamily],
   ["POST", "/family/children", "parent", addChild],
@@ -2464,6 +2495,8 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
 /** Routes that cost more than a normal request, and the extra limit each one counts against. */
 const HEAVY: Record<string, RateBucket> = {
   "POST /chat": "ai",
+  "POST /worlds/:id/ask": "ai",
+  "POST /worlds/:id/check": "ai",
   "POST /study-sets": "ai",
   "POST /worksheets": "ai",
   "POST /tutoring": "ai",

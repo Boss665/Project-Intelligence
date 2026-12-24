@@ -21,6 +21,13 @@ export const STUDY_URL = `https://app.${MAIN_DOMAIN}`;
 export const CHAT_NAME = "Nightfall Chat";
 export const CHAT_URL = `https://chat.${MAIN_DOMAIN}`;
 
+/**
+ * Worldbuilder: worlds with a wiki, map and timeline, on its own subdomain
+ * (src/app/world-app, see src/proxy.ts). Same accounts as Study.
+ */
+export const WORLD_NAME = "Nightfall Worldbuilder";
+export const WORLD_URL = `https://worldbuilder.${MAIN_DOMAIN}`;
+
 /** The admin panel for every product, on its own subdomain (see src/proxy.ts). */
 export const ADMIN_URL = `https://home.${MAIN_DOMAIN}`;
 

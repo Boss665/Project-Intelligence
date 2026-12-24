@@ -7,7 +7,7 @@
  *                   e.g. "Nightfall Study <no-reply@nightfall-lightspeedai.xyz>"
  * Without them nothing is sent and the app says so in its log.
  */
-import { APP_NAME, CHAT_NAME, MAIN_DOMAIN } from "@/lib/config";
+import { APP_NAME, CHAT_NAME, MAIN_DOMAIN, WORLD_NAME } from "@/lib/config";
 
 /** The app's public address, for links in emails. A fixed setting, never read from the request. */
 export function appOrigin() {
@@ -17,6 +17,11 @@ export function appOrigin() {
 /** The Chat site's public address (CHAT_ORIGIN), for reset links asked for there. */
 export function chatOrigin() {
   return (process.env.CHAT_ORIGIN ?? `https://chat.${MAIN_DOMAIN}`).replace(/\/+$/, "");
+}
+
+/** Worldbuilder's public address (WORLD_ORIGIN), for reset links asked for there. */
+export function worldOrigin() {
+  return (process.env.WORLD_ORIGIN ?? `https://worldbuilder.${MAIN_DOMAIN}`).replace(/\/+$/, "");
 }
 
 export async function sendMail(to: string, subject: string, text: string) {
@@ -56,8 +61,8 @@ function mailName(name: string) {
 }
 
 /** One account works on Study and the Chat site; the email names the site it was asked for on. */
-export function resetEmail(name: string, link: string, chat = false) {
-  const site = chat ? CHAT_NAME : APP_NAME;
+export function resetEmail(name: string, link: string, from: "study" | "chat" | "world" = "study") {
+  const site = { study: APP_NAME, chat: CHAT_NAME, world: WORLD_NAME }[from];
   return {
     subject: `Reset your ${site} password`,
     text:

@@ -1,0 +1,614 @@
+/**
+ * Worldbuilder: worlds, their wiki pages, map, eras and AI conversation.
+ *
+ * Every function takes the signed-in person and only ever reads or writes
+ * their own worlds. The AI never changes a world by itself: what it suggests
+ * is kept beside the conversation until the person adds it (answerProposal).
+ */
+import { cleanName, linkedNames, nameKey, renameLinks } from "@/lib/wiki";
+import { mapFacts, MAP_LIMITS, MAP_STYLES, MIN_POINTS, onMap, type MapShape, type Point, type ShapeKind } from "@/lib/world-map";
+import {
+  EMPTY_DRAFT,
+  TYPE_IDS,
+  WORLD_LIMITS as LIMITS,
+  typeOf,
+  whenOf,
+  formatYear,
+  type CanonCheck,
+  type EntryDraft,
+  type EntryType,
+  type Era,
+  type Proposal,
+  type World,
+  type WorldEntry,
+  type WorldMessage,
+  type WorldSummary,
+} from "@/lib/worlds";
+import type { TierId } from "@/lib/types";
+import { checkProduct, generate, parseJsonReply } from "./ai";
+import { HttpError, type UserRow } from "./auth";
+import { newId } from "./crypto";
+import { db, deleteItem, getItem, saveItem } from "./db";
+
+type Input = Record<string, unknown>;
+
+/* ---------- reading what the browser (or the AI) sends ---------- */
+
+const line = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "");
+const prose = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim().slice(0, max) : "");
+const list = (value: unknown): Input[] => (Array.isArray(value) ? value.filter((v): v is Input => Boolean(v) && typeof v === "object") : []);
+const pageName = (value: unknown) => cleanName(typeof value === "string" ? value : "").slice(0, LIMITS.name).trim();
+
+function year(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) ? Math.max(-LIMITS.year, Math.min(LIMITS.year, n)) : null;
+}
+
+/** A whole page, cleaned; fields left out stay as they were in `was`. */
+function readDraft(input: Input, was: EntryDraft = EMPTY_DRAFT): EntryDraft {
+  const has = (key: string) => input[key] !== undefined;
+  const type = TYPE_IDS.includes(input.type as EntryType) ? (input.type as EntryType) : was.type;
+  const draft: EntryDraft = {
+    type,
+    name: has("name") ? pageName(input.name) : was.name,
+    summary: has("summary") ? line(input.summary, LIMITS.summary) : was.summary,
+    body: has("body") ? prose(input.body, LIMITS.body) : was.body,
+    year: has("year") ? year(input.year) : was.year,
+    yearEnd: has("yearEnd") ? year(input.yearEnd) : was.yearEnd,
+    dateLabel: has("dateLabel") ? line(input.dateLabel, LIMITS.dateLabel) : was.dateLabel,
+    facts: has("facts")
+      ? list(input.facts)
+          .map((f) => ({ label: line(f.label, LIMITS.label), value: line(f.value, LIMITS.value) }))
+          .filter((f) => f.label && f.value)
+          .slice(0, LIMITS.facts)
+      : was.facts,
+    links: has("links")
+      ? list(input.links)
+          .map((l) => ({ to: pageName(l.to), label: line(l.label, LIMITS.label) }))
+          .filter((l) => l.to)
+          .slice(0, LIMITS.relations)
+      : was.links,
+  };
+  if (!draft.name) throw new HttpError(400, "Give the page a name.");
+  // Only events are dated.
+  if (draft.type !== "event") return { ...draft, year: null, yearEnd: null, dateLabel: "" };
+  if (draft.year === null) draft.yearEnd = null;
+  if (draft.year !== null && draft.yearEnd !== null && draft.yearEnd < draft.year) throw new HttpError(400, "The end year must be the same as the start year or later.");
+  return draft;
+}
+
+function readShapes(value: unknown, entryIds: Set<string>): MapShape[] {
+  const raw = list(value);
+  if (raw.length > MAP_LIMITS.shapes) throw new HttpError(400, `A map holds up to ${MAP_LIMITS.shapes} shapes. Delete some first.`);
+  const ids = new Set<string>();
+  return raw.flatMap((s): MapShape[] => {
+    const kind = s.kind as ShapeKind;
+    if (!Object.hasOwn(MAP_STYLES, String(s.kind))) return [];
+    const points = (Array.isArray(s.points) ? s.points : [])
+      .filter((p): p is Point => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+      .slice(0, kind === "landmark" ? 1 : MAP_LIMITS.points)
+      .map((p) => onMap([p[0], p[1]]));
+    const id = line(s.id, 40);
+    if (points.length < MIN_POINTS[kind] || !id || ids.has(id)) return [];
+    ids.add(id);
+    const entryId = typeof s.entryId === "string" && entryIds.has(s.entryId) ? s.entryId : "";
+    return [{ id, kind, points, entryId, name: line(s.name, LIMITS.name), style: MAP_STYLES[kind].find((o) => o.id === s.style)?.id ?? MAP_STYLES[kind][0].id }];
+  });
+}
+
+function readEras(value: unknown): Era[] {
+  const raw = list(value);
+  if (raw.length > LIMITS.eras) throw new HttpError(400, `A world can have up to ${LIMITS.eras} eras.`);
+  return raw
+    .map((e): Era => {
+      const name = line(e.name, LIMITS.name);
+      const start = year(e.start);
+      const end = year(e.end);
+      if (!name) throw new HttpError(400, "Give every era a name.");
+      if (start === null) throw new HttpError(400, `Give ${name} a start year.`);
+      if (end !== null && end < start) throw new HttpError(400, `${name} ends before it starts.`);
+      return { id: line(e.id, 40) || newId("era"), name, start, end };
+    })
+    .sort((a, b) => a.start - b.start);
+}
+
+/* ---------- the tables ---------- */
+
+interface WorldRow {
+  id: string;
+  user_id: string;
+  name: string;
+  genre: string;
+  premise: string;
+  map: string;
+  map_rev: number;
+  eras: string;
+  eras_rev: number;
+  created_at: number;
+  updated_at: number;
+}
+interface EntryRow {
+  id: string;
+  type: EntryType;
+  name: string;
+  summary: string;
+  body: string;
+  year: number | null;
+  year_end: number | null;
+  date_label: string;
+  facts: string;
+  links: string;
+  created_at: number;
+  updated_at: number;
+}
+
+const NOT_FOUND = "That world doesn't exist, or it was deleted.";
+const STALE = "This was changed somewhere else since you opened it, perhaps in another tab. Copy anything you want to keep, then reload the page.";
+
+/** The person's own world, once they're allowed in Worldbuilder at all. */
+function worldRow(user: UserRow, id: string): WorldRow {
+  checkProduct(user, "world");
+  const row = db().prepare("SELECT * FROM worlds WHERE id = ? AND user_id = ?").get(id, user.id) as WorldRow | undefined;
+  if (!row) throw new HttpError(404, NOT_FOUND);
+  return row;
+}
+
+const toEntry = (r: EntryRow): WorldEntry => ({
+  id: r.id,
+  type: r.type,
+  name: r.name,
+  summary: r.summary,
+  body: r.body,
+  year: r.year,
+  yearEnd: r.year_end,
+  dateLabel: r.date_label,
+  facts: JSON.parse(r.facts),
+  links: JSON.parse(r.links),
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+const entriesOf = (worldId: string) =>
+  (db().prepare("SELECT * FROM world_entries WHERE world_id = ? ORDER BY name COLLATE NOCASE").all(worldId) as unknown as EntryRow[]).map(toEntry);
+
+function entryOf(worldId: string, id: string) {
+  const row = db().prepare("SELECT * FROM world_entries WHERE id = ? AND world_id = ?").get(id, worldId) as unknown as EntryRow | undefined;
+  if (!row) throw new HttpError(404, "That page doesn't exist, or it was deleted.");
+  return toEntry(row);
+}
+
+function toWorld(row: WorldRow): World {
+  const entries = entriesOf(row.id);
+  return {
+    id: row.id,
+    name: row.name,
+    genre: row.genre,
+    premise: row.premise,
+    pages: entries.length,
+    updatedAt: row.updated_at,
+    entries,
+    eras: JSON.parse(row.eras),
+    erasRev: row.eras_rev,
+    map: JSON.parse(row.map),
+    mapRev: row.map_rev,
+  };
+}
+
+const touch = (worldId: string) => db().prepare("UPDATE worlds SET updated_at = ? WHERE id = ?").run(Date.now(), worldId);
+
+/** Runs several writes as one: all of them happen, or none. */
+function together<T>(work: () => T): T {
+  db().exec("BEGIN IMMEDIATE");
+  try {
+    const result = work();
+    db().exec("COMMIT");
+    return result;
+  } catch (error) {
+    db().exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Saves a page over an old one. The time always moves on, so two quick saves never look like the same version. */
+function writeEntry(id: string, draft: EntryDraft, was: number) {
+  db()
+    .prepare(
+      "UPDATE world_entries SET type = ?, name = ?, summary = ?, body = ?, year = ?, year_end = ?, date_label = ?, facts = ?, links = ?, updated_at = ? WHERE id = ?"
+    )
+    .run(draft.type, draft.name, draft.summary, draft.body, draft.year, draft.yearEnd, draft.dateLabel, JSON.stringify(draft.facts), JSON.stringify(draft.links), Math.max(Date.now(), was + 1), id);
+}
+
+function checkNameFree(entries: WorldEntry[], name: string, except?: string) {
+  const twin = entries.find((e) => e.id !== except && nameKey(e.name) === nameKey(name));
+  if (twin) throw new HttpError(409, `There's already a page called ${twin.name}. Pick another name.`, "name-taken");
+}
+
+/* ---------- worlds ---------- */
+
+export function listWorlds(user: UserRow): WorldSummary[] {
+  checkProduct(user, "world");
+  const rows = db()
+    .prepare("SELECT w.*, (SELECT COUNT(*) FROM world_entries e WHERE e.world_id = w.id) AS pages FROM worlds w WHERE w.user_id = ? ORDER BY w.updated_at DESC")
+    .all(user.id) as unknown as Array<WorldRow & { pages: number }>;
+  return rows.map((r) => ({ id: r.id, name: r.name, genre: r.genre, premise: r.premise, pages: r.pages, updatedAt: r.updated_at }));
+}
+
+function readWorld(input: Input) {
+  const name = line(input.name, LIMITS.worldName);
+  if (!name) throw new HttpError(400, "Give your world a name.");
+  return { name, genre: line(input.genre, LIMITS.genre), premise: prose(input.premise, LIMITS.premise) };
+}
+
+export function createWorld(user: UserRow, input: Input): World {
+  if (listWorlds(user).length >= LIMITS.worlds) throw new HttpError(409, `You can keep up to ${LIMITS.worlds} worlds. Delete one to make room.`);
+  const { name, genre, premise } = readWorld(input);
+  const id = newId("w");
+  const now = Date.now();
+  db().prepare("INSERT INTO worlds (id, user_id, name, genre, premise, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(id, user.id, name, genre, premise, now, now);
+  return getWorld(user, id);
+}
+
+export const getWorld = (user: UserRow, id: string) => toWorld(worldRow(user, id));
+
+export function editWorld(user: UserRow, id: string, input: Input): World {
+  worldRow(user, id);
+  const { name, genre, premise } = readWorld(input);
+  db().prepare("UPDATE worlds SET name = ?, genre = ?, premise = ?, updated_at = ? WHERE id = ?").run(name, genre, premise, Date.now(), id);
+  return getWorld(user, id);
+}
+
+export function deleteWorld(user: UserRow, id: string) {
+  worldRow(user, id);
+  together(() => {
+    db().prepare("DELETE FROM world_entries WHERE world_id = ?").run(id);
+    db().prepare("DELETE FROM worlds WHERE id = ?").run(id);
+    deleteItem(user.id, CHAT, chatId(id));
+  });
+}
+
+/* ---------- pages ---------- */
+
+export function createEntry(user: UserRow, worldId: string, input: Input): WorldEntry {
+  worldRow(user, worldId);
+  const draft = readDraft(input);
+  const entries = entriesOf(worldId);
+  if (entries.length >= LIMITS.entries) throw new HttpError(409, `A world can have up to ${LIMITS.entries} pages. Delete some to make room.`);
+  checkNameFree(entries, draft.name);
+  const id = newId("we");
+  const now = Date.now();
+  db()
+    .prepare(
+      "INSERT INTO world_entries (id, world_id, user_id, type, name, summary, body, year, year_end, date_label, facts, links, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    .run(id, worldId, user.id, draft.type, draft.name, draft.summary, draft.body, draft.year, draft.yearEnd, draft.dateLabel, JSON.stringify(draft.facts), JSON.stringify(draft.links), now, now);
+  touch(worldId);
+  return entryOf(worldId, id);
+}
+
+/** Saves a page. `updatedAt` is the version it was edited from; a new name is followed by every link to the page. */
+export function editEntry(user: UserRow, worldId: string, id: string, input: Input): WorldEntry {
+  worldRow(user, worldId);
+  const was = entryOf(worldId, id);
+  if (Number(input.updatedAt) !== was.updatedAt) throw new HttpError(409, STALE, "stale");
+  const draft = readDraft(input, was);
+  const entries = entriesOf(worldId);
+  checkNameFree(entries, draft.name, id);
+  together(() => {
+    if (draft.name !== was.name) {
+      // A page can link to itself, so its own text follows the rename too.
+      const follow = (e: EntryDraft) => ({
+        ...e,
+        body: renameLinks(e.body, was.name, draft.name),
+        links: e.links.map((l) => (nameKey(l.to) === nameKey(was.name) ? { ...l, to: draft.name } : l)),
+      });
+      Object.assign(draft, follow(draft));
+      for (const other of entries) {
+        if (other.id === id) continue;
+        const next = follow(other);
+        if (next.body !== other.body || next.links.some((l, i) => l.to !== other.links[i].to)) writeEntry(other.id, next, other.updatedAt);
+      }
+    }
+    writeEntry(id, draft, was.updatedAt);
+    touch(worldId);
+  });
+  return entryOf(worldId, id);
+}
+
+/** Deletes a page and the relations to it. Its map shapes keep its name, and [[links]] to it become links to a missing page. */
+export function deleteEntry(user: UserRow, worldId: string, id: string) {
+  const row = worldRow(user, worldId);
+  const gone = entryOf(worldId, id);
+  together(() => {
+    for (const other of entriesOf(worldId)) {
+      const links = other.links.filter((l) => nameKey(l.to) !== nameKey(gone.name));
+      if (other.id !== id && links.length !== other.links.length) writeEntry(other.id, { ...other, links }, other.updatedAt);
+    }
+    const shapes = JSON.parse(row.map) as MapShape[];
+    if (shapes.some((s) => s.entryId === id)) {
+      const map = shapes.map((s) => (s.entryId === id ? { ...s, entryId: "", name: gone.name } : s));
+      db().prepare("UPDATE worlds SET map = ?, map_rev = map_rev + 1 WHERE id = ?").run(JSON.stringify(map), worldId);
+    }
+    db().prepare("DELETE FROM world_entries WHERE id = ?").run(id);
+    touch(worldId);
+  });
+}
+
+/* ---------- the map and the eras ---------- */
+
+export function saveMap(user: UserRow, worldId: string, input: Input) {
+  const row = worldRow(user, worldId);
+  if (Number(input.rev) !== row.map_rev) throw new HttpError(409, STALE, "stale");
+  const map = readShapes(input.map, new Set(entriesOf(worldId).map((e) => e.id)));
+  db().prepare("UPDATE worlds SET map = ?, map_rev = map_rev + 1, updated_at = ? WHERE id = ?").run(JSON.stringify(map), Date.now(), worldId);
+  return { map, mapRev: row.map_rev + 1 };
+}
+
+export function saveEras(user: UserRow, worldId: string, input: Input) {
+  const row = worldRow(user, worldId);
+  if (Number(input.rev) !== row.eras_rev) throw new HttpError(409, STALE, "stale");
+  const eras = readEras(input.eras);
+  db().prepare("UPDATE worlds SET eras = ?, eras_rev = eras_rev + 1, updated_at = ? WHERE id = ?").run(JSON.stringify(eras), Date.now(), worldId);
+  return { eras, erasRev: row.eras_rev + 1 };
+}
+
+/* ---------- what the AI is told about a world ---------- */
+
+/** Most characters of a world sent with one request (about 6k tokens). */
+export const CANON_CHARS = 24_000;
+
+/** One page in full, as the AI reads it. */
+function pageText(e: WorldEntry) {
+  const when = e.type === "event" ? whenOf(e) : "";
+  return [
+    `## ${e.name} (${typeOf(e.type).label}${when ? `, ${when}` : ""})`,
+    e.summary,
+    e.facts.map((f) => `${f.label}: ${f.value}`).join("; "),
+    e.links.map((l) => `${l.label || "related to"}: ${l.to}`).join("; "),
+    e.body,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Whether a text mentions a name as whole words, whatever the capitals. */
+function mentions(text: string, name: string) {
+  const escaped = nameKey(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u").test(text);
+}
+
+/**
+ * The world as text for the AI, within CANON_CHARS. Every page is listed by
+ * name; then the eras, rules, dated events and map; then pages in full, the
+ * ones the conversation names first, then those linked to them, then the
+ * latest edits. Anything left out is said to be left out.
+ */
+export function canonFor(world: World, recentText: string, cap = CANON_CHARS): { text: string; readInFull: number } {
+  const parts: string[] = [];
+  let room = cap;
+  const push = (text: string) => {
+    parts.push(text);
+    room -= text.length + 2;
+  };
+  /** A titled list that stops at `share` characters and says how much it left out. */
+  const section = (title: string, lines: string[], share: number) => {
+    if (lines.length === 0) return;
+    const kept: string[] = [];
+    let used = title.length + 40;
+    for (const l of lines) {
+      if (used + l.length + 1 > Math.min(share, room)) break;
+      kept.push(l);
+      used += l.length + 1;
+    }
+    if (kept.length < lines.length) kept.push(`(${lines.length - kept.length} more not shown)`);
+    push(`${title}\n${kept.join("\n")}`);
+  };
+
+  const { entries } = world;
+  push(`THE WORLD: ${world.name}${world.genre ? ` (${world.genre})` : ""}${world.premise ? `\n${world.premise}` : ""}`);
+  // Summaries are dropped before names are: the AI should at least know every page exists.
+  const index = (summaryChars: number) => entries.map((e) => `- ${e.name} (${typeOf(e.type).label})${summaryChars && e.summary ? `: ${e.summary.slice(0, summaryChars)}` : ""}`);
+  const share = cap * 0.38;
+  const lines = [LIMITS.summary, 90, 0].map(index).find((l) => l.join("\n").length < share - 60) ?? index(0);
+  section(`EVERY PAGE (${entries.length})`, lines, share);
+  section("ERAS", world.eras.map((e) => `- ${e.name}: ${formatYear(e.start)} to ${e.end === null ? "now" : formatYear(e.end)}`), 1500);
+  const dated = entries.filter((e) => e.type === "event" && e.year !== null).sort((a, b) => a.year! - b.year!);
+  section("DATED EVENTS, IN ORDER", dated.map((e) => `- ${whenOf({ ...e, dateLabel: "" })}${e.dateLabel ? ` (${e.dateLabel})` : ""}: ${e.name}`), 2500);
+  const names = new Map(entries.map((e) => [e.id, e.name]));
+  section("THE MAP", mapFacts(world.map, (s) => names.get(s.entryId) ?? s.name).map((l) => `- ${l}`), 2500);
+
+  const said = recentText.toLowerCase().replace(/\s+/g, " ");
+  const byName = new Map(entries.map((e) => [nameKey(e.name), e]));
+  const named = entries.filter((e) => mentions(said, e.name));
+  const near = named.flatMap((e) => [...e.links.map((l) => l.to), ...linkedNames(e.body)].map((n) => byName.get(nameKey(n))).filter((x) => x !== undefined));
+  const latest = [...entries].sort((a, b) => b.updatedAt - a.updatedAt);
+  const order = new Set([...entries.filter((e) => e.type === "rule"), ...named, ...near, ...latest]);
+  const full: string[] = [];
+  let left = room - 60;
+  for (const e of order) {
+    const text = pageText(e);
+    // A long page that doesn't fit is skipped, so shorter ones after it still get in.
+    if (text.length + 2 > left) continue;
+    full.push(text);
+    left -= text.length + 2;
+  }
+  if (full.length > 0) push(`PAGES IN FULL (${full.length} of ${entries.length})\n${full.join("\n\n")}`);
+  return { text: parts.join("\n\n").slice(0, cap), readInFull: full.length };
+}
+
+/* ---------- asking the AI ---------- */
+
+const CHAT = "world-chat";
+const chatId = (worldId: string) => `wc_${worldId}`;
+/** Most messages kept in a world's conversation (the AI sees fewer: see MAX_HISTORY in ./ai.ts). */
+const MAX_MESSAGES = 60;
+/** Longest reply, on every tier: room for the suggestion cards after the answer. */
+const REPLY_TOKENS = 6000;
+/** Most suggestions taken from one reply. */
+const MAX_PROPOSALS = 8;
+
+interface SavedChat {
+  id: string;
+  messages: WorldMessage[];
+}
+
+const readChat = (user: UserRow, worldId: string) => getItem<SavedChat>(user.id, CHAT, chatId(worldId))?.messages ?? [];
+function writeChat(user: UserRow, worldId: string, messages: WorldMessage[]) {
+  const saved: SavedChat = { id: chatId(worldId), messages: messages.slice(-MAX_MESSAGES) };
+  saveItem(user.id, CHAT, saved);
+}
+
+export function getChat(user: UserRow, worldId: string): WorldMessage[] {
+  worldRow(user, worldId);
+  return readChat(user, worldId);
+}
+
+export function clearChat(user: UserRow, worldId: string) {
+  worldRow(user, worldId);
+  deleteItem(user.id, CHAT, chatId(worldId));
+}
+
+const PROPOSAL_FORMAT = `SUGGESTING PAGES
+When the person wants something added to the world or changed in it, write your normal reply first, then end with one block exactly like this:
+\`\`\`canon
+{"pages": [{"action": "add", "type": "character", "name": "Maren Vell", "summary": "one line", "body": "a few short paragraphs in Markdown, with [[Page name]] links to other pages", "facts": [{"label": "Born", "value": "Vell"}], "links": [{"to": "Page name", "label": "child of"}]}]}
+\`\`\`
+- type is one of: ${TYPE_IDS.join(", ")}. An event can also have "year" and "yearEnd" (whole numbers) and "dateLabel" (the date in the world's words).
+- To change a page, use "action": "change" with that page's exact name, and only the parts that change. "body" replaces the whole text, so include what should stay, and only rewrite a body you can see in full above.
+- At most ${MAX_PROPOSALS} pages. The app shows them as cards and the person decides, so never say something has been added or saved, and don't mention the block.
+- Leave the block out when nothing should be added or changed.`;
+
+/** Takes the ```canon block out of a reply and reads the suggestions in it. */
+export function readProposals(reply: string, entries: WorldEntry[]): { text: string; proposals: Proposal[]; lost: boolean } {
+  // Smaller models sometimes call the block json, or forget to close it.
+  const block = /```(?:canon|json)[ \t]*\n([\s\S]*?)(?:\n[ \t]*```|$)/.exec(reply);
+  // Ordinary JSON the person asked for stays in the reply.
+  if (!block || (block[0].startsWith("```json") && !block[1].includes('"pages"'))) return { text: reply.trim(), proposals: [], lost: false };
+  const text = reply.replace(block[0], "").trim();
+  let raw: Input[];
+  try {
+    raw = list(parseJsonReply<{ pages?: unknown }>(block[1]).pages);
+  } catch {
+    return { text, proposals: [], lost: true };
+  }
+  const byName = new Map(entries.map((e) => [nameKey(e.name), e]));
+  const taken = new Set<string>();
+  const proposals = raw.slice(0, MAX_PROPOSALS).flatMap((input): Proposal[] => {
+    const name = pageName(input.name);
+    const existing = byName.get(nameKey(name));
+    if (!name || taken.has(nameKey(name)) || (input.action === "change" && !existing)) return [];
+    let clean: EntryDraft;
+    try {
+      clean = readDraft({ ...input, name: existing?.name ?? name }, existing);
+    } catch {
+      return [];
+    }
+    taken.add(nameKey(name));
+    const base = { id: newId("wp"), status: "waiting" as const };
+    // "Add" for a page that's already there is really a change to it.
+    if (!existing) return [{ ...base, action: "add", draft: clean }];
+    const changed = (Object.keys(EMPTY_DRAFT) as Array<keyof EntryDraft>).filter((k) => JSON.stringify(clean[k]) !== JSON.stringify(existing[k]));
+    if (changed.length === 0) return [];
+    return [{ ...base, action: "change", entryId: existing.id, draft: { name: existing.name, ...Object.fromEntries(changed.map((k) => [k, clean[k]])) } }];
+  });
+  return { text, proposals, lost: proposals.length === 0 && raw.length > 0 };
+}
+
+/** What became of earlier suggestions, so the AI doesn't repeat them or think they're canon. */
+function proposalNotes(messages: WorldMessage[]) {
+  const all = messages.flatMap((m) => m.proposals ?? []).slice(-20);
+  if (all.length === 0) return "";
+  const WORD = { waiting: "not decided", added: "accepted", dismissed: "turned down" } as const;
+  return `YOUR EARLIER SUGGESTIONS\n${all.map((p) => `- ${p.draft.name}: ${WORD[p.status]}`).join("\n")}`;
+}
+
+export async function ask(user: UserRow, worldId: string, input: Input, tier?: TierId): Promise<WorldMessage[]> {
+  const world = getWorld(user, worldId);
+  const question = prose(input.text, 6000);
+  if (!question) throw new HttpError(400, "Type a message first.");
+  const before = readChat(user, worldId);
+  const recent = [...before.slice(-3).map((m) => m.text), question].join("\n");
+  const reply = await generate(user, {
+    mode: "world",
+    tier,
+    instructions: [canonFor(world, recent).text, proposalNotes(before), PROPOSAL_FORMAT].filter(Boolean).join("\n\n"),
+    messages: [...before, { role: "user" as const, text: question }],
+    maxReplyTokens: REPLY_TOKENS,
+  });
+  // The world may have changed while the AI was writing, so read it (and the conversation) again.
+  const { entries } = getWorld(user, worldId);
+  const { text, proposals, lost } = readProposals(reply, entries);
+  const messages: WorldMessage[] = [
+    ...readChat(user, worldId),
+    { id: newId("m"), role: "user", text: question },
+    {
+      id: newId("m"),
+      role: "assistant",
+      text: text || (proposals.length > 0 ? "Here's what I'd suggest." : "I couldn't put that into words. Please ask again."),
+      ...(proposals.length > 0 ? { proposals } : {}),
+      ...(lost ? { lost } : {}),
+    },
+  ];
+  writeChat(user, worldId, messages);
+  return readChat(user, worldId);
+}
+
+/** Adds one of the AI's suggestions to the world (as it is, or as the person edited it), or dismisses it. */
+export function answerProposal(user: UserRow, worldId: string, proposalId: string, input: Input): WorldMessage[] {
+  worldRow(user, worldId);
+  const messages = readChat(user, worldId);
+  const proposal = messages.flatMap((m) => m.proposals ?? []).find((p) => p.id === proposalId);
+  if (!proposal) throw new HttpError(404, "That suggestion isn't here any more. Ask the AI again.");
+  if (proposal.status !== "waiting") throw new HttpError(409, proposal.status === "added" ? "That's already in your world." : "You already dismissed that one.", "answered");
+  if (input.answer !== "add" && input.answer !== "dismiss") throw new HttpError(400, "Choose to add or dismiss it.");
+  if (input.answer === "add") {
+    const edited = list([input.entry])[0];
+    if (proposal.action === "change") {
+      const now = entryOf(worldId, proposal.entryId!);
+      // A name in an untouched suggestion only says which page it's for; the page may have been renamed since.
+      const change = edited ?? { ...proposal.draft, name: now.name };
+      editEntry(user, worldId, now.id, { ...change, updatedAt: now.updatedAt });
+    } else {
+      createEntry(user, worldId, edited ?? { ...proposal.draft });
+    }
+  }
+  proposal.status = input.answer === "add" ? "added" : "dismissed";
+  writeChat(user, worldId, messages);
+  return messages;
+}
+
+/* ---------- checking for contradictions ---------- */
+
+/** Asks the AI for contradictions: between one page and the rest of the world, or anywhere in it. */
+export async function checkCanon(user: UserRow, worldId: string, input: Input, tier?: TierId): Promise<CanonCheck> {
+  const world = getWorld(user, worldId);
+  if (world.entries.length < 2) throw new HttpError(400, "Add at least two pages first, so there's something to compare.");
+  const entry = typeof input.entryId === "string" && input.entryId ? entryOf(worldId, input.entryId) : null;
+  const canon = canonFor(world, entry?.name ?? "");
+  const reply = await generate(user, {
+    mode: "world",
+    tier,
+    instructions:
+      `${canon.text}\n\nOUTPUT FORMAT\nLook for real contradictions: dates that can't both be true, someone in two places or alive after they died, a rule the story breaks, a family or allegiance that doesn't fit, a place the map puts somewhere else. ` +
+      "Not gaps, style or things that are merely unexplained. Don't guess about pages you can only see by summary. " +
+      'Reply with only JSON, no other text: {"issues": [{"pages": ["Page name", "Page name"], "problem": "what clashes, in one or two sentences", "fix": "one way to settle it"}]}. Use an empty list if nothing clashes.',
+    messages: [{ role: "user", text: entry ? `Check the page "${entry.name}" against the rest of the world.` : "Check the whole world for contradictions." }],
+    maxReplyTokens: REPLY_TOKENS,
+  });
+  const names = new Map(world.entries.map((e) => [nameKey(e.name), e.name]));
+  const issues = list(parseJsonReply<{ issues?: unknown }>(reply).issues)
+    .map((i) => ({
+      pages: [...new Set((Array.isArray(i.pages) ? i.pages : []).flatMap((p) => names.get(nameKey(String(p))) ?? []))],
+      problem: line(i.problem, 600),
+      fix: line(i.fix, 600),
+    }))
+    .filter((i) => i.problem)
+    .slice(0, 30);
+  return { issues, readInFull: canon.readInFull, total: world.entries.length };
+}
+
+/** Removes everything Worldbuilder keeps for someone, when their account is deleted. (Conversations are `items`, removed with the rest.) */
+export function deleteWorldsOf(userId: string) {
+  db().prepare("DELETE FROM world_entries WHERE user_id = ?").run(userId);
+  db().prepare("DELETE FROM worlds WHERE user_id = ?").run(userId);
+}

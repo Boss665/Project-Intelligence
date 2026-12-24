@@ -75,6 +75,8 @@ import type {
   UsageSummary,
   Worksheet,
 } from "./types";
+import type { CanonCheck, EntryDraft, Era, World, WorldEntry, WorldMessage, WorldSummary } from "./worlds";
+import type { MapShape } from "./world-map";
 
 /** Keys the screens use to cache each kind of data (see `useSWR`). */
 export const keys = {
@@ -111,6 +113,10 @@ export const keys = {
   shop: "shop",
   games: "games",
   relax: "relax",
+  worlds: "worlds",
+  world: (id: string) => ["world", id] as const,
+  worldChat: (id: string) => ["world/chat", id] as const,
+  worldCheck: (id: string, entryId = "") => ["world/check", id, entryId] as const,
   papers: "admin/papers",
   paper: (id: string) => ["admin/paper", id] as const,
   bank: (filter: BankFilter) => ["admin/questions", filter] as const,
@@ -182,8 +188,8 @@ const get = <T,>(path: string) => call<T>("GET", path);
 
 /* ---------- signing in and out ---------- */
 
-/** Which site a screen is on: Study (app.) or the Chat site (chat.). */
-export type Site = "study" | "chat";
+/** Which site a screen is on: Study (app.), the Chat site (chat.) or Worldbuilder (worldbuilder.). */
+export type Site = "study" | "chat" | "world";
 
 export interface SessionInfo {
   signedIn: boolean;
@@ -303,6 +309,29 @@ export const spendReset = (id: string) => call<MyResets>("POST", `/me/resets/${i
 export const redeemResetCode = (code: string) => call<MyResets & { message: string }>("POST", "/me/resets/redeem", { code }, true);
 export const getTierSettings = () => get<TierSettings>("/tiers");
 export const getPlans = () => get<Plan[]>("/plans");
+
+/* ---------- Worldbuilder (errors are shown beside the work, not as a toast) ---------- */
+
+type WorldBasics = Pick<WorldSummary, "name" | "genre" | "premise">;
+export const listWorlds = () => get<WorldSummary[]>("/worlds");
+export const getWorld = (id: string) => get<World>(`/worlds/${id}`);
+export const createWorld = (input: WorldBasics) => call<World>("POST", "/worlds", input, true);
+export const editWorld = (id: string, input: WorldBasics) => call<World>("PATCH", `/worlds/${id}`, input, true);
+export const deleteWorld = (id: string) => call<void>("DELETE", `/worlds/${id}`, undefined, true);
+export const createEntry = (world: string, draft: EntryDraft) => call<WorldEntry>("POST", `/worlds/${world}/entries`, draft, true);
+/** Saves a page; `updatedAt` is the version it was edited from. */
+export const editEntry = (world: string, id: string, draft: Partial<EntryDraft> & { updatedAt: number }) =>
+  call<WorldEntry>("PUT", `/worlds/${world}/entries/${id}`, draft, true);
+export const deleteEntry = (world: string, id: string) => call<void>("DELETE", `/worlds/${world}/entries/${id}`, undefined, true);
+export const saveMap = (world: string, map: MapShape[], rev: number) => call<Pick<World, "map" | "mapRev">>("PUT", `/worlds/${world}/map`, { map, rev }, true);
+export const saveEras = (world: string, eras: Era[], rev: number) => call<Pick<World, "eras" | "erasRev">>("PUT", `/worlds/${world}/eras`, { eras, rev }, true);
+export const getWorldChat = (world: string) => get<WorldMessage[]>(`/worlds/${world}/chat`);
+export const clearWorldChat = (world: string) => call<void>("DELETE", `/worlds/${world}/chat`, undefined, true);
+export const askWorld = (world: string, text: string, tier: TierId) => call<WorldMessage[]>("POST", `/worlds/${world}/ask`, { text, tier }, true);
+export const checkWorld = (world: string, tier: TierId, entryId?: string) => call<CanonCheck>("POST", `/worlds/${world}/check`, { tier, entryId }, true);
+/** Adds one of the AI's suggestions to the world, optionally edited first, or dismisses it. */
+export const answerProposal = (world: string, id: string, answer: "add" | "dismiss", entry?: EntryDraft) =>
+  call<WorldMessage[]>("POST", `/worlds/${world}/proposals/${id}`, { answer, entry }, true);
 
 /* ---------- student: chat ---------- */
 

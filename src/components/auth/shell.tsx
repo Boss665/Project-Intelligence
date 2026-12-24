@@ -11,19 +11,21 @@ export interface AuthShellProps {
   /** The headline, one word per entry (they rise in one by one). */
   headline: string[];
   features: Array<{ icon: LucideIcon; text: string }>;
+  /** The site draws its own backdrop behind the page (Worldbuilder's chart), so leave the night sky out. */
+  openSky?: boolean;
 }
 
 /**
  * The sign-in, sign-up and password pages: a night-sky panel with what the
- * product does (wide screens only), and the form. Study and the Chat site
- * each pass their own brand, headline and features.
+ * product does (wide screens only), and the form. Each site
+ * passes its own brand, headline and features.
  */
-export function AuthShell({ children, brand, headline: HEADLINE, features: FEATURES }: AuthShellProps) {
+export function AuthShell({ children, brand, headline: HEADLINE, features: FEATURES, openSky = false }: AuthShellProps) {
   return (
     <div className="grid min-h-dvh lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
       {/* The night-sky panel: the brand and what the app does. Wide screens only. */}
       <aside className="relative hidden overflow-hidden border-r border-line lg:flex">
-        <NightSky stars={120} seed={11} horizon={0.8} />
+        {!openSky && <NightSky stars={120} seed={11} horizon={0.8} />}
         <ShootingStars className="[mask-image:linear-gradient(to_bottom,black_50%,transparent_75%)]" />
         <div className="relative flex w-full flex-col justify-between gap-10 p-10 xl:p-14">
           {brand}
@@ -61,7 +63,7 @@ export function AuthShell({ children, brand, headline: HEADLINE, features: FEATU
       </aside>
 
       <main className="relative flex flex-col items-center justify-center gap-7 px-5 py-10">
-        <div aria-hidden="true" className="starfield pointer-events-none absolute inset-x-0 top-0 h-64 opacity-70 lg:hidden" />
+        {!openSky && <div aria-hidden="true" className="starfield pointer-events-none absolute inset-x-0 top-0 h-64 opacity-70 lg:hidden" />}
         <ShootingStars className="bottom-auto h-64 lg:hidden" minGap={6000} maxGap={11000} />
         <div className="relative lg:hidden">{brand}</div>
         <div className="rise-in relative w-full max-w-[420px]">{children}</div>
