@@ -17,7 +17,7 @@ import { problemOf, useWorld, worldHref } from "./use-world";
 /** An event with a year, which is what the timeline can place. */
 type Dated = WorldEntry & { year: number };
 
-const EVERYTHING = "Every event";
+const EVERYTHING = "All events";
 /** Pixels kept clear at each side when everything is fitted in: the right one leaves room for a last event's name. */
 const LEFT = 48;
 const RIGHT = 230;
@@ -68,9 +68,9 @@ export function Timeline({ world, open }: { world: World; open: string | null })
           <Layers size={16} aria-hidden="true" />
           Eras
         </Button>
-        <ButtonLink variant="primary" href={worldHref(world.id, { page: "new", type: "event" })}>
+        <ButtonLink variant="primary" aria-label="New event" href={worldHref(world.id, { page: "new", type: "event" })}>
           <Plus size={17} aria-hidden="true" />
-          New event
+          New<span className="max-sm:hidden">event</span>
         </ButtonLink>
       </div>
 

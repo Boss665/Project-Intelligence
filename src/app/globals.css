@@ -42,8 +42,8 @@
   --color-dusk-deep: oklch(0.26 0.09 285);
 
   /*
-    Product lights, for the main website only. Study shares the lamplight
-    accent; each coming product has its own colour.
+    Product lights, for the main website, and teal for the ink on Worldbuilder
+    itself. Study shares the lamplight accent; each other product has its own.
   */
   --color-world: oklch(0.83 0.1 182);
   --color-tactical: oklch(0.75 0.155 32);

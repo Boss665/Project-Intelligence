@@ -1,6 +1,6 @@
 # Nightfall Study
 
-A student AI study app for Singapore, primary to JC: a chat home screen, Study, Worksheets, Tutoring, Syllabus and Plans for students; **Nightfall Chat**, an everyday-chat site on its own subdomain; and one admin panel for both, covering access, providers and API keys, AI tiers, system prompts, plans and usage.
+A student AI study app for Singapore, primary to JC: a chat home screen, Study, Worksheets, Tutoring, Syllabus and Plans for students; **Nightfall Chat**, an everyday-chat site on its own subdomain; **Nightfall Worldbuilder**, for building the settings of stories and games (in private testing); and one admin panel for both, covering access, providers and API keys, AI tiers, system prompts, plans and usage.
 
 The app has its own server built in: sign-up with admin approval, a database, and the calls to your AI gateway. Nothing is sample data any more.
 
@@ -70,7 +70,7 @@ Nightfall Chat lives at `chat.nightfall-lightspeedai.xyz` and is served by this 
 
 ## The admin panel
 
-One admin panel covers Study and the Chat site, at `home.nightfall-lightspeedai.xyz`. `src/proxy.ts` sends `/admin` (and the admin's `/login/recovery`) there from the other sites, and any other page on `home.` to Study. On your own computer the panel works at http://localhost:3000/admin as before (or http://home.localhost:3000). Set `ADMIN_HOSTS` empty to serve it on every host again.
+One admin panel covers Study, the Chat site and Worldbuilder, at `home.nightfall-lightspeedai.xyz`. `src/proxy.ts` sends `/admin` (and the admin's `/login/recovery`) there from the other sites, and any other page on `home.` to Study. On your own computer the panel works at http://localhost:3000/admin as before (or http://home.localhost:3000). Set `ADMIN_HOSTS` empty to serve it on every host again.
 
 | Address (on `chat.`) | Screen |
 | --- | --- |
@@ -82,6 +82,27 @@ One admin panel covers Study and the Chat site, at `home.nightfall-lightspeedai.
 - **Plans.** Each plan covers Study, the Chat site or both (`products` on the plan; set on Plans & limits). The app ships with three plans: **Light** (S$6; Study only, the Lite tier, L1 test papers, no drills or Tutoring), **Standard** (S$11; Study and Chat, Lite and Standard tiers, everything in Practice) and **Plus** (S$22; every tier, no peak-hour rate), with one set of limits shared across the two sites. On Light and Standard, usage on weekdays from 5pm to 9pm (Singapore time) counts 1.5x. Parents see the plans that cover Study; chat members see the ones that cover Chat. The **Contributor** plan isn't sold: the admin is always on it, and the admin can give it to testers, who then keep access without paying. Chat members start on the **chat trial plan** (Payments screen); students on the student trial plan.
 - **Prompts.** The Chat site starts with its own rules (`chat_shared`, "Chat site · Rules" on System prompts) instead of Study's shared rules, then the everyday-chat block.
 - **Study's Chat page** (`/chat`) now redirects to the Chat site. Chats saved there show up in the Chat site's history. The study-help chat on Study's home screen stays.
+
+## Worldbuilder
+
+Nightfall Worldbuilder lives at `worldbuilder.nightfall-lightspeedai.xyz` and is served by this same app (locally: http://worldbuilder.localhost:3000). It works like the Chat site: pages in `src/app/world-app`, shown at the site's own paths by `src/proxy.ts`, with the same accounts, usage limits and admin panel.
+
+It's in private testing. Only the admin and people on the **Contributor** plan get in (set the plan on Users & access); the server refuses everyone else, and the main website still says "Coming soon". To open it to paid plans, change `planIncludes` in `src/lib/products.ts`.
+
+| Address (on `worldbuilder.`) | Screen |
+| --- | --- |
+| `/login`, `/forgot`, `/reset`, `/pending` | Sign in. There is no sign-up here |
+| `/` | Your worlds |
+| `/world?id=…` | **Wiki**: pages for places, peoples, characters, factions, events, items and rules, linked with `[[Page name]]` |
+| `/world?id=…&tab=map` | **Map**: land, regions, routes and landmarks, each of which can be a page's place on the map |
+| `/world?id=…&tab=timeline` | **Timeline**: eras, and events by year |
+| `/world?id=…&tab=ask` | **Ask**: chat with an AI that reads the world, and check it for contradictions |
+
+- **Private.** Only the person who made a world can open it. Not even the admin panel shows it.
+- **The AI proposes, the person decides.** Pages the AI suggests arrive as cards. Nothing is added or changed until the person presses the button.
+- **What the AI reads.** About 24,000 characters per question (`canonFor` in `src/server/worlds.ts`): every page's name and one-line summary, the eras, rules, dated events and what the map shows, then full pages, starting with the ones the question names. A contradiction check says how many pages it read in full.
+- **Prompt.** One block, "Worldbuilder" on System prompts, replaces all of Study's.
+- **Limits.** 20 worlds each, 400 pages and 400 map shapes per world, 6,000 characters per article (`WORLD_LIMITS` in `src/lib/worlds.ts`).
 
 ## Where things live
 
@@ -114,18 +135,22 @@ src/
     extract.ts          Reads text from uploaded PDF, Word and text files
   app/chat-app/         The Chat site (chat. subdomain), shown at its own paths by proxy.ts
   components/chat-site/ The Chat site's Plans page
-  lib/products.ts       Which product (Study or Chat) a request is for, and whether a plan covers it
+  app/world-app/        Worldbuilder (worldbuilder. subdomain), shown at its own paths by proxy.ts
+  components/world/     Worldbuilder's screens: wiki, map, timeline, Ask and the chart backdrop
+  lib/worlds.ts         Worldbuilder's shapes and limits; wiki.ts has its [[links]], world-map.ts its geometry
+  server/worlds.ts      Worldbuilder on the server: saving, and what the AI is told
+  lib/products.ts       Which product (Study, Chat or Worldbuilder) a request is for, and whether a plan covers it
   app/site/             The main website (products page)
   components/site/      The website's starfield, product art, chat preview and motion
   lib/motion.ts         GSAP, registered once (use it inside useGSAP only)
-  proxy.ts              Shows the website on the main domain and the Chat site on chat.; sends signed-out visitors to /login
+  proxy.ts              Shows the website on the main domain, the Chat site on chat. and Worldbuilder on worldbuilder.; sends signed-out visitors to /login
 ```
 
 To rename the app, change `APP_NAME` in `src/lib/config.ts`. To change colours, edit the tokens at the top of `src/app/globals.css`. [DESIGN.md](DESIGN.md) explains the look (a night sky, moonlight silver and one lamplight-gold signal) and when to use each colour.
 
 ## Main website
 
-The same app also serves the main website for `nightfall-lightspeedai.xyz`. It shows every Nightfall product: Study (live, at `app.`), Chat (live, at `chat.`), and Worldbuilder and Tactical Simulator (coming soon, planned at `worldbuilder.` and `tactical.`).
+The same app also serves the main website for `nightfall-lightspeedai.xyz`. It shows every Nightfall product: Study (live, at `app.`), Chat (live, at `chat.`), and Worldbuilder (in private testing, so shown as coming soon) and Tactical Simulator (coming soon, planned at `tactical.`).
 
 - `src/proxy.ts` checks the address each visitor asked for. On the main domain (and `www.`), `/` shows the website from `src/app/site`; any other path is sent to the same path on `app.`, so an old link such as `/login` still works.
 - On any other address, the website is at `/site`. Locally, open http://localhost:3000/site.
@@ -164,6 +189,8 @@ Settings the server reads:
 | `ADMIN_HOSTS` | Hosts that show the admin panel (default `home.` + the main domain, and `home.localhost`); empty serves it everywhere |
 | `ADMIN_ORIGIN` | Where `/admin` on the other sites is sent (default `https://home.` + the main domain) |
 | `CHAT_ORIGIN` | The Chat site's address, for Study's old `/chat` link and reset emails asked for there (default `https://chat.` + the main domain) |
+| `WORLD_HOSTS` | Hosts that show Worldbuilder (default `worldbuilder.` + the main domain, and `worldbuilder.localhost`) |
+| `WORLD_ORIGIN` | Worldbuilder's address, for reset emails asked for there (default `https://worldbuilder.` + the main domain) |
 
 ### The AI's system prompt
 
