@@ -77,9 +77,9 @@ function pairs(user: UserRow): { pairs: Array<{ front: string; back: string }>; 
   const cards = sets.flatMap((s) => s.cards).filter((c) => c.front?.trim() && c.back?.trim());
   if (cards.length >= 6) return { pairs: shuffle(cards), source: "your flashcards" };
   const bank = SUBJECTS.filter((s) => !s.startsWith("["))
-    .flatMap((subject) => liveCandidates({ subject, level: user.level }))
     // Unchecked questions may be about whatever another student typed as a topic.
-    .filter((q) => !q.needsCheck && q.answer.trim() && (q.type === "short" || (q.type === "mcq" && mcqAnswerIndex(q) !== null)))
+    .flatMap((subject) => liveCandidates({ subject, level: user.level, checked: true }))
+    .filter((q) => q.answer.trim() && (q.type === "short" || (q.type === "mcq" && mcqAnswerIndex(q) !== null)))
     .map((q) => ({ front: q.text, back: q.type === "mcq" ? q.options![mcqAnswerIndex(q)!] : q.answer }));
   if (bank.length >= 6) return { pairs: shuffle(bank), source: `practice questions for ${user.level}` };
   throw new HttpError(400, "Make a flashcard set first (6 cards or more), then this game uses it.");

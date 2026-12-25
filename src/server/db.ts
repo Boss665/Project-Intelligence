@@ -659,6 +659,8 @@ function upgrade(conn: DatabaseSync) {
     ["stripe_payment_intent", "TEXT NOT NULL DEFAULT ''"],
     // The plan the account was on before this payment, so a refund can put it back.
     ["plan_before", "TEXT NOT NULL DEFAULT ''"],
+    // How much of the account's paid time is from this payment, in ms on its plan now; NULL on payments from before this was kept.
+    ["added_ms", "INTEGER"],
   ] as const) {
     if (!paymentColumns.some((c) => c.name === name)) conn.exec(`ALTER TABLE payments ADD COLUMN ${name} ${type}`);
   }
@@ -963,6 +965,8 @@ function seed(conn: DatabaseSync) {
 
 /** Runs several writes as one: all of them happen, or none. */
 export function together<T>(work: () => T): T {
+  // Already part of a bigger change, which is kept or undone as one.
+  if (db().isTransaction) return work();
   db().exec("BEGIN IMMEDIATE");
   try {
     const result = work();

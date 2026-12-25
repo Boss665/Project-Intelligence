@@ -156,6 +156,12 @@ export async function openCheckout(
   const session = await stripe<CheckoutSession>("POST", "/checkout/sessions", params);
   if (!session.url) throw new HttpError(502, "Couldn't open the payment page. Please try again.");
   db().prepare("UPDATE payments SET stripe_session = ? WHERE id = ?").run(session.id, payment.id);
+  // Either account may have been deleted while Stripe was answering, too late for stopCharges to see this page.
+  const here = db().prepare("SELECT 1 FROM payments p JOIN users a ON a.id = p.parent_id JOIN users b ON b.id = p.child_id WHERE p.id = ?").get(payment.id);
+  if (!here) {
+    await stripe("POST", `/checkout/sessions/${encodeURIComponent(session.id)}/expire`);
+    throw new HttpError(404, "Account not found.");
+  }
   return session.url;
 }
 
@@ -315,24 +321,45 @@ export async function endSubscription(subscriptionId: string) {
  * Throws if Stripe can't be reached, so the account isn't deleted yet.
  */
 export async function stopCharges(userId: string) {
-  // A Checkout page stays open for 24 hours, even after a newer choice cancelled the payment here.
-  const open = db()
-    .prepare(
-      "SELECT id, status, stripe_session FROM payments WHERE (parent_id = ? OR child_id = ?) AND stripe_session != '' AND (status = 'waiting' OR (status = 'cancelled' AND created_at > ?))"
-    )
-    .all(userId, userId, Date.now() - 86_400_000) as Array<{ id: string; status: string; stripe_session: string }>;
-  for (const payment of open) {
-    try {
-      await stripe("POST", `/checkout/sessions/${encodeURIComponent(payment.stripe_session)}/expire`);
-    } catch {
-      // Already closed. If it closed by being paid, this records it, with any subscription it started.
-      await checkPayment(payment);
+  const done = new Set<string>();
+  // Looked up again after every round, as a payment can be started or go through while Stripe is answering.
+  for (;;) {
+    // A Checkout page stays open for 24 hours, even after a newer choice cancelled the payment here.
+    const pages = (
+      db()
+        .prepare(
+          "SELECT stripe_session AS id FROM payments WHERE (parent_id = ? OR child_id = ?) AND stripe_session != '' AND (status = 'waiting' OR (status = 'cancelled' AND created_at > ?))"
+        )
+        .all(userId, userId, Date.now() - 86_400_000) as Array<{ id: string }>
+    ).filter((p) => !done.has(p.id));
+    for (const { id } of pages) {
+      await closeCheckout(id);
+      done.add(id);
     }
+    const subs = (
+      db()
+        .prepare("SELECT id FROM subscriptions WHERE (payer_id = ? OR child_id = ?) AND status NOT IN ('canceled', 'incomplete_expired')")
+        .all(userId, userId) as Array<{ id: string }>
+    ).filter((s) => !done.has(s.id));
+    for (const { id } of subs) {
+      await endSubscription(id);
+      done.add(id);
+    }
+    if (pages.length === 0 && subs.length === 0) return;
   }
-  const subs = db()
-    .prepare("SELECT id FROM subscriptions WHERE (payer_id = ? OR child_id = ?) AND status NOT IN ('canceled', 'incomplete_expired')")
-    .all(userId, userId) as Array<{ id: string }>;
-  for (const sub of subs) await endSubscription(sub.id);
+}
+
+/** Closes a Checkout page so it can't be paid. If it was paid already, that's recorded, with any subscription it started. */
+async function closeCheckout(sessionId: string) {
+  const path = `/checkout/sessions/${encodeURIComponent(sessionId)}`;
+  try {
+    await stripe("POST", `${path}/expire`);
+  } catch (error) {
+    const session = await stripe<CheckoutSession>("GET", path);
+    // Still payable, so the account has to stay for now.
+    if (session.status === "open") throw error;
+    fulfil(session);
+  }
 }
 
 /** A Stripe page where the payer can change their card or see their invoices. */

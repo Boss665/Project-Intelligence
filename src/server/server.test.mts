@@ -35,6 +35,7 @@ const { generate } = await import("./ai");
 const { handle } = await import("./routes");
 const { checkTotp, currentStep, newTotpSecret, totpCode } = await import("./totp");
 const { buildSystemPrompt, GUARD } = await import("../lib/prompts");
+const { returnPath } = await import("../lib/return-to");
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -647,6 +648,8 @@ async function fakeStripe(tag = "test") {
   /** Calls to change or end subscriptions, as [method, id, form]. */
   const subscriptionCalls: Array<[string, string, URLSearchParams]> = [];
   const versions = new Set<string>();
+  /** What happens while Stripe is opening a payment page. */
+  const hooks: { onOpen?: () => void } = {};
   const server = createServer((req, res) => {
     let raw = "";
     req.on("data", (chunk) => (raw += chunk));
@@ -677,6 +680,7 @@ async function fakeStripe(tag = "test") {
           invoice: subscription ? `in_${tag}_${n}` : null,
         };
         sessions.set(session.id, session);
+        hooks.onOpen?.();
         return res.end(JSON.stringify(session));
       }
       if (req.method === "POST" && url === "/v1/coupons") {
@@ -706,6 +710,13 @@ async function fakeStripe(tag = "test") {
       if (url.startsWith("/v1/invoices/")) {
         return res.end(JSON.stringify({ id: last, payment_intent: `pi_${last}` }));
       }
+      if (last === "expire") {
+        const page = sessions.get(url.split("/").at(-2)!);
+        // Like Stripe, which only closes a page that's open.
+        if (page?.status !== "open" || page.stuck) return res.writeHead(400).end(JSON.stringify({ error: { message: "This session can't be expired." } }));
+        page.status = "expired";
+        return res.end(JSON.stringify(page));
+      }
       const session = sessions.get(last);
       res.statusCode = session ? 200 : 404;
       res.end(JSON.stringify(session ?? { error: { message: "No such session" } }));
@@ -716,6 +727,7 @@ async function fakeStripe(tag = "test") {
   process.env.STRIPE_SECRET_KEY = "sk_test_x";
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
   return {
+    hooks,
     sessions,
     opened,
     refunds,
@@ -858,6 +870,7 @@ test("the admin can add a Chat-only plan and remove it, but not a built-in plan 
 test("the Chat site has its own opening rules instead of Study's", () => {
   const chat = buildSystemPrompt({ tier: "lite", mode: "general", level: "Not set" });
   const study = buildSystemPrompt({ tier: "lite", mode: "chat", level: "Primary 5" });
+  assert.ok(buildSystemPrompt({ tier: "standard", mode: "world", level: "Not set" }, { world: "In {{mode}} mode." }).startsWith("In world mode."), "values are filled in for Worldbuilder too");
   assert.match(chat, /Nightfall Chat/);
   assert.doesNotMatch(chat, /Nightfall Study/);
   assert.match(study, /Nightfall Study/);
@@ -3014,8 +3027,7 @@ test("looking for repeated questions in a big bank lets other requests in", asyn
   const admin = db().prepare("SELECT * FROM users WHERE role = 'admin'").get() as unknown as Parameters<typeof findDuplicates>[0];
   let others = 0;
   const timer = setInterval(() => others++, 0);
-  const scan = await findDuplicates(admin, { subject: "Prune Big Test", level: "Primary 6" });
-  clearInterval(timer);
+  const scan = await findDuplicates(admin, { subject: "Prune Big Test", level: "Primary 6" }).finally(() => clearInterval(timer));
   assert.equal(scan.extras, 1);
   assert.ok(others > 0, "something else ran while it was comparing");
 });
@@ -3248,6 +3260,9 @@ test("wiki links: found, renamed everywhere, and names stay unique", async () =>
   assert.deepEqual(wiki.linkedNames("[[Vell]] and [[vell|the city]] by [[The Glass Coast]]"), ["Vell", "The Glass Coast"]);
   assert.equal(wiki.toMarkdown("See [[Vell (old)|the *city*]]."), "See [the \\*city\\*](#page:Vell%20%28old%29).");
   assert.deepEqual(wiki.headings("# One\n```\n# not this\n```\n## [[Vell|Two]]"), [{ level: 1, text: "One" }, { level: 2, text: "Two" }]);
+  assert.deepEqual(wiki.headings("Title\n=====\n\n~~~\n# not this\n~~~\n\n> ## In a *quote*\n\n#### too small").map((h) => h.text), ["Title", "In a quote"], "read as the page is drawn");
+  assert.equal(wiki.pageIn("#page:Vell%20%28old%29"), "Vell (old)");
+  assert.equal(wiki.pageIn("#page:%FF"), null, "a broken link typed by hand is an ordinary link");
 
   const { page, call, read } = await testWorld();
   const vell = await page({ type: "place", name: "Vell", body: "[[Vell]] is old." });
@@ -3336,7 +3351,9 @@ test("a big world stays within the AI's room, with rules and the pages being tal
   const { text, readInFull } = canonFor(world, "Who does MAREN trust?");
   assert.ok(text.length <= CANON_CHARS, `${text.length} characters`);
   for (const body of ["RULE-BODY", "MAREN-BODY", "VELL-BODY"]) assert.ok(text.includes(body), body);
-  assert.ok(text.includes("more not shown"), "it says when pages are left out of the list");
+  assert.ok(entries.every((e) => text.includes(`- ${e.name} (`)), "every page is at least named");
+  const long = { ...world, entries: entries.map((e) => ({ ...e, name: `${e.name} ${"of the far hollows ".repeat(4)}` })) } as unknown as TestWorld;
+  assert.ok(canonFor(long, "").text.includes("more not shown"), "it says when names are left out");
   assert.ok(readInFull >= 3 && readInFull < 20);
 });
 
@@ -3366,7 +3383,9 @@ test("the AI only suggests: nothing is canon until it's added, once, and a dismi
     // The page is renamed before the change is accepted: the change still lands on it, under its new name.
     assert.equal((await world.call("PUT", `/entries/${vell.id}`, { name: "New Vell", updatedAt: vell.updatedAt })).status, 200);
     assert.equal((await world.call("POST", change, { answer: "add", updatedAt: vell.updatedAt })).status, 409, "but not over a page that changed since it was shown");
-    assert.equal((await world.call("POST", change, { answer: "add" })).status, 200);
+    assert.equal((await world.call("POST", change, { answer: "add" })).status, 409, "nor without saying which version was shown");
+    const { updatedAt } = (await world.read()).entries.find((e) => e.name === "New Vell")!;
+    assert.equal((await world.call("POST", change, { answer: "add", updatedAt })).status, 200);
     assert.equal((await world.call("POST", bell, { answer: "dismiss" })).status, 200);
     assert.equal((await world.call("POST", bell, { answer: "add" })).status, 409);
     const { entries } = await world.read();
@@ -3711,6 +3730,7 @@ test("Lightspeed helps with a chapter from the world, the plan and the person's 
   assert.equal((await help({ action: "continue" })).status, 400, "there's nothing to carry on from");
   await world.call("PUT", at, { text: "They crossed the skerrow at dawn.", rev: 0 });
   assert.equal((await help({ action: "rewrite" })).status, 400);
+  assert.equal((await help({ action: "rewrite", selection: "x".repeat(6001) })).status, 400, "never rewritten in part");
   assert.equal((await help({ action: "ask", request: " " })).status, 400);
   assert.equal((await help({ action: "constructor" })).status, 400);
   const gateway = await scriptedGateway(() => "They crossed to [[Vell]], and [[Vell|the city]] woke.");
@@ -3741,12 +3761,14 @@ test("the dictionary is one per person, with each word once", async () => {
 
 test("the spell checker's words: found, counted and matched the way people write them", () => {
   assert.deepEqual(spelling.wordsIn("Isa’s 3rd boat, a_b, 潮汐 well-known").map((w) => w.word), ["Isa’s", "boat", "well", "known"]);
+  assert.deepEqual(spelling.wordsIn("abc'def2 don't").map((w) => w.word), ["don't"], "a digit anywhere rules out the whole word");
   assert.deepEqual(spelling.wordsIn("Oh, wich").at(-1), { word: "wich", start: 4, end: 8 });
   assert.equal(spelling.iseOf("organizing"), "organising");
   assert.equal(spelling.iseOf("prize-fight"), "prize-fight");
   const known = spelling.knownWords(["The Tidewardens", "Vell"]);
   for (const word of ["Vell’s", "VELL", "Tidewardens'"]) assert.ok(known.has(spelling.wordKey(word)), word);
   assert.equal(countWords("The tide’s out: 潮汐, half-gone."), 6);
+  assert.equal(countWords("hello世界 e-世"), 5, "Chinese characters count one each, even right after a word");
 });
 
 test("worldbuilder. shows its own pages, and Study and the Chat site are as they were", async () => {
@@ -3760,6 +3782,11 @@ test("worldbuilder. shows its own pages, and Study and the Chat site are as they
   assert.equal(go("worldbuilder.localhost", "/"), "shows /world-app");
   assert.equal(go("worldbuilder.localhost", "/world?id=w1"), "shows /world-app/world?id=w1");
   assert.equal(go("worldbuilder.localhost", "/", false), "http://worldbuilder.localhost/login");
+  assert.equal(go("worldbuilder.localhost", "/world?id=w1&tab=map", false), "http://worldbuilder.localhost/login?next=%2Fworld%3Fid%3Dw1%26tab%3Dmap");
+  assert.equal(returnPath("?next=%2Fworld%3Fid%3Dw1%26tab%3Dmap"), "/world?id=w1&tab=map");
+  for (const next of ["", "world", "https://evil.test/", "//evil.test", "/\\evil.test", "/\t/evil.test", "/.//evil.test", "javascript:alert(1)", "//"]) {
+    assert.equal(returnPath(`?next=${encodeURIComponent(next)}`), "/", `${next} isn't a page here`);
+  }
   assert.equal(go("worldbuilder.localhost", "/login", false), "shows /world-app/login");
   assert.equal(go("worldbuilder.localhost", "/signup"), "http://worldbuilder.localhost/login");
   assert.equal(go("worldbuilder.localhost", "/world-app/world"), "http://worldbuilder.localhost/");
@@ -3804,6 +3831,26 @@ test("deleting an account ends its subscription and closes its open payment page
     assert.equal((await api("POST", "me/delete", { cookie, json: { password: "member-pass" } })).status, 200);
     assert.deepEqual(stripe.subscriptionCalls.map((c) => c.slice(0, 2)), [["DELETE", "sub_gone_1"]]);
     assert.equal(db().prepare("SELECT 1 FROM users WHERE id = ?").get(id), undefined);
+
+    // A page that's still open is closed; if Stripe won't close it, it can still be paid, so the account stays.
+    const waiting = addMember();
+    await api("POST", "billing/payments", { cookie: cookieFor(waiting), json: { planId: "standard", method: "stripe" } });
+    const page = stripe.sessions.get("cs_test_2")!;
+    page.stuck = true;
+    const leave = () => api("POST", "me/delete", { cookie: cookieFor(waiting), json: { password: "member-pass" } });
+    assert.ok((await leave()).status >= 400);
+    assert.ok(db().prepare("SELECT 1 FROM users WHERE id = ?").get(waiting), "still there while the page can be paid");
+    page.stuck = false;
+    assert.equal((await leave()).status, 200);
+    assert.equal(page.status, "expired");
+
+    // Deleted while Stripe was still opening the page: it's closed as soon as it's open.
+    const quick = addMember();
+    const cookieOfQuick = cookieFor(quick);
+    stripe.hooks.onOpen = () => void db().prepare("DELETE FROM users WHERE id = ?").run(quick);
+    assert.equal((await api("POST", "billing/payments", { cookie: cookieOfQuick, json: { planId: "standard", method: "stripe" } })).status, 404);
+    assert.equal(stripe.sessions.get("cs_test_3")!.status, "expired");
+    stripe.hooks.onOpen = undefined;
 
     // A child the admin removes: the subscription their parent pays for ends, and so does one a leaving parent pays for.
     for (const leaving of ["child", "parent"]) {
@@ -3850,6 +3897,133 @@ test("changing plan converts the time left by price, and a refund puts the old p
   assert.equal((await api("POST", `admin/payments/${payment}/refund`, { cookie: adminCookie(), json: { action: "manual" } })).status, 200);
   assert.equal(accountOf(id).plan_id, "studylite");
   assert.equal(daysLeft(id), 330);
+});
+
+test("a refund takes back only what its own payment still has, and never a plan set since", async () => {
+  const pay = async (id: string, plan: string, cents: number, at = Date.now()) => {
+    const payment = newId("pay");
+    db()
+      .prepare("INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, status, amount_cents, created_at) VALUES (?, ?, ?, ?, 'S$', ?, 'waiting', ?, ?)")
+      .run(payment, id, id, plan, payment, cents, at);
+    assert.equal((await api("POST", `admin/payments/${payment}/confirm`, { cookie: adminCookie() })).status, 200);
+    db().prepare("UPDATE payments SET decided_at = ? WHERE id = ?").run(at, payment);
+    return payment;
+  };
+  const ask = async (id: string, payment: string) => assert.equal((await api("POST", `payments/${payment}/refund`, { cookie: cookieFor(id) })).status, 200);
+  const give = async (payment: string) => assert.equal((await api("POST", `admin/payments/${payment}/refund`, { cookie: adminCookie(), json: { action: "manual" } })).status, 200);
+
+  // Light, a refund asked for, then Standard before the admin has answered.
+  const two = addMember();
+  const light = await pay(two, "studylite", 600, Date.now() - 60_000);
+  await ask(two, light);
+  await pay(two, "standard", 1100);
+  assert.equal(daysLeft(two), 46, "30 days at S$6 are 16 at S$11, plus the 30 bought");
+  await give(light);
+  assert.equal(accountOf(two).plan_id, "standard");
+  assert.equal(daysLeft(two), 30, "all of the second payment is left");
+
+  // Two payments for the same plan: the earlier one's old plan isn't put back while the later one stands.
+  const same = addMember();
+  const first = await pay(same, "standard", 1100, Date.now() - 60_000);
+  await ask(same, first);
+  await pay(same, "standard", 1100);
+  await give(first);
+  assert.deepEqual([accountOf(same).plan_id, daysLeft(same)], ["standard", 30]);
+
+  // A tester pays for Standard, then the admin puts them on Standard: a refund doesn't make them a tester again.
+  const tester = addMember();
+  db().prepare("UPDATE users SET plan_id = 'contributor' WHERE id = ?").run(tester);
+  const once = await pay(tester, "standard", 1100);
+  await ask(tester, once);
+  assert.equal((await api("PATCH", `admin/students/${tester}`, { cookie: adminCookie(), json: { planId: "standard" } })).status, 200);
+  await give(once);
+  assert.equal(accountOf(tester).plan_id, "standard");
+  assert.ok(accountOf(tester).paid_until <= Date.now());
+
+  // The admin's change of plan leaves the time as it is, so all of it goes.
+  const moved = addMember();
+  const paid = await pay(moved, "studylite", 600);
+  await ask(moved, paid);
+  assert.equal((await api("PATCH", `admin/students/${moved}`, { cookie: adminCookie(), json: { planId: "plus" } })).status, 200);
+  await give(paid);
+  assert.equal(accountOf(moved).plan_id, "plus");
+  assert.ok(accountOf(moved).paid_until <= Date.now());
+});
+
+test("unchecked questions don't crowd out the checked ones a game can use", async () => {
+  const { insertQuestions, liveCandidates } = await import("./question-bank");
+  const at = { subject: "Crowd Test", level: "Primary 6", source: "bank", status: "live" } as const;
+  const make = (n: number) => Array.from({ length: n }, (_, i) => ({ topic: "Words", difficulty: 1 as const, type: "short" as const, text: `Crowd ${n} ${i}`, marks: 1, answer: "any", explanation: "" }));
+  insertQuestions(make(450), at);
+  db().prepare("UPDATE questions SET needs_check = 1 WHERE subject = 'Crowd Test'").run();
+  insertQuestions(make(6), at);
+  assert.equal(liveCandidates({ subject: "Crowd Test", level: "Primary 6", checked: true }).length, 6);
+});
+
+test("Autosave: undone work, clashes, new versions and deleted work", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { Autosave } = await import("../components/world/autosave");
+  const calls: string[] = [];
+  let reply: (value: number) => void = () => {};
+  let fail: (error: Error) => void = () => {};
+  const server = { value: "A", rev: 1 };
+  const open = () =>
+    new Autosave<string>({ value: "A", rev: 1 }, {
+      load: async () => ({ ...server }),
+      save: (value, rev) => {
+        calls.push(`${value}@${rev}`);
+        return new Promise<number>((resolve, reject) => ([reply, fail] = [resolve, reject]));
+      },
+      saved: () => {},
+    });
+  const settled = async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  };
+
+  const store = open();
+  store.change("B");
+  assert.equal(store.snapshot().status, "waiting");
+  store.undo();
+  assert.equal(store.snapshot().status, "saved", "back to what the server has");
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(calls, []);
+
+  // Someone else saved "Z"; the person goes back to the old text and keeps it.
+  store.type("B");
+  t.mock.timers.tick(3000);
+  fail(Object.assign(new Error("changed"), { code: "stale" }));
+  await settled();
+  assert.equal(store.snapshot().status, "stale");
+  store.type("A");
+  Object.assign(server, { value: "Z", rev: 7 });
+  void store.settle("this");
+  await settled();
+  assert.deepEqual(calls, ["B@1", "A@7"], "what they kept is saved over the newer one");
+  reply(8);
+  await settled();
+  assert.equal(store.snapshot().status, "saved");
+
+  // A newer version from someone else starts a new history, even in the middle of typing a title.
+  store.change("A1", "title");
+  t.mock.timers.tick(3000);
+  reply(9);
+  await settled();
+  store.adopt({ value: "Q", rev: 10 });
+  store.change("Q1", "title");
+  assert.ok(store.snapshot().canUndo);
+
+  // Deleted while a save is under way: nothing more is sent.
+  store.drop();
+  calls.length = 0;
+  const gone = open();
+  gone.change("B");
+  t.mock.timers.tick(3000);
+  gone.change("C");
+  gone.drop();
+  reply(2);
+  await settled();
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(calls, ["B@1"]);
 });
 
 test("a payment that can't be given in full isn't confirmed", async () => {

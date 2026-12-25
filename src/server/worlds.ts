@@ -215,6 +215,7 @@ const toSummary = (user: UserRow, row: WorldRow): WorldSummary => ({
 function toWorld(user: UserRow, row: WorldRow): World {
   return {
     ...toSummary(user, row),
+    shared: Boolean(db().prepare("SELECT 1 FROM world_members WHERE world_id = ?").get(row.id)),
     entries: entriesOf(row.id),
     categories: categoriesIn(row),
     eras: JSON.parse(row.eras),
@@ -469,7 +470,7 @@ function mentions(text: string, name: string) {
 
 /**
  * The world as text for the AI, within CANON_CHARS. Every page is listed by
- * name; then the eras, dated events, map, stories and dictionary; then pages in full, the
+ * name first, in up to three quarters of the space; then the eras, dated events, map, stories and dictionary; then pages in full, the
  * ones the conversation names first, then those linked to them, then the
  * latest edits. Anything left out is said to be left out.
  */
@@ -500,8 +501,9 @@ export function canonFor(world: World, recentText: string, more: MoreCanon = {})
   // Summaries are dropped before names are: the AI should at least know every page exists.
   const index = (summaryChars: number) => entries.map((e) => `- ${e.name} (${typeOf(e.type, world.categories).label})${summaryChars && e.summary ? `: ${e.summary.slice(0, summaryChars)}` : ""}`);
   const share = cap * 0.38;
-  const lines = [LIMITS.summary, 90, 0].map(index).find((l) => l.join("\n").length < share - 60) ?? index(0);
-  section(`EVERY PAGE (${entries.length})`, lines, share);
+  const lines = [LIMITS.summary, 90].map(index).find((l) => l.join("\n").length < share - 60) ?? index(0);
+  // Only hundreds of long names pass this, and then it says how many are missing.
+  section(`EVERY PAGE (${entries.length})`, lines, cap * 0.75);
   section("ERAS", world.eras.map((e) => `- ${e.name}: ${formatYear(e.start)} to ${e.end === null ? "now" : formatYear(e.end)}`), 1500);
   const dated = entries.filter((e) => e.type === "event" && e.year !== null).sort((a, b) => a.year! - b.year!);
   section("DATED EVENTS, IN ORDER", dated.map((e) => `- ${whenOf({ ...e, dateLabel: "" })}${e.dateLabel ? ` (${e.dateLabel})` : ""}: ${e.name}`), 2500);
@@ -649,20 +651,23 @@ export function answerProposal(user: UserRow, worldId: string, proposalId: strin
   if (!proposal) throw new HttpError(404, "That suggestion isn't here any more. Ask the AI again.");
   if (proposal.status !== "waiting") throw new HttpError(409, proposal.status === "added" ? "That's already in your world." : "You already dismissed that one.", "answered");
   if (input.answer !== "add" && input.answer !== "dismiss") throw new HttpError(400, "Choose to add or dismiss it.");
-  if (input.answer === "add") {
-    const edited = list([input.entry])[0];
-    if (proposal.action === "change") {
-      const now = entryOf(worldId, proposal.entryId!);
-      // A name in an untouched suggestion only says which page it's for; the page may have been renamed since.
-      const change = edited ?? { ...proposal.draft, name: now.name };
-      // The version the person was looking at, so a change someone else made meanwhile isn't lost.
-      editEntry(user, worldId, now.id, { ...change, updatedAt: input.updatedAt ?? now.updatedAt });
-    } else {
-      createEntry(user, worldId, edited ?? { ...proposal.draft });
+  // The page and the card change together, so a card can't be left offering what's already been done.
+  together(() => {
+    if (input.answer === "add") {
+      const edited = list([input.entry])[0];
+      if (proposal.action === "change") {
+        const now = entryOf(worldId, proposal.entryId!);
+        // A name in an untouched suggestion only says which page it's for; the page may have been renamed since.
+        const change = edited ?? { ...proposal.draft, name: now.name };
+        // The version the person was looking at, so a change someone else made meanwhile isn't lost.
+        editEntry(user, worldId, now.id, { ...change, updatedAt: input.updatedAt });
+      } else {
+        createEntry(user, worldId, edited ?? { ...proposal.draft });
+      }
     }
-  }
-  proposal.status = input.answer === "add" ? "added" : "dismissed";
-  writeChat(user, row, messages);
+    proposal.status = input.answer === "add" ? "added" : "dismissed";
+    writeChat(user, row, messages);
+  });
   return messages;
 }
 

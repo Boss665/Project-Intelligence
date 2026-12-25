@@ -149,7 +149,7 @@ export async function decideRefund(admin: UserRow, paymentId: string, action: "r
       .run(refundRef, note, now, row.id);
     // The refund takes back what this payment bought: a reset not yet used, or the days it added.
     if (row.kind === "reset") revokeUnusedReset(row.id, now);
-    else takeBackDays(row, now);
+    else takeBackDays(row.id, now);
   });
   // A refunded subscription ends now, so it isn't charged again.
   if (row.stripe_subscription) {

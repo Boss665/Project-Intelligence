@@ -16,6 +16,10 @@ export const STORY_LIMITS = {
   pages: 12,
   /** Characters in one chapter, about 17,000 words. */
   text: 100_000,
+  /** Characters Lightspeed can rewrite at once. */
+  selection: 6000,
+  /** A whole storyboard as it's saved, in characters: well under the request size the server and its proxy take. */
+  board: 5_000_000,
   strokes: 120,
   /** Points in one sketch, over all its strokes. */
   points: 3000,
@@ -87,4 +91,4 @@ export type HelpAction = (typeof HELP_ACTIONS)[number];
 export const chapterName = (chapter: Pick<Chapter, "title">, index: number) => chapter.title || `Chapter ${index + 1}`;
 
 /** Words in a text. Chinese characters count one each, as a word processor does. */
-export const countWords = (text: string) => text.match(/\p{Script=Han}|[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
+export const countWords = (text: string) => text.match(/\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{N}])+(?:['’-](?:(?!\p{Script=Han})[\p{L}\p{N}])+)*/gu)?.length ?? 0;

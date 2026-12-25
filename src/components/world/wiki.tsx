@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/form";
 import { Markdown } from "@/components/ui/markdown";
 import { createEntry, deleteEntry, deleteWorld, editEntry, editWorld, keys } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { WIKI_HREF, headings, linkedNames, nameKey, pointsAt, toMarkdown } from "@/lib/wiki";
+import { headings, linkedNames, nameKey, pageIn, pointsAt, toMarkdown } from "@/lib/wiki";
 import type { MapShape } from "@/lib/world-map";
 import { EMPTY_DRAFT, ENTRY_TYPES, categoriesOf, typeOf, whenOf, type EntryDraft, type EntryType, type World, type WorldEntry } from "@/lib/worlds";
 import { forget } from "./autosave";
@@ -385,12 +385,14 @@ export function PageLink({ world, name, children }: { world: World; name: string
 /** Wiki text with its [[links]] working. */
 export function WikiText({ world, children }: { world: World; children: string }) {
   const link = useCallback(
-    (href: string, words: ReactNode) =>
-      href.startsWith(WIKI_HREF) ? (
-        <PageLink world={world} name={decodeURIComponent(href.slice(WIKI_HREF.length))}>
+    (href: string, words: ReactNode) => {
+      const name = pageIn(href);
+      return name === null ? null : (
+        <PageLink world={world} name={name}>
           {words}
         </PageLink>
-      ) : null,
+      );
+    },
     [world]
   );
   return <Markdown link={link}>{toMarkdown(children)}</Markdown>;
@@ -537,7 +539,8 @@ function PageView({ world, entry }: { world: World; entry: WorldEntry }) {
 
 function Contents({ contents, article }: { contents: Array<{ level: number; text: string }>; article: React.RefObject<HTMLDivElement | null> }) {
   const top = Math.min(...contents.map((c) => c.level));
-  return contents.map((c, i) => (
+  // An empty heading is still counted, so the ones after it lead to the right place.
+  return contents.map((c, i) => c.text.trim() && (
     <button
       key={i}
       type="button"

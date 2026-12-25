@@ -144,6 +144,8 @@ export interface WorldCard extends WorldSummary {
 }
 
 export interface World extends WorldSummary {
+  /** Whether anyone else is in it, or has been invited. */
+  shared: boolean;
   entries: WorldEntry[];
   categories: Category[];
   eras: Era[];

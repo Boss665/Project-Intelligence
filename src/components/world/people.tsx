@@ -2,7 +2,7 @@
 
 import { Users } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Button, ErrorNote, LoadingRows } from "@/components/ui/core";
 import { Field, Input } from "@/components/ui/form";
@@ -44,6 +44,7 @@ function People({ world }: { world: World }) {
   const mine = world.owner === null;
   const { data: people, error } = useSWR(keys.worldPeople(world.id), () => listPeople(world.id));
   const [email, setEmail] = useState("");
+  const emailRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState("");
   /** The invitation is made, but the person has to be told some other way. */
@@ -62,6 +63,8 @@ function People({ world }: { world: World }) {
       setProblem(problemOf(e));
     }
     setBusy(false);
+    // The button pressed is disabled or gone by now, and with nothing in focus Escape doesn't close the dialog.
+    emailRef.current?.focus();
   }
 
   const send = (event: FormEvent) => {
@@ -70,6 +73,8 @@ function People({ world }: { world: World }) {
       const to = email.trim();
       const { people: now, emailed } = await invitePerson(world.id, to);
       await mutate(keys.worldPeople(world.id), now, { revalidate: false });
+      // From now on it's asked for again regularly, so their joining shows here.
+      void mutate<World>(keys.world(world.id), (w) => w && { ...w, shared: true }, { revalidate: false });
       setEmail("");
       setUnsent(!emailed);
       setDone(emailed ? `Invitation sent to ${to}.` : `Invited, but the email to ${to} didn't go out. Ask them to sign in at ${new URL(WORLD_URL).host}: the invitation is waiting there.`);
@@ -103,7 +108,7 @@ function People({ world }: { world: World }) {
         <form onSubmit={send} className="flex flex-col gap-2">
           <div className="flex items-end gap-2">
             <Field label="Their email address" className="min-w-0 flex-1">
-              <Input type="email" autoComplete="off" required maxLength={200} value={email} onChange={(e) => setEmail(e.target.value)} disabled={full} placeholder="name@example.com" />
+              <Input ref={emailRef} type="email" autoComplete="off" required maxLength={200} value={email} onChange={(e) => setEmail(e.target.value)} disabled={full} placeholder="name@example.com" />
             </Field>
             <Button type="submit" variant="primary" disabled={busy || full || !email.trim()} className="h-11">
               Invite

@@ -57,6 +57,7 @@ export class Autosave<T> {
   private since = 0;
   /** What the last change was part of, so typing a name is one step to undo. */
   private group = "";
+  private dropped = false;
   private listeners = new Set<() => void>();
   private state: AutosaveState<T>;
 
@@ -107,6 +108,11 @@ export class Autosave<T> {
   }
   private show(value: T) {
     if (!this.unsaved) this.since = Date.now();
+    if (value === this.savedValue && !this.saving && this.state.status !== "stale") {
+      // Back to what the server has: nothing to save.
+      clearTimeout(this.timer);
+      return this.set({ value, status: "saved", problem: "" });
+    }
     // Someone else's newer version is a decision for the person, so nothing is saved until they make it.
     const { status } = this.state;
     this.set({ value, status: status === "stale" ? "stale" : this.saving ? "saving" : "waiting" });
@@ -115,6 +121,7 @@ export class Autosave<T> {
 
   private saveIn(ms: number) {
     clearTimeout(this.timer);
+    if (this.dropped) return;
     this.timer = setTimeout(() => void this.save(), ms);
   }
 
@@ -122,7 +129,7 @@ export class Autosave<T> {
   save(): Promise<void> {
     clearTimeout(this.timer);
     if (this.saving) return this.saving;
-    if (!this.unsaved || this.state.status === "stale") return Promise.resolve();
+    if (this.dropped || !this.unsaved || this.state.status === "stale") return Promise.resolve();
     this.saving = this.send();
     return this.saving;
   }
@@ -131,22 +138,27 @@ export class Autosave<T> {
     this.since = Date.now();
     this.set({ status: "saving", problem: "" });
     try {
-      this.rev = await this.source.save(sent, this.rev);
+      const rev = await this.source.save(sent, this.rev);
+      if (this.dropped) return;
+      this.rev = rev;
       this.savedValue = sent;
       this.saving = undefined;
       this.source.saved(sent, this.rev);
       this.set({ status: this.unsaved ? "waiting" : "saved" });
       if (this.unsaved) this.saveIn(SAVE_AFTER);
     } catch (e) {
+      if (this.dropped) return;
       this.saving = undefined;
       const stale = codeOf(e) === "stale";
+      // Undone while it was being sent: there's nothing left to save.
+      if (!stale && !this.unsaved) return this.set({ status: "saved", problem: "" });
       this.set({ status: stale ? "stale" : "failed", problem: problemOf(e) });
       if (!stale) this.saveIn(RETRY_AFTER);
     }
   }
   /** Saves everything, for work that needs the server to have it. Throws if it can't. */
   async flush() {
-    while (this.unsaved || this.saving) {
+    while (!this.dropped && (this.unsaved || this.saving)) {
       await this.save();
       if (this.state.status === "failed" || this.state.status === "stale") throw new Error(this.state.problem || "This isn't saved yet.");
     }
@@ -162,6 +174,7 @@ export class Autosave<T> {
     this.savedValue = value;
     this.past = [];
     this.future = [];
+    this.group = "";
     this.set({ value, status: "saved", problem: "" });
   }
 
@@ -174,7 +187,9 @@ export class Autosave<T> {
         return this.take(kept);
       }
       this.rev = kept.rev;
-      this.set({ status: "waiting", problem: "" });
+      // Compared with what's there now, so going back to an older text is still a change to save.
+      this.savedValue = kept.value;
+      this.set({ status: this.unsaved ? "waiting" : "saved", problem: "" });
       await this.save();
     } catch (e) {
       this.set({ problem: problemOf(e) });
@@ -184,6 +199,7 @@ export class Autosave<T> {
   /** Stops saving, for work whose world, story or chapter was deleted. */
   drop() {
     clearTimeout(this.timer);
+    this.dropped = true;
     this.savedValue = this.state.value;
   }
 }

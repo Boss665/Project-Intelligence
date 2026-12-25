@@ -3,6 +3,9 @@
  * turning them into Markdown links. [[Page name|other words]] shows other words.
  */
 
+import type { Nodes } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
+
 const LINK = /\[\[([^[\]|\n]+)(?:\|([^[\]\n]*))?\]\]/g;
 
 /** How names are compared: capitals and extra spaces don't matter. */
@@ -35,20 +38,30 @@ export function toMarkdown(text: string) {
   });
 }
 
+/** The page a link points at, or null if it isn't a wiki link or was typed by hand and can't be read. */
+export function pageIn(href: string) {
+  if (!href.startsWith(WIKI_HREF)) return null;
+  try {
+    return decodeURIComponent(href.slice(WIKI_HREF.length));
+  } catch {
+    return null;
+  }
+}
+
 /** Whether a page's text or relations point at this name. */
 export function pointsAt(entry: { body: string; links: Array<{ to: string }> }, name: string) {
   const key = nameKey(name);
   return entry.links.some((l) => nameKey(l.to) === key) || linkedNames(entry.body).some((n) => nameKey(n) === key);
 }
 
-/** The headings in an article (# to ###), for its contents list. Lines inside ``` blocks don't count. */
+/** The words in a piece of Markdown, without its marks. */
+const wordsOf = (node: Nodes): string => ("value" in node ? node.value : "alt" in node ? (node.alt ?? "") : "children" in node ? node.children.map(wordsOf).join("") : "");
+
+/** The headings in an article (# to ###), for its contents list. Read by the parser that draws the page, so the two always match. */
 export function headings(text: string): Array<{ level: number; text: string }> {
-  let fenced = false;
-  const found: Array<{ level: number; text: string }> = [];
-  for (const line of text.split("\n")) {
-    if (line.trimStart().startsWith("```")) fenced = !fenced;
-    const match = fenced ? null : /^(#{1,3})\s+(.+?)\s*#*$/.exec(line);
-    if (match) found.push({ level: match[1].length, text: match[2].replace(LINK, (_, name: string, shown?: string) => shown || name).replace(/[*_`]/g, "") });
-  }
-  return found;
+  const find = (node: Nodes): Array<{ level: number; text: string }> => {
+    if (node.type === "heading") return node.depth <= 3 ? [{ level: node.depth, text: wordsOf(node) }] : [];
+    return "children" in node ? node.children.flatMap(find) : [];
+  };
+  return find(fromMarkdown(toMarkdown(text)));
 }

@@ -12,7 +12,7 @@ import { cn } from "@/lib/cn";
 import { knownWords, wordsIn } from "@/lib/spelling";
 import { STORY_LIMITS, chapterName, countWords, type Chapter, type ChapterText, type HelpAction, type Story } from "@/lib/stories";
 import type { World } from "@/lib/worlds";
-import { boardStore, textStore, useAutosave, type Autosave } from "./autosave";
+import { boardStore, textStore, useAutosave, type Autosave, type AutosaveState } from "./autosave";
 import { Dictionary, useDictionary } from "./dictionary";
 import { Editor, typeOver, type Range } from "./editor";
 import { LightspeedMark } from "./icons";
@@ -42,7 +42,8 @@ export function Write({ world, storyId, chapterId }: { world: World; storyId: st
 function Desk({ world, story, menu, chapterId }: { world: World; story: Story; menu: ReactNode; chapterId: string | null }) {
   const router = useRouter();
   const board = boardStore(world.id, story);
-  const { value: chapters } = useAutosave(board);
+  const boardState = useAutosave(board);
+  const chapters = boardState.value;
   useEffect(() => board.adopt({ value: story.board, rev: story.boardRev }), [board, story]);
   const index = Math.max(0, chapters.findIndex((c) => c.id === chapterId));
   const chapter = chapters[index] as Chapter | undefined;
@@ -53,6 +54,7 @@ function Desk({ world, story, menu, chapterId }: { world: World; story: Story; m
   });
 
   const href = (id: string) => worldHref(world.id, { tab: "write", story: story.id, chapter: id });
+  const full = chapters.length >= STORY_LIMITS.chapters;
   function addChapter() {
     const made: Chapter = { id: newStoryId("ch"), title: "", scenes: [] };
     board.change([...chapters, made]);
@@ -77,9 +79,11 @@ function Desk({ world, story, menu, chapterId }: { world: World; story: Story; m
   const picker = (
     <div className="flex items-center gap-1 max-sm:order-last max-sm:w-full lg:hidden">
       <Select aria-label="Chapter" options={names} value={names[index]} onChange={(e) => router.push(href(chapters[names.indexOf(e.target.value)].id))} className="sm:max-w-60" />
-      <Button variant="quiet" aria-label="New chapter" title="New chapter" onClick={addChapter} className="px-3!">
-        <Plus size={17} aria-hidden="true" />
-      </Button>
+      {!full && (
+        <Button variant="quiet" aria-label="New chapter" title="New chapter" onClick={addChapter} className="px-3!">
+          <Plus size={17} aria-hidden="true" />
+        </Button>
+      )}
     </div>
   );
   const list = (
@@ -99,7 +103,7 @@ function Desk({ world, story, menu, chapterId }: { world: World; story: Story; m
           </li>
         ))}
       </ol>
-      {chapters.length < STORY_LIMITS.chapters && (
+      {!full && (
         <Button size="sm" variant="quiet" className="self-start text-muted" onClick={addChapter}>
           <Plus size={15} aria-hidden="true" />
           New chapter
@@ -116,11 +120,12 @@ function Desk({ world, story, menu, chapterId }: { world: World; story: Story; m
           {menu}
           {picker}
         </div>
+        <SaveProblem store={board} state={boardState} what="storyboard" />
         <div className="mx-auto max-w-[70ch] pt-10">{error ? <ErrorNote>{problemOf(error)}</ErrorNote> : <LoadingRows count={3} />}</div>
       </div>
     );
   }
-  return <ChapterDesk key={chapter.id} world={world} story={story} board={board} chapter={chapter} index={index} loaded={loaded} menu={menu} picker={picker} list={list} />;
+  return <ChapterDesk key={chapter.id} world={world} story={story} board={board} boardState={boardState} chapter={chapter} index={index} loaded={loaded} menu={menu} picker={picker} list={list} />;
 }
 
 const PANELS = [
@@ -143,6 +148,7 @@ function ChapterDesk({
   world,
   story,
   board,
+  boardState,
   chapter,
   index,
   loaded,
@@ -152,7 +158,9 @@ function ChapterDesk({
 }: {
   world: World;
   story: Story;
+  /** The storyboard, which holds the chapters' titles. */
   board: Autosave<Chapter[]>;
+  boardState: AutosaveState<Chapter[]>;
   chapter: Chapter;
   index: number;
   loaded: ChapterText;
@@ -189,12 +197,13 @@ function ChapterDesk({
           <span aria-hidden="true" className="text-muted max-sm:hidden">
             ·
           </span>
-          <SaveNote store={store} state={state} />
+          {state.status === "saved" ? <SaveNote store={board} state={boardState} /> : <SaveNote store={store} state={state} />}
           <Button variant="quiet" aria-expanded={sheet} aria-label="Scenes, spelling, dictionary and Lightspeed" title="Scenes, spelling, dictionary and Lightspeed" onClick={() => setSheet(true)} className="px-3! xl:hidden">
             <PanelRight size={18} aria-hidden="true" />
           </Button>
         </div>
         <SaveProblem store={store} state={state} what="chapter" />
+        <SaveProblem store={board} state={boardState} what="storyboard" />
       </div>
       <div className="mx-auto flex w-full max-w-[1320px] flex-1 items-start gap-8 px-4 sm:px-6 xl:gap-10">
         {list}
@@ -326,7 +335,12 @@ function Spelling({
   const [problem, setProblem] = useState("");
   const wrong = useMemo(() => {
     const found = new Map<string, Range[]>();
-    if (on) for (const w of wordsIn(text)) if (isWrong(w.word)) found.set(w.word, [...(found.get(w.word) ?? []), { start: w.start, end: w.end }]);
+    if (on) for (const w of wordsIn(text)) {
+      if (!isWrong(w.word)) continue;
+      const ranges = found.get(w.word);
+      if (ranges) ranges.push({ start: w.start, end: w.end });
+      else found.set(w.word, [{ start: w.start, end: w.end }]);
+    }
     return [...found];
   }, [text, on, isWrong]);
 
@@ -410,6 +424,7 @@ function Helper({
   const selection = chosen.trim();
   const start = picked.start + (chosen.length - chosen.trimStart().length);
   const range: Range = { start, end: start + selection.length };
+  const tooLong = selection.length > STORY_LIMITS.selection;
 
   async function run(action: HelpAction, words = "") {
     setBusy(action);
@@ -505,12 +520,12 @@ function Helper({
             <li key={a.id}>
               <button
                 type="button"
-                disabled={a.id === "rewrite" && !selection}
+                disabled={a.id === "rewrite" && (!selection || tooLong)}
                 onClick={() => void run(a.id)}
                 className="flex min-h-14 w-full flex-col justify-center py-2.5 text-left transition-colors duration-150 enabled:hover:bg-hover/50 disabled:cursor-not-allowed disabled:text-muted"
               >
                 <span className="text-[15px] font-medium">{a.label}</span>
-                <span className="text-[13.5px] text-muted">{a.id === "rewrite" && selection ? wordsOf(countWords(selection)) + " selected" : a.hint}</span>
+                <span className="text-[13.5px] text-muted">{a.id !== "rewrite" || !selection ? a.hint : tooLong ? `Select a shorter passage, up to ${STORY_LIMITS.selection.toLocaleString("en-SG")} characters` : `${wordsOf(countWords(selection))} selected`}</span>
               </button>
             </li>
           ))}

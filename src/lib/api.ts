@@ -78,6 +78,7 @@ import type {
 import type { ChapterText, Chapter, DictionaryWord, HelpAction, Story, StorySummary } from "./stories";
 import type { CanonCheck, Category, EntryDraft, Era, World, WorldCard, WorldEntry, WorldInvite, WorldMessage, WorldPerson, WorldSummary } from "./worlds";
 import type { MapShape } from "./world-map";
+import { loginPath } from "./return-to";
 
 /** Keys the screens use to cache each kind of data (see `useSWR`). */
 export const keys = {
@@ -159,7 +160,7 @@ export function go(path: string) {
 function redirectFor(status: number, code?: string) {
   if (typeof window === "undefined") return;
   const path = window.location.pathname;
-  if (status === 401 && path !== "/login" && path !== "/signup") go("/login");
+  if (status === 401 && path !== "/login" && path !== "/signup") go(loginPath(path + window.location.search));
   if (status === 403 && (code === "waiting" || code === "suspended") && path !== "/pending") go("/pending");
   // Not on admin pages: on the admin host "/" leads back to /admin (the admin gate explains instead).
   if (status === 403 && code === "not-admin" && !path.startsWith("/admin")) go("/");

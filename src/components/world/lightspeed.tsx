@@ -24,7 +24,8 @@ export function Lightspeed({ world, say }: { world: World; say: string }) {
   const { data: messages, error } = useSWR(keys.worldChat(world.id), () => getWorldChat(world.id));
   const { data: asking } = useSWR<string | null>(askingKey(world.id), null);
   const [problem, setProblem] = useState("");
-  const [unsent, setUnsent] = useState(say);
+  /** What the box starts with, and how many times a message has come back to it. */
+  const [unsent, setUnsent] = useState({ text: say, times: 0 });
   /** The latest question, kept at the top so its answer and cards read downwards from there. */
   const lastRef = useRef<HTMLDivElement>(null);
   const count = (messages?.length ?? 0) + (asking ? 1 : 0);
@@ -38,11 +39,10 @@ export function Lightspeed({ world, say }: { world: World; say: string }) {
     await mutate(askingKey(world.id), text, { revalidate: false });
     try {
       await mutate(keys.worldChat(world.id), await askWorld(world.id, text), { revalidate: false });
-      setUnsent("");
     } catch (e) {
       setProblem(problemOf(e));
       // Back in the box, so it isn't lost.
-      setUnsent(text);
+      setUnsent((was) => ({ text, times: was.times + 1 }));
     }
     await mutate(askingKey(world.id), null, { revalidate: false });
     void mutate(keys.myUsage);
@@ -134,8 +134,8 @@ export function Lightspeed({ world, say }: { world: World; say: string }) {
       <div className="sticky bottom-0 border-t border-line bg-canvas/85 px-4 py-3 backdrop-blur-md group-has-[[data-entry-form]]/ask:hidden sm:px-6">
         <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2">
           {problem && <ErrorNote>{problem}</ErrorNote>}
-          {/* A new key puts the text in the box: a question brought from another tab, or one that failed to send. */}
-          <Composer key={unsent} initial={unsent} onSend={send} disabled={Boolean(asking)} placeholder={`Ask Lightspeed about ${world.name}`} allowFiles={false} />
+          {/* A new key puts the text in the box again when it failed to send. */}
+          <Composer key={unsent.times} initial={unsent.text} onSend={send} disabled={Boolean(asking)} placeholder={`Ask Lightspeed about ${world.name}`} allowFiles={false} />
         </div>
       </div>
     </div>

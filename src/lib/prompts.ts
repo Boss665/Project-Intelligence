@@ -210,7 +210,6 @@ export const WORLD_GUARD =
 
 export function buildSystemPrompt(session: PromptSession, blocks: Partial<Record<PromptBlock, string>> = {}) {
   const pick = (block: PromptBlock) => (blocks[block] ?? DEFAULT_PROMPTS[block]).trim();
-  if (session.mode === "world") return [pick("world"), WORLD_GUARD, session.instructions?.trim() ?? ""].filter(Boolean).join("\n\n");
   const general = session.mode === "general";
   const stageBlock = stageBlockFor(session.mode, session.level);
   const levelBlock = levelBlockFor(session.mode, session.level);
@@ -226,6 +225,7 @@ export function buildSystemPrompt(session: PromptSession, blocks: Partial<Record
   };
   const fill = (text: string) =>
     PROMPT_VALUES.reduce((out, key) => out.split(key).join(values[key]), text);
+  if (session.mode === "world") return [fill(pick("world")), WORLD_GUARD, session.instructions?.trim() ?? ""].filter(Boolean).join("\n\n");
   const topics = !general && stageOfLevel(session.level) === "primary" ? primaryTopics(session.level, session.subject, session.profile?.stream) : "";
   const sessionText = [
     fill(SESSION_TEMPLATE) + (subject ? ` | ${subject}` : ""),

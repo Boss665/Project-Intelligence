@@ -1,7 +1,7 @@
 "use client";
 
 import { Pencil, Plus, Search, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Button, ErrorNote, LoadingRows } from "@/components/ui/core";
 import { Field, Input } from "@/components/ui/form";
@@ -109,12 +109,18 @@ function WordForm({ word, save, onDone }: { word?: DictionaryWord; save: (word: 
   const [meaning, setMeaning] = useState(word?.meaning ?? "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  /** Whether the form is still open when a save comes back; by then another may be. */
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => void (open.current = false);
+  }, []);
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     try {
       await save(text, meaning);
-      onDone();
+      if (open.current) onDone();
     } catch (e) {
       setProblem(problemOf(e));
       setBusy(false);

@@ -272,13 +272,13 @@ Open https://home.nightfall-lightspeedai.xyz: the browser asks for the gate (use
 The same app also serves Nightfall Worldbuilder, at `https://worldbuilder.nightfall-lightspeedai.xyz`. It's in private testing: anyone can reach the sign-in page, but only the admin and people on the **Contributor** plan get past it.
 
 1. Add a DNS **A** record for `worldbuilder` pointing to `213.35.114.162` (orange cloud on, if Cloudflare is in front). Check it with `getent hosts worldbuilder.nightfall-lightspeedai.xyz`.
-2. Add the site to the Caddyfile (only added once), check it and restart Caddy. If the shared Cloudflare configuration is already in place, the command imports it. Its size limit is 3MB, not the Chat site's 1MB, because a large map is saved in one go.
+2. Add the site to the Caddyfile (only added once), check it and restart Caddy. If the shared Cloudflare configuration is already in place, the command imports it. Its size limit is 25MB, not the Chat site's 1MB, because a map or a storyboard is saved in one go; the app has its own, lower limits.
 
 ```bash
 cd /opt/routing-stack
 PROXY='reverse_proxy web:3000'
 if grep -qF '(nightfall_cloudflare)' Caddyfile; then PROXY='import nightfall_cloudflare'; fi
-grep -q '^worldbuilder\.nightfall-lightspeedai\.xyz' Caddyfile || printf '\nworldbuilder.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 3MB\n\t}\n\t%s\n}\n' "$PROXY" >> Caddyfile
+grep -q '^worldbuilder\.nightfall-lightspeedai\.xyz' Caddyfile || printf '\nworldbuilder.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 25MB\n\t}\n\t%s\n}\n' "$PROXY" >> Caddyfile
 docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &&
   docker compose restart caddy
 ```

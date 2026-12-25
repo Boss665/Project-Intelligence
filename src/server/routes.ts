@@ -57,6 +57,7 @@ import {
   DEFAULT_BILLING,
   linkCodeFor,
   listPayments,
+  setPlan,
   settlePayment,
   startTrial,
 } from "./billing";
@@ -1504,9 +1505,7 @@ const listParents: Handler = () => {
 const patchStudent: Handler = async ({ request, params }) => {
   const input = await body(request);
   if (input.planId !== undefined) {
-    db()
-      .prepare("UPDATE users SET plan_id = ? WHERE id = ? AND role IN ('student', 'member')")
-      .run(planId(input.planId), params.id);
+    setPlan(params.id, planId(input.planId));
   }
   if (input.status !== undefined) {
     const status = oneOf(input.status, ["active", "suspended"] as const, "Unknown status.");

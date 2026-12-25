@@ -6,7 +6,7 @@ export interface Found {
   end: number;
 }
 
-const WORD = /[\p{Script=Latin}\p{M}\p{N}_]+(?:['’][\p{Script=Latin}\p{M}]+)*/gu;
+const WORD = /[\p{Script=Latin}\p{M}\p{N}_]+(?:['’][\p{Script=Latin}\p{M}\p{N}_]+)*/gu;
 
 /** Every word worth checking. Numbers, words with a digit in them and other scripts are left alone. */
 export function wordsIn(text: string): Found[] {

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ADMIN_URL, MAIN_DOMAIN } from "@/lib/config";
+import { loginPath } from "@/lib/return-to";
 import { adminIpAllowed, clientIp } from "@/server/client-ip";
 
 const hostList = (value: string) =>
@@ -119,7 +120,7 @@ export function proxy(request: NextRequest) {
     if (Object.hasOwn(own.moved, path)) return NextResponse.redirect(`${scheme}://${host}${own.moved[path]}`);
     // The folder itself isn't an address.
     if (under(path, [own.dir])) return NextResponse.redirect(`${scheme}://${host}/`);
-    if (!OPEN_PATHS.includes(path) && !request.cookies.has("sid")) return NextResponse.redirect(`${scheme}://${host}/login`);
+    if (!OPEN_PATHS.includes(path) && !request.cookies.has("sid")) return NextResponse.redirect(`${scheme}://${host}${loginPath(path + search)}`);
     return NextResponse.rewrite(new URL(`${own.dir}${path === "/" ? "" : path}${search}`, request.url));
   }
 

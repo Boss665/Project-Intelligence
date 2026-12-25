@@ -32,7 +32,7 @@ export function WorldScreen() {
   const id = params.get("id") ?? "";
   const tab = TABS.find((t) => t.id === params.get("tab"))?.id ?? "wiki";
   const { world, error } = useWorld(id);
-  useSharedWorld(id, (world?.people ?? 0) > 0);
+  useSharedWorld(id, world?.shared ?? false);
 
   // On a phone the row of tabs scrolls; keep the open one in view.
   const tabsRef = useCallback((nav: HTMLElement | null) => {

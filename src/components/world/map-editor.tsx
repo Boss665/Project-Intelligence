@@ -2,7 +2,7 @@
 
 import { Maximize2, Minus, MousePointer2, Mountain, Plus, Route, SquareDashed, MapPin, Trash2, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Button, ButtonLink, ErrorNote } from "@/components/ui/core";
 import { Field, Input } from "@/components/ui/form";
 import { createEntry } from "@/lib/api";
@@ -135,7 +135,11 @@ export function MapEditor({ world, focus }: { world: World; focus: string | null
 
   /* ---------- saving ---------- */
 
-  useEffect(() => store.adopt({ value: world.map, rev: world.mapRev }), [store, world]);
+  /** Shows someone else's newer map, but not in the middle of a drag: the shape being dragged is from the map it started on. */
+  const catchUp = useCallback(() => {
+    if (!drag.current) store.adopt({ value: world.map, rev: world.mapRev });
+  }, [store, world]);
+  useEffect(catchUp, [catchUp]);
   useEffect(() => () => void store.save(), [store]);
 
   /* ---------- changing the map ---------- */
@@ -154,7 +158,8 @@ export function MapEditor({ world, focus }: { world: World; focus: string | null
     // Coasts usually come in several strokes; anything else is named next.
     if (kind !== "land") setTool("select");
   }
-  const update = (id: string, change: Partial<MapShape>, group?: string) => store.change(shapes.map((s) => (s.id === id ? { ...s, ...change } : s)), group);
+  // From the map as it is now, as a page made for a shape comes back a while after it was asked for.
+  const update = (id: string, change: Partial<MapShape>, group?: string) => store.change(store.snapshot().value.map((s) => (s.id === id ? { ...s, ...change } : s)), group);
   function remove(id: string) {
     store.change(shapes.filter((s) => s.id !== id));
     setSelected(null);
@@ -280,12 +285,14 @@ export function MapEditor({ world, focus }: { world: World; focus: string | null
       else if (drawing.length < MAP_LIMITS.points) setDrawing([...drawing, snapped(toMap(at))]);
       setPlacing(null);
     }
+    catchUp();
   }
   function onPointerCancel(event: ReactPointerEvent<SVGSVGElement>) {
     pointers.current.delete(event.pointerId);
     if (drag.current?.kind === "stroke") setDrawing([]);
     drag.current = null;
     setDragged(null);
+    catchUp();
   }
 
   /* ---------- keyboard ---------- */

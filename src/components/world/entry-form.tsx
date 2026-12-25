@@ -11,8 +11,12 @@ import { CategoryPicker } from "./categories";
 import { TypeIcon } from "./type-icon";
 import { problemOf } from "./use-world";
 
-/** A year typed in a box, or null while it's empty or not a number. */
-export const parseYear = (text: string) => (/^\s*[-−]?\d[\d,\s]*$/.test(text) ? Number(text.replace("−", "-").replace(/[,\s]/g, "")) : null);
+/** A year typed in a box, or null while it's empty, not a number or further off than a world goes. */
+export function parseYear(text: string) {
+  if (!/^\s*[-−]?\d[\d,\s]*$/.test(text)) return null;
+  const year = Number(text.replace("−", "-").replace(/[,\s]/g, ""));
+  return Math.abs(year) <= WORLD_LIMITS.year ? year : null;
+}
 const yearText = (year: number | null) => (year === null ? "" : String(year));
 
 /**
@@ -55,7 +59,7 @@ export function EntryForm({
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     if (draft.type === "event" && ((years.start.trim() && parseYear(years.start) === null) || (years.end.trim() && parseYear(years.end) === null))) {
-      setProblem("Write years as whole numbers, such as 1204 or -300. For anything else, use the date in the world's own words.");
+      setProblem(`Write years as whole numbers, such as 1204 or -300, up to ${WORLD_LIMITS.year.toLocaleString("en-SG")}. For anything else, use the date in the world's own words.`);
       return;
     }
     setBusy(true);
@@ -179,6 +183,7 @@ function ArticleBox({ value, onChange, pages, world }: { value: string; onChange
   /** Where the open [[ starts and what's typed after it, or null when none is open. */
   const [open, setOpen] = useState<{ at: number; typed: string } | null>(null);
   const [pick, setPick] = useState(0);
+  const [full, setFull] = useState(false);
   const menuId = useId();
   const id = useId();
 
@@ -188,6 +193,8 @@ function ArticleBox({ value, onChange, pages, world }: { value: string; onChange
     const starts = pages.filter((p) => nameKey(p.name).startsWith(key));
     return [...starts, ...pages.filter((p) => !starts.includes(p) && nameKey(p.name).includes(key))].slice(0, 6);
   }, [open, pages]);
+  // The list can get shorter while it's open, when someone else deletes a page.
+  const at = Math.min(pick, matches.length - 1);
 
   function look(box: HTMLTextAreaElement) {
     const typed = /\[\[([^[\]|\n]*)$/.exec(box.value.slice(0, box.selectionStart));
@@ -197,7 +204,11 @@ function ArticleBox({ value, onChange, pages, world }: { value: string; onChange
 
   /** Writes text over part of the box and leaves the cursor after it. */
   function write(from: number, to: number, text: string, cursor = from + text.length) {
-    onChange(value.slice(0, from) + text + value.slice(to));
+    const next = value.slice(0, from) + text + value.slice(to);
+    setFull(next.length > WORLD_LIMITS.body);
+    // The end would be cut off when it's saved.
+    if (next.length > WORLD_LIMITS.body) return;
+    onChange(next);
     // After React has put the new text in the box.
     requestAnimationFrame(() => {
       const box = ref.current;
@@ -219,10 +230,10 @@ function ArticleBox({ value, onChange, pages, world }: { value: string; onChange
     if (!open || matches.length === 0) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      setPick((p) => (p + (event.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+      setPick((at + (event.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
     } else if (event.key === "Enter" || event.key === "Tab") {
       event.preventDefault();
-      choose(matches[pick].name);
+      choose(matches[at].name);
     } else if (event.key === "Escape") {
       setOpen(null);
     }
@@ -254,10 +265,11 @@ function ArticleBox({ value, onChange, pages, world }: { value: string; onChange
         aria-expanded={Boolean(open) && matches.length > 0}
         aria-controls={menuId}
         aria-autocomplete="list"
-        aria-activedescendant={open && matches.length > 0 ? `${menuId}-${pick}` : undefined}
+        aria-activedescendant={open && matches.length > 0 ? `${menuId}-${at}` : undefined}
         value={value}
         onChange={(e) => {
           onChange(e.target.value);
+          setFull(false);
           look(e.target);
         }}
         onSelect={(e) => look(e.currentTarget)}
@@ -268,6 +280,7 @@ function ArticleBox({ value, onChange, pages, world }: { value: string; onChange
         className="auto-grow min-h-72 font-prose text-[16.5px]"
         placeholder={"What everyone in the world knows, and what they don't.\n\n## A heading\n\nType [[ to link to another page."}
       />
+      {full && <ErrorNote>There&apos;s no room for that link. Shorten the article first.</ErrorNote>}
       <div className="flex flex-wrap justify-between gap-x-4 text-xs text-muted">
         <span>
           <code className="font-mono">[[Page name]]</code> links a page, <code className="font-mono">##</code> starts a heading, <code className="font-mono">**bold**</code>, <code className="font-mono">*italic*</code>
@@ -285,7 +298,7 @@ function ArticleBox({ value, onChange, pages, world }: { value: string; onChange
                 key={page.id}
                 id={`${menuId}-${i}`}
                 role="option"
-                aria-selected={i === pick}
+                aria-selected={i === at}
                 // Keeps the box focused; losing focus would close this list before the click lands.
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => choose(page.name)}

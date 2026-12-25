@@ -161,9 +161,11 @@ export function saveBoard(user: UserRow, worldId: string, id: string, input: Inp
   if (Number(input.rev) !== row.board_rev) throw new HttpError(409, STALE, "stale");
   const entryIds = new Set((db().prepare("SELECT id FROM world_entries WHERE world_id = ?").all(worldId) as Array<{ id: string }>).map((e) => e.id));
   const board = readBoard(input.board, entryIds);
+  const saved = JSON.stringify(board);
+  if (saved.length > LIMITS.board) throw new HttpError(400, "This storyboard is too big to save. Delete some sketches or scenes, or plan the rest as another story.");
   const now = Date.now();
   together(() => {
-    db().prepare("UPDATE world_stories SET board = ?, board_rev = board_rev + 1, updated_at = ? WHERE id = ?").run(JSON.stringify(board), now, id);
+    db().prepare("UPDATE world_stories SET board = ?, board_rev = board_rev + 1, updated_at = ? WHERE id = ?").run(saved, now, id);
     // Text whose chapter was deleted waits a while, so undoing the deletion brings it back.
     const here = JSON.stringify(board.map((c) => c.id));
     db().prepare("UPDATE world_texts SET gone_at = ? WHERE story_id = ? AND gone_at IS NULL AND chapter_id NOT IN (SELECT value FROM json_each(?))").run(now, id, here);
@@ -216,7 +218,6 @@ export function saveText(user: UserRow, worldId: string, id: string, chapterId: 
 
 /** Most characters of the chapter the AI reads (about 4k tokens): the end of it, or around the selection. */
 const CHAPTER_CHARS = 16_000;
-const SELECTION_CHARS = 6000;
 
 const TASK: Record<HelpAction, string> = {
   ideas: "Suggest three really different things that could happen next in this chapter. Two or three sentences each, as a numbered list. Follow the scenes planned for it if there are any left.",
@@ -232,9 +233,11 @@ export async function helpWrite(user: UserRow, worldId: string, id: string, chap
   const action = HELP_ACTIONS.find((a) => a === input.action);
   if (!action) throw new HttpError(400, "Pick something for Lightspeed to do.");
   const request = prose(input.request, 2000);
-  const selection = prose(input.selection, SELECTION_CHARS);
+  const selection = prose(input.selection, LIMITS.selection);
   if (action === "ask" && !request) throw new HttpError(400, "Type a message first.");
   if (action === "rewrite" && !selection) throw new HttpError(400, "Select the passage to rewrite first.");
+  // Refused, not cut short: the rewrite replaces everything that was selected.
+  if (action === "rewrite" && String(input.selection).trim().length > LIMITS.selection) throw new HttpError(400, `Select up to ${LIMITS.selection.toLocaleString("en-SG")} characters to rewrite at once.`);
   const { text } = readText(id, chapterId);
   if (!text.trim() && action !== "ask" && action !== "ideas") throw new HttpError(400, "Write something first, so there's something to go on.");
 
