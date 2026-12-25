@@ -47,7 +47,9 @@ function str(value: unknown, max: number) {
 function toPaper(row: PaperRow): Paper {
   const sections = JSON.parse(row.sections) as PaperSection[];
   const ids = sections.flatMap((s) => s.questionIds);
-  const marks = ids.map((id) => getQuestion(id)?.marks ?? 0);
+  const { marks } = db()
+    .prepare("SELECT COALESCE(SUM(json_extract(q.data, '$.marks')), 0) AS marks FROM json_each(?) j JOIN questions q ON q.id = j.value")
+    .get(JSON.stringify(ids)) as { marks: number };
   return {
     id: row.id,
     title: row.title,
@@ -60,7 +62,7 @@ function toPaper(row: PaperRow): Paper {
     sections,
     shortfalls: JSON.parse(row.shortfalls) as Shortfall[],
     questionCount: ids.length,
-    totalMarks: marks.reduce((a, b) => a + b, 0),
+    totalMarks: marks,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

@@ -210,7 +210,7 @@ docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddy
 
 Caddy gets the HTTPS certificates for the new names by itself on the first visit. Open https://nightfall-lightspeedai.xyz: you should see the products page, and **Open Nightfall Study** should take you to `app.`. Until the DNS records exist, Caddy logs certificate errors for these names; the app on `app.` keeps working.
 
-When Worldbuilder or Tactical Simulator launch, they get their own subdomain (`worldbuilder.`, `tactical.`) and their own Caddy block.
+Worldbuilder has its own subdomain and Caddy block: see [step 6d](#6d-put-worldbuilder-on-worldbuilder). Tactical Simulator will get `tactical.` when it launches.
 
 ### 6b. Put the Chat site on `chat.`
 
@@ -266,6 +266,26 @@ To undo: `cp Caddyfile.before-home Caddyfile && docker compose restart caddy`.
 Open https://home.nightfall-lightspeedai.xyz: the browser asks for the gate (user `admin`), then the app's sign-in. Sign in as the admin; you land on Users & access. Each site has its own sign-in, so you sign in on `home.` once even if you're signed in on `app.`.
 
 **Until `home.` works**, `/admin` on `app.` sends you to an address that doesn't answer yet. To keep the admin panel on `app.` for now, add `ADMIN_HOSTS=` (empty) to `web.env` and run `docker compose up -d web`; take the line out once `home.` is ready.
+
+### 6d. Put Worldbuilder on `worldbuilder.`
+
+The same app also serves Nightfall Worldbuilder, at `https://worldbuilder.nightfall-lightspeedai.xyz`. It's in private testing: anyone can reach the sign-in page, but only the admin and people on the **Contributor** plan get past it.
+
+1. Add a DNS **A** record for `worldbuilder` pointing to `213.35.114.162` (orange cloud on, if Cloudflare is in front). Check it with `getent hosts worldbuilder.nightfall-lightspeedai.xyz`.
+2. Add the site to the Caddyfile (only added once), check it and restart Caddy. If the shared Cloudflare configuration is already in place, the command imports it. Its size limit is 25MB, not the Chat site's 1MB, because a map or a storyboard is saved in one go; the app has its own, lower limits.
+
+```bash
+cd /opt/routing-stack
+PROXY='reverse_proxy web:3000'
+if grep -qF '(nightfall_cloudflare)' Caddyfile; then PROXY='import nightfall_cloudflare'; fi
+grep -q '^worldbuilder\.nightfall-lightspeedai\.xyz' Caddyfile || printf '\nworldbuilder.nightfall-lightspeedai.xyz {\n\tencode zstd gzip\n\trequest_body {\n\t\tmax_size 25MB\n\t}\n\t%s\n}\n' "$PROXY" >> Caddyfile
+docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &&
+  docker compose restart caddy
+```
+
+3. Turnstile: as for `chat.`, `nightfall-lightspeedai.xyz` in the widget's hostnames covers `worldbuilder.` too.
+
+Open https://worldbuilder.nightfall-lightspeedai.xyz and sign in as the admin. To let in a tester, put them on the Contributor plan under **Users & access**; they then see a Worldbuilder link in Study's and Chat's sidebars.
 
 ### 7. Protect against floods (DDoS)
 
@@ -374,9 +394,9 @@ Leave Stripe's **Managed Payments** (merchant of record) off: the app opens ordi
 
 ### 10. Only accept traffic from Cloudflare (Authenticated Origin Pulls)
 
-Use this procedure on fresh installs and on existing Caddyfiles that already have client authentication on some hosts. It covers the apex, `www.`, `app.`, `chat.` and `home.` hostnames.
+Use this procedure on fresh installs and on existing Caddyfiles that already have client authentication on some hosts. It covers the apex, `www.`, `app.`, `chat.`, `home.` and `worldbuilder.` hostnames.
 
-1. In Cloudflare DNS, confirm all five records are **Proxied**. Set **SSL/TLS → Overview** to **Full (strict)**. Enable zone-wide **Authenticated Origin Pulls** under **SSL/TLS → Origin Server**. The Caddy configuration below uses Cloudflare's shared origin-pull certificate. Keep the hosting firewall restricted to Cloudflare ranges. If the zone uses a custom origin-pull certificate, use its corresponding trust certificate instead.
+1. In Cloudflare DNS, confirm all six records are **Proxied**. Set **SSL/TLS → Overview** to **Full (strict)**. Enable zone-wide **Authenticated Origin Pulls** under **SSL/TLS → Origin Server**. The Caddy configuration below uses Cloudflare's shared origin-pull certificate. Keep the hosting firewall restricted to Cloudflare ranges. If the zone uses a custom origin-pull certificate, use its corresponding trust certificate instead.
 2. Back up the current Caddyfile and download the trust certificate. Verify that it parses as a certificate before mounting it.
 
    ```bash
@@ -490,11 +510,13 @@ cd /opt/routing-stack && docker compose up -d web
 | `ADMIN_PASSWORD` | The admin's password. Change it here; the new one works after `docker compose up -d web`. |
 | `ADMIN_NAME` | The name shown for the admin in the app (optional). |
 | `ADMIN_BACKUP_HASH` | The hash of the admin's backup code, a second way to sign in as the admin. Made by the command in [step 9](#9-admin-backup-code-second-sign-in-step); never type the code itself here. |
-| `RESEND_API_KEY` | The API key from [Resend](https://resend.com) (starts with `re_`), used to email password-reset links. Without it, "Forgot password?" says it sent an email but nothing goes out (see [password-reset email](#password-reset-email)). |
+| `RESEND_API_KEY` | The API key from [Resend](https://resend.com) (starts with `re_`), used to email password-reset links and Worldbuilder invitations. Without it, "Forgot password?" says it sent an email but nothing goes out (see [password-reset email](#password-reset-email)). |
 | `MAIL_FROM` | Who reset emails come from, on a domain you verified in Resend, e.g. `Nightfall Study <no-reply@nightfall-lightspeedai.xyz>`. |
 | `APP_ORIGIN` | Optional. The app's public address, used for the link in reset emails. Defaults to `https://app.nightfall-lightspeedai.xyz`. |
 | `CHAT_ORIGIN` | Optional. The Chat site's public address, used for reset links asked for there and for Study's old `/chat` link. Defaults to `https://chat.nightfall-lightspeedai.xyz`. |
 | `CHAT_HOSTS` | Optional. Hosts that show the Chat site, comma-separated. Defaults to `chat.nightfall-lightspeedai.xyz,chat.localhost`. |
+| `WORLD_ORIGIN` | Optional. Worldbuilder's public address, used in invitations and for reset links asked for there. Defaults to `https://worldbuilder.nightfall-lightspeedai.xyz`. |
+| `WORLD_HOSTS` | Optional. Hosts that show Worldbuilder, comma-separated. Defaults to `worldbuilder.nightfall-lightspeedai.xyz,worldbuilder.localhost`. |
 | `ADMIN_HOSTS` | Optional. Hosts that show the admin panel, comma-separated. Defaults to `home.nightfall-lightspeedai.xyz,home.localhost`. Set it empty (`ADMIN_HOSTS=`) to serve the admin panel on every host, as before (see [step 6c](#6c-put-the-admin-panel-on-home)). |
 | `ADMIN_ORIGIN` | Optional. Where `/admin` on the other sites is sent. Defaults to `https://home.nightfall-lightspeedai.xyz`. |
 | `APP_SECRET` | Optional. The secret that encrypts saved API keys. Leave it out and the app makes one and keeps it in the data volume, which is the simplest choice. |

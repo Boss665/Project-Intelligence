@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ADMIN_URL, MAIN_DOMAIN } from "@/lib/config";
+import { loginPath } from "@/lib/return-to";
 import { adminIpAllowed, clientIp } from "@/server/client-ip";
 
 const hostList = (value: string) =>
@@ -20,6 +21,9 @@ const SITE_HOSTS = hostList(process.env.SITE_HOSTS ?? `${MAIN_DOMAIN},www.${MAIN
  */
 const CHAT_HOSTS = hostList(process.env.CHAT_HOSTS ?? `chat.${MAIN_DOMAIN},chat.localhost`);
 
+/** Hosts that show Worldbuilder (src/app/world-app), worldbuilder.localhost included. */
+const WORLD_HOSTS = hostList(process.env.WORLD_HOSTS ?? `worldbuilder.${MAIN_DOMAIN},worldbuilder.localhost`);
+
 /**
  * Hosts that show the admin panel (src/app/admin), for Study and the Chat
  * site alike. On the product subdomains /admin is sent here. Set
@@ -37,16 +41,28 @@ const APP_ORIGIN = (process.env.APP_ORIGIN ?? `https://app.${MAIN_DOMAIN}`).repl
 /** The address of the Chat site, where Study sends its old Chat page. */
 const CHAT_ORIGIN = (process.env.CHAT_ORIGIN ?? `https://chat.${MAIN_DOMAIN}`).replace(/\/+$/, "");
 
+/** The address of Worldbuilder, where the other hosts send its folder. */
+const WORLD_ORIGIN = (process.env.WORLD_ORIGIN ?? `https://worldbuilder.${MAIN_DOMAIN}`).replace(/\/+$/, "");
+
 /** Pages anyone can open without signing in. */
 const OPEN_PATHS = ["/login", "/login/recovery", "/signup", "/forgot", "/reset", "/site"];
 
 /** The Terms and the Refund policy: served on every host, signed in or not. */
 const LEGAL_PATHS = ["/terms", "/refunds"];
 
-/** Where the Chat site's pages live in src/app. */
+/** Where the Chat site's and Worldbuilder's pages live in src/app. */
 const CHAT_DIR = "/chat-app";
+const WORLD_DIR = "/world-app";
 
-/** Study pages: on the Chat site they go to the same page on Study. */
+/** The sites with their own folder of pages: `moved` sends a path to another path on the same site. */
+const OWN_SITES: Array<{ hosts: string[]; dir: string; moved: Record<string, string> }> = [
+  // Old links to the Chat page land on the chat.
+  { hosts: CHAT_HOSTS, dir: CHAT_DIR, moved: { "/chat": "/" } },
+  // Worldbuilder is in private testing: no sign-ups or plans of its own yet.
+  { hosts: WORLD_HOSTS, dir: WORLD_DIR, moved: { "/signup": "/login", "/plans": "/" } },
+];
+
+/** Study pages: on the Chat site and Worldbuilder they go to the same page on Study. */
 const STUDY_ONLY = ["/family", "/study", "/worksheets", "/tutoring", "/syllabus"];
 
 const under = (path: string, prefixes: string[]) => prefixes.some((p) => path === p || path.startsWith(`${p}/`));
@@ -55,9 +71,10 @@ const under = (path: string, prefixes: string[]) => prefixes.some((p) => path ==
  * Four jobs, once admin pages are hidden from addresses outside ADMIN_ALLOWED_IPS:
  * 1. On the main domain, show the product website (src/app/site) at "/" and
  *    send any other path to the same path on the app's subdomain.
- * 2. On the Chat site's host, show the pages in src/app/chat-app at the same
- *    paths ("/" is the chat, "/plans" its plans), and send Study's own pages
- *    (and the admin panel) to Study.
+ * 2. On the Chat site's and Worldbuilder's hosts, show the pages in their
+ *    folder (src/app/chat-app, src/app/world-app) at the same paths ("/" is
+ *    the chat, or the list of worlds), and send Study's own pages (and the
+ *    admin panel) to Study.
  * 3. On the admin host (home.), show the admin panel; everything else goes
  *    to Study. On the product subdomains, /admin goes to the admin host.
  * 4. Send visitors without a sign-in cookie to the sign-in page. This only
@@ -97,17 +114,20 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(`${ADMIN_ORIGIN}${path}${search}`);
   }
 
-  if (CHAT_HOSTS.includes(hostname)) {
+  const own = OWN_SITES.find((site) => site.hosts.includes(hostname));
+  if (own) {
     if (under(path, STUDY_ONLY) || path === "/site") return NextResponse.redirect(`${APP_ORIGIN}${path}${search}`);
-    // Old links to the Chat page and to the folder itself land on the chat.
-    if (path === "/chat" || under(path, [CHAT_DIR])) return NextResponse.redirect(`${scheme}://${host}/`);
-    if (!OPEN_PATHS.includes(path) && !request.cookies.has("sid")) return NextResponse.redirect(`${scheme}://${host}/login`);
-    return NextResponse.rewrite(new URL(`${CHAT_DIR}${path === "/" ? "" : path}${search}`, request.url));
+    if (Object.hasOwn(own.moved, path)) return NextResponse.redirect(`${scheme}://${host}${own.moved[path]}`);
+    // The folder itself isn't an address.
+    if (under(path, [own.dir])) return NextResponse.redirect(`${scheme}://${host}/`);
+    if (!OPEN_PATHS.includes(path) && !request.cookies.has("sid")) return NextResponse.redirect(`${scheme}://${host}${loginPath(path + search)}`);
+    return NextResponse.rewrite(new URL(`${own.dir}${path === "/" ? "" : path}${search}`, request.url));
   }
 
-  // Study: Chat moved to its own site. The folder that holds the Chat site's pages isn't served here.
+  // Study: Chat moved to its own site. The folders that hold the other sites' pages aren't served here.
   if (path === "/chat") return NextResponse.redirect(`${CHAT_ORIGIN}/`);
   if (under(path, [CHAT_DIR])) return NextResponse.redirect(`${CHAT_ORIGIN}${path.slice(CHAT_DIR.length) || "/"}${search}`);
+  if (under(path, [WORLD_DIR])) return NextResponse.redirect(`${WORLD_ORIGIN}${path.slice(WORLD_DIR.length) || "/"}${search}`);
 
   if (OPEN_PATHS.includes(path) || request.cookies.has("sid")) return NextResponse.next();
   return NextResponse.redirect(`${scheme}://${host}/login`);

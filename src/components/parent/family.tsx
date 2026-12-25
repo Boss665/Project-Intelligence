@@ -259,7 +259,7 @@ function ChildCard({
               {!paymentsOpen()
                 ? "Payments aren't available yet during the test launch."
                 : child.access.kind === "paid" && child.access.until
-                ? `Paying again adds more time after ${formatDay(child.access.until)}.`
+                ? `Paying again adds more time after ${formatDay(child.access.until)}. If you change plan, the time left is converted by price.`
                 : child.access.kind === "trial"
                   ? "Choose a plan any time; paid time starts when the trial ends."
                   : "The study tools are locked until a plan is paid for."}

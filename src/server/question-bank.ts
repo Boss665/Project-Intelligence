@@ -648,8 +648,9 @@ export async function reviseWithAI(user: UserRow, id: string, feedback: string):
 }
 
 /** Live questions matching a filter, least used first, then in random order. */
-export function liveCandidates(filter: { subject: string; level: string; topics?: string[]; difficulty?: Difficulty; type?: QuestionType | "any" }) {
+export function liveCandidates(filter: { subject: string; level: string; topics?: string[]; difficulty?: Difficulty; type?: QuestionType | "any"; /** Only questions staff have checked. */ checked?: boolean }) {
   const where = ["subject = ?", "level = ?", "status = 'live'"];
+  if (filter.checked) where.push("needs_check = 0");
   const args: Array<string | number> = [filter.subject, filter.level];
   if (filter.topics?.length) {
     where.push(`topic IN (${filter.topics.map(() => "?").join(", ")})`);

@@ -7,7 +7,7 @@ const contentSecurityPolicy = [
   `script-src 'self' 'unsafe-inline' ${turnstile}`,
   "script-src-attr 'none'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: https:", // QR codes and HTTPS images in Markdown replies.
+  "img-src 'self' data:", // data: is for QR codes.
   `frame-src ${turnstile}`,
   `connect-src 'self' ${turnstile}`,
   "object-src 'none'",

@@ -77,7 +77,8 @@ function pairs(user: UserRow): { pairs: Array<{ front: string; back: string }>; 
   const cards = sets.flatMap((s) => s.cards).filter((c) => c.front?.trim() && c.back?.trim());
   if (cards.length >= 6) return { pairs: shuffle(cards), source: "your flashcards" };
   const bank = SUBJECTS.filter((s) => !s.startsWith("["))
-    .flatMap((subject) => liveCandidates({ subject, level: user.level }))
+    // Unchecked questions may be about whatever another student typed as a topic.
+    .flatMap((subject) => liveCandidates({ subject, level: user.level, checked: true }))
     .filter((q) => q.answer.trim() && (q.type === "short" || (q.type === "mcq" && mcqAnswerIndex(q) !== null)))
     .map((q) => ({ front: q.text, back: q.type === "mcq" ? q.options![mcqAnswerIndex(q)!] : q.answer }));
   if (bank.length >= 6) return { pairs: shuffle(bank), source: `practice questions for ${user.level}` };
@@ -112,8 +113,11 @@ function matchUp(user: UserRow) {
   if (chosen.length < 6) throw new HttpError(400, "Match Up needs six cards with different answers.");
   const answers: Record<string, string> = {};
   const prompts = chosen.map((c, i) => ({ id: `p${i}`, prompt: clip(c.front, 160) }));
-  const matches = shuffle(chosen.map((c, i) => ({ id: `m${i}`, text: clip(c.back, 160) })));
-  chosen.forEach((_, i) => (answers[`p${i}`] = `m${i}`));
+  // Numbered after shuffling, so a card's ID doesn't say which term it belongs to.
+  const matches = shuffle(chosen).map((c, i) => {
+    answers[`p${chosen.indexOf(c)}`] = `m${i}`;
+    return { id: `m${i}`, text: clip(c.back, 160) };
+  });
   return { prompts, answers, matches, source };
 }
 

@@ -13,7 +13,6 @@ import { cleanProfile } from "@/lib/profile";
 import { cleanQuestion, normaliseWorksheet } from "@/lib/worksheet";
 import type {
   BillingSettings,
-  Subscription,
   Card,
   ChatList,
   ChatMessage,
@@ -58,11 +57,9 @@ import {
   DEFAULT_BILLING,
   linkCodeFor,
   listPayments,
-  newReference,
-  discounted,
-  type PaymentRow,
+  setPlan,
+  settlePayment,
   startTrial,
-  unusedPromo,
 } from "./billing";
 import { usageWindows } from "./limits";
 import {
@@ -83,8 +80,8 @@ import {
   type UserRow,
 } from "./auth";
 import { decrypt, encrypt, hashPassword, newId, newToken, sha256, verifyPassword } from "./crypto";
-import { appOrigin, chatOrigin, resetEmail, sendMail } from "./mail";
-import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, type StoredGateway, type StoredWriter } from "./db";
+import { appOrigin, chatOrigin, resetEmail, sendMail, worldOrigin } from "./mail";
+import { db, deleteItem, FILES_DIR, getItem, getSetting, listItems, saveItem, setSetting, together, type StoredGateway, type StoredWriter } from "./db";
 import { extractText } from "./extract";
 import * as bank from "./question-bank";
 import * as prune from "./question-prune";
@@ -110,14 +107,17 @@ import {
 import { QUESTION_TYPES_LINE, wordProblemRules } from "./question-rules";
 import * as games from "./games";
 import * as relax from "./relax";
+import * as stories from "./stories";
+import * as worlds from "./worlds";
+import * as people from "./people";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
 import { formatDate, formatDateTime, startOf } from "./time";
 import { checkTotp, newTotpSecret, totpUri } from "./totp";
 import { adminLog, adminSignedIn, logAdmin } from "./admin-log";
 import { adminIpAllowed } from "./client-ip";
-import { canonicalEmail, signupFlags } from "./signup-checks";
-import { cardPortal, checkPayment, handleWebhook, openCheckout, priceCents, setRenewal, stripeReady, type SubscriptionRow } from "./stripe";
-import { sgd } from "@/lib/refunds";
+import { canonicalEmail, EMAIL, signupFlags } from "./signup-checks";
+import { ownSubscription, paymentMethod, renewingSubscription, startPayment, startResetPayment, subscriptionsOf, waitingPayment } from "./payments";
+import { cardPortal, checkPayment, handleWebhook, setRenewal, stopCharges, stripeReady } from "./stripe";
 import { decideRefund, refundOffers, requestRefund } from "./refunds";
 
 interface Ctx {
@@ -233,7 +233,6 @@ function withCookie(data: unknown, cookie: string) {
 
 /* ---------- accounts ---------- */
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const WINDOW = 15 * 60_000;
 
 const signUp: Handler = async ({ request }) => {
@@ -430,8 +429,9 @@ const forgotPassword: Handler = async ({ request }) => {
       .prepare("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
       .run(sha256(token), user.id, Date.now() + RESET_MINUTES * 60_000);
     // The link opens on the site the form was sent from, so it matches the site the person uses.
-    const origin = input.site === "chat" ? chatOrigin() : appOrigin();
-    const mail = resetEmail(user.name, `${origin}/reset?token=${token}`, input.site === "chat");
+    const site = input.site === "chat" || input.site === "world" ? input.site : "study";
+    const origin = { study: appOrigin, chat: chatOrigin, world: worldOrigin }[site]();
+    const mail = resetEmail(user.name, `${origin}/reset?token=${token}`, site);
     // Not awaited: how long this takes mustn't tell anyone whether the address has an account.
     sendMail(user.email, mail.subject, mail.text).catch((e) => console.error("[mail] Couldn't send:", e instanceof Error ? e.message : e));
   }
@@ -545,7 +545,8 @@ const patchMe: Handler = async ({ request, user }) => {
   const name = input.name === undefined ? user.name : text(input.name, 80);
   const profile = input.profile === undefined ? readProfile(user) : cleanProfile(input.profile);
   if (!REGIONS.includes(region)) throw new HttpError(400, "That region isn't available yet.");
-  if (!LEVELS.includes(level)) throw new HttpError(400, "Pick a school level from the list.");
+  // Chat members have no level, so it's only checked when it changes.
+  if (level !== user.level && !LEVELS.includes(level)) throw new HttpError(400, "Pick a school level from the list.");
   // A student already on a level that isn't open yet keeps it; nobody can move to one.
   if (level !== user.level && !levelOpen(level)) throw new HttpError(400, COMING_SOON_LEVEL);
   if (!name) throw new HttpError(400, "Enter your name.");
@@ -774,12 +775,16 @@ const createSheet: Handler = async ({ request, user }) => {
     messages: [{ role: "user", text: `Subject: ${subject}\nLevel: ${level}\nTopic: ${topic}` }],
   });
   const parsed = parseJsonReply<{ title?: unknown; questions?: unknown; answers?: unknown }>(reply);
-  const strings = (value: unknown) =>
-    (Array.isArray(value) ? value : []).map((v) => text(typeof v === "string" ? v : JSON.stringify(v), 4000)).filter(Boolean);
-  const questions = (Array.isArray(parsed.questions) ? parsed.questions : [])
-    .map(cleanQuestion)
-    .filter((q): q is NonNullable<typeof q> => q !== null)
+  const given = Array.isArray(parsed.answers) ? (parsed.answers as unknown[]) : [];
+  // Each question stays with its own answer, so one that can't be used or has no answer doesn't shift the rest.
+  const pairs = (Array.isArray(parsed.questions) ? parsed.questions : [])
+    .flatMap((raw, i) => {
+      const question = cleanQuestion(raw);
+      const answer = given[i] ?? "";
+      return question ? [{ question, answer: text(typeof answer === "string" ? answer : JSON.stringify(answer), 4000) }] : [];
+    })
     .slice(0, 40);
+  const questions = pairs.map((p) => p.question);
   if (questions.length === 0) throw new HttpError(502, "The AI didn't return any questions. Please try again.");
   const sheet: Worksheet = {
     id: newId("w"),
@@ -789,7 +794,7 @@ const createSheet: Handler = async ({ request, user }) => {
     topic,
     questions,
     answerKey,
-    ...(answerKey ? { answers: strings(parsed.answers).slice(0, 40) } : {}),
+    ...(answerKey ? { answers: pairs.some((p) => p.answer) ? pairs.map((p) => p.answer || "No answer given.") : [] } : {}),
   };
   saveItem(user.id, "worksheet", sheet);
   return sheet;
@@ -1387,26 +1392,28 @@ const approve: Handler = ({ params }) => {
   if (result.changes > 0) startTrial(params.id);
 };
 
-/** Removes a student, chat member or parent account and everything that belongs only to it. */
+/** Removes a student, chat member or parent account and everything that belongs only to it. Stops its charges first. */
 async function deleteAccount(id: string) {
   const user = db().prepare("SELECT id, role FROM users WHERE id = ? AND role IN ('student', 'parent', 'member')").get(id) as
     | { id: string; role: string }
     | undefined;
   if (!user) return;
-  if (user.role === "parent") {
+  await stopCharges(id);
+  const docs = db().prepare("SELECT id FROM syllabus_docs WHERE user_id = ?").all(id) as Array<{ id: string }>;
+  together(() => {
     // Children keep their accounts; they're just no longer linked. Payment records stay for the admin's history.
     db().prepare("UPDATE users SET parent_id = '' WHERE parent_id = ?").run(id);
-    db().prepare("UPDATE payments SET status = 'cancelled' WHERE parent_id = ? AND status = 'waiting'").run(id);
-    db().prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+    db().prepare("UPDATE payments SET status = 'cancelled' WHERE (parent_id = ? OR child_id = ?) AND status = 'waiting'").run(id, id);
+    for (const table of ["sessions", "password_resets", "items", "syllabus_docs", "promo_redemptions", "practice_sessions", "attempts", "topic_mastery", "point_ledger", "inventory", "relax_plays"]) {
+      db().prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
+    }
+    // A paid reset stays with its payment record, so a refund already asked for can still be decided.
+    db().prepare("DELETE FROM limit_resets WHERE user_id = ? AND source != 'payment'").run(id);
+    // The question may still be wrong, so the report stays, without who sent it or what they wrote.
+    db().prepare("UPDATE question_reports SET user_id = '', note = '' WHERE user_id = ?").run(id);
+    worlds.deleteWorldsOf(id);
     db().prepare("DELETE FROM users WHERE id = ?").run(id);
-    return;
-  }
-  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting'").run(id);
-  const docs = db().prepare("SELECT id FROM syllabus_docs WHERE user_id = ?").all(id) as Array<{ id: string }>;
-  for (const table of ["sessions", "items", "syllabus_docs", "promo_redemptions", "practice_sessions", "attempts", "topic_mastery", "point_ledger", "inventory"]) {
-    db().prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
-  }
-  db().prepare("DELETE FROM users WHERE id = ?").run(id);
+  });
   await removeDocFiles(docs.map((d) => d.id));
 }
 
@@ -1498,9 +1505,7 @@ const listParents: Handler = () => {
 const patchStudent: Handler = async ({ request, params }) => {
   const input = await body(request);
   if (input.planId !== undefined) {
-    db()
-      .prepare("UPDATE users SET plan_id = ? WHERE id = ? AND role IN ('student', 'member')")
-      .run(planId(input.planId), params.id);
+    setPlan(params.id, planId(input.planId));
   }
   if (input.status !== undefined) {
     const status = oneOf(input.status, ["active", "suspended"] as const, "Unknown status.");
@@ -1872,17 +1877,17 @@ const getUsage: Handler = ({ url }) => {
     };
   });
 
-  // The Chat site is the "general" mode; every other mode is Study.
+  // The Chat site is the "general" mode and Worldbuilder is "world"; every other mode is Study.
   const productRows = conn
     .prepare(
-      "SELECT CASE mode WHEN 'general' THEN 'chat' ELSE 'study' END AS product, SUM(ok) AS messages, COUNT(DISTINCT CASE WHEN ok = 1 THEN user_id END) AS people, SUM(units) AS units, SUM(cost) AS cost FROM usage WHERE created_at >= ? GROUP BY product"
+      "SELECT CASE mode WHEN 'general' THEN 'chat' WHEN 'world' THEN 'world' ELSE 'study' END AS product, SUM(ok) AS messages, COUNT(DISTINCT CASE WHEN ok = 1 THEN user_id END) AS people, SUM(units) AS units, SUM(cost) AS cost FROM usage WHERE created_at >= ? GROUP BY product"
     )
     .all(since) as Array<{ product: Product; messages: number; people: number; units: number; cost: number }>;
-  const byProduct = (["study", "chat"] as Product[]).map((product): ProductUsageRow => {
+  const byProduct = (["study", "chat", "world"] as Product[]).map((product): ProductUsageRow => {
     const row = productRows.find((r) => r.product === product);
     return {
       product,
-      name: product === "chat" ? "Chat site" : "Study",
+      name: { study: "Study", chat: "Chat site", world: "Worldbuilder" }[product],
       messages: row?.messages ?? 0,
       people: row?.people ?? 0,
       units: Math.round(row?.units ?? 0),
@@ -2044,93 +2049,6 @@ const linkChild: Handler = async ({ request, user }) => {
   return { ok: true };
 };
 
-/**
- * Starts a payment for a plan: a waiting payment row, then either a Stripe
- * Checkout page to send the payer to ("stripe" for one period by PayNow or
- * card, "subscription" to renew by card) or the PayNow transfer details
- * ("paynow"). One waiting payment per account: a new one replaces it.
- */
-async function startPayment(payer: UserRow, child: Pick<UserRow, "id">, plan: Plan, choice: PayChoice, returnTo: string) {
-  const method = choice === "paynow" ? "paynow" : "stripe";
-  if (!plan.price) throw new HttpError(400, "That plan doesn't have a price yet. Please try again later.");
-  if (method === "stripe" && !stripeReady()) throw new HttpError(400, "Online payment isn't set up yet. Use the PayNow transfer instead.");
-  if (method === "paynow" && !billing().manualPayNow) throw new HttpError(400, "Please pay online.");
-  if (choice === "subscription" && renewingSubscription(child.id)) {
-    throw new HttpError(400, "This account already renews automatically. Turn off renewal first to switch plans.", "already-subscribed");
-  }
-  // A new choice replaces the waiting one. Paying online leaves a PayNow transfer waiting, as
-  // the parent may already have sent it; the admin confirms or rejects that one as usual.
-  db()
-    .prepare(`UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting' AND kind != 'reset' ${method === "stripe" ? "AND method = 'stripe'" : ""}`)
-    .run(child.id);
-  // A promo code the student entered on their Plans page comes off this payment.
-  const promo = unusedPromo(child.id);
-  const amount = promo ? `${discounted(plan.price, promo.discount_percent)} (${promo.discount_percent}% off with ${promo.code})` : plan.price;
-  const cents = priceCents(plan.price, promo?.discount_percent) ?? 0;
-  const id = newId("pay");
-  const reference = newReference();
-  db()
-    .prepare(
-      "INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, promo_code_id, status, method, amount_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)"
-    )
-    .run(id, payer.id, child.id, plan.id, amount, reference, promo?.id ?? "", method, cents, Date.now());
-  let checkoutUrl: string | null = null;
-  if (method === "stripe") {
-    if (cents === 0) {
-      // Fully covered by a promo code: nothing to pay, so it's confirmed now.
-      db().prepare("UPDATE payments SET status = 'confirmed', decided_at = ?, decided_by = 'Promo code' WHERE id = ?").run(Date.now(), id);
-      addPaidDays(child.id, billing().paidDays, plan.id);
-      if (promo) db().prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(id, promo.id, child.id);
-    } else {
-      try {
-        const subscription = choice === "subscription" ? { fullCents: priceCents(plan.price) ?? cents, discountPercent: promo?.discount_percent ?? 0 } : undefined;
-        checkoutUrl = await openCheckout({ id, reference, child_id: child.id }, plan, cents, returnTo, payer.email, subscription);
-      } catch (error) {
-        db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ?").run(id);
-        throw error;
-      }
-    }
-  }
-  return { ...listPayments("p.id = ?", id)[0], checkoutUrl };
-}
-
-type PayChoice = "stripe" | "subscription" | "paynow";
-
-function paymentMethod(value: unknown): PayChoice {
-  return value === "stripe" || value === "subscription" ? value : "paynow";
-}
-
-/** A subscription that will charge again: active (or retrying a card) and not set to end. */
-function renewingSubscription(childId: string) {
-  return db()
-    .prepare("SELECT * FROM subscriptions WHERE child_id = ? AND status IN ('active', 'trialing', 'past_due') AND cancel_at_period_end = 0")
-    .get(childId) as SubscriptionRow | undefined;
-}
-
-/** The payer's subscriptions that haven't ended, for the Family and Plans pages. */
-function subscriptionsOf(payerId: string): Subscription[] {
-  const rows = db()
-    .prepare("SELECT s.*, u.name AS child_name FROM subscriptions s LEFT JOIN users u ON u.id = s.child_id WHERE s.payer_id = ? AND s.status IN ('active', 'trialing', 'past_due', 'unpaid') ORDER BY s.created_at DESC")
-    .all(payerId) as unknown as Array<SubscriptionRow & { child_name: string | null }>;
-  const plans = getSetting<Plan[]>("plans");
-  return rows.map((s) => ({
-    id: s.id,
-    childId: s.child_id,
-    childName: s.child_name ?? "Removed account",
-    planName: plans.find((p) => p.id === s.plan_id)?.name ?? s.plan_id,
-    amount: sgd(s.cents),
-    status: s.status === "past_due" || s.status === "unpaid" ? "card-problem" : "active",
-    renews: !s.cancel_at_period_end,
-    periodEnd: formatDate(s.current_period_end),
-  }));
-}
-
-function ownSubscription(user: UserRow, id: string) {
-  const sub = db().prepare("SELECT * FROM subscriptions WHERE id = ? AND payer_id = ?").get(id, user.id) as SubscriptionRow | undefined;
-  if (!sub) throw new HttpError(404, "Subscription not found.");
-  return sub;
-}
-
 /** Turns a subscription's automatic renewal off (it runs to the end of the paid period) or back on. */
 const putRenewal: Handler = async ({ request, params, user }) => {
   const sub = ownSubscription(user, params.id);
@@ -2156,31 +2074,11 @@ const requestPayment: Handler = async ({ request, user }) => {
   return startPayment(user, child, plan, paymentMethod(input.method), `${appOrigin()}/family`);
 };
 
-/** A parent buys their child a full limit reset, online only, at the price on the admin Payments screen. */
+/** A parent buys their child a full limit reset. */
 const buyChildReset: Handler = async ({ request, user }) => {
   checkPaymentsOpen();
   const child = ownChild(user, text((await body(request)).childId, 60));
-  const price = billing().resetPrice;
-  const cents = priceCents(price) ?? 0;
-  if (!price || cents <= 0) throw new HttpError(400, "Limit resets aren't on sale right now.");
-  if (!stripeReady()) throw new HttpError(400, "Online payment isn't set up yet, so resets can't be bought.");
-  if (!planResettable(planOf(child), "full")) throw new HttpError(400, "Resets don't cover the free trial. Choose a plan instead.");
-  db().prepare("UPDATE payments SET status = 'cancelled' WHERE child_id = ? AND status = 'waiting' AND kind = 'reset'").run(child.id);
-  const id = newId("pay");
-  const reference = newReference();
-  db()
-    .prepare(
-      "INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, status, method, amount_cents, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, 'waiting', 'stripe', ?, 'reset', ?)"
-    )
-    .run(id, user.id, child.id, child.plan_id, price, reference, cents, Date.now());
-  try {
-    const plan = planOf(child);
-    const checkoutUrl = await openCheckout({ id, reference, child_id: child.id }, plan, cents, `${appOrigin()}/family`, user.email, undefined, `Full limit reset for ${child.name}`);
-    return { ...listPayments("p.id = ?", id)[0], checkoutUrl };
-  } catch (error) {
-    db().prepare("UPDATE payments SET status = 'cancelled' WHERE id = ?").run(id);
-    throw error;
-  }
+  return startResetPayment(user, child);
 };
 
 const cancelPayment: Handler = ({ user, params }) => {
@@ -2256,21 +2154,7 @@ const decideAdminRefund: Handler = async ({ request, params, user }) => {
   return adminPayments({ request, params, user } as never);
 };
 
-function waitingPayment(id: string) {
-  const row = db().prepare("SELECT * FROM payments WHERE id = ? AND status = 'waiting'").get(id) as PaymentRow | undefined;
-  if (!row) throw new HttpError(404, "That payment isn't waiting any more.");
-  return row;
-}
-
-const confirmPayment: Handler = ({ params, user }) => {
-  const row = waitingPayment(params.id);
-  if (row.kind === "reset") grantReset(row.child_id, "full", "payment", row.id);
-  else addPaidDays(row.child_id, billing().paidDays, row.plan_id);
-  if (row.promo_code_id) {
-    db().prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(row.id, row.promo_code_id, row.child_id);
-  }
-  db().prepare("UPDATE payments SET status = 'confirmed', decided_at = ?, decided_by = ? WHERE id = ?").run(Date.now(), user.name, row.id);
-};
+const confirmPayment: Handler = ({ params, user }) => settlePayment(waitingPayment(params.id), user.name);
 
 const rejectPayment: Handler = ({ params, user }) => {
   const row = waitingPayment(params.id);
@@ -2365,6 +2249,43 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/relax", "student", getRelax],
   ["POST", "/relax/:id/start", "student", startRelax],
   ["POST", "/relax/plays/:id/beat", "student", beatRelax],
+
+  ["GET", "/worlds", "student", ({ user }) => worlds.listWorlds(user)],
+  ["POST", "/worlds", "student", async ({ user, request }) => worlds.createWorld(user, await body(request))],
+  ["GET", "/worlds/:id", "student", ({ user, params }) => worlds.getWorld(user, params.id)],
+  ["PATCH", "/worlds/:id", "student", async ({ user, params, request }) => worlds.editWorld(user, params.id, await body(request))],
+  ["DELETE", "/worlds/:id", "student", ({ user, params }) => worlds.deleteWorld(user, params.id)],
+  ["POST", "/worlds/:id/entries", "student", async ({ user, params, request }) => worlds.createEntry(user, params.id, await body(request))],
+  ["PUT", "/worlds/:id/entries/:entry", "student", async ({ user, params, request }) => worlds.editEntry(user, params.id, params.entry, await body(request))],
+  ["DELETE", "/worlds/:id/entries/:entry", "student", ({ user, params }) => worlds.deleteEntry(user, params.id, params.entry)],
+  ["PUT", "/worlds/:id/map", "student", async ({ user, params, request }) => worlds.saveMap(user, params.id, await body(request))],
+  ["PUT", "/worlds/:id/eras", "student", async ({ user, params, request }) => worlds.saveEras(user, params.id, await body(request))],
+  ["GET", "/worlds/:id/chat", "student", ({ user, params }) => worlds.getChat(user, params.id)],
+  ["DELETE", "/worlds/:id/chat", "student", ({ user, params }) => worlds.clearChat(user, params.id)],
+  ["POST", "/worlds/:id/ask", "student", async ({ user, params, request }) => worlds.ask(user, params.id, await body(request))],
+  ["POST", "/worlds/:id/check", "student", async ({ user, params, request }) => worlds.checkCanon(user, params.id, await body(request))],
+  ["POST", "/worlds/:id/categories", "student", async ({ user, params, request }) => worlds.createCategory(user, params.id, await body(request))],
+  ["PUT", "/worlds/:id/categories/:category", "student", async ({ user, params, request }) => worlds.editCategory(user, params.id, params.category, await body(request))],
+  ["DELETE", "/worlds/:id/categories/:category", "student", async ({ user, params, request }) => worlds.deleteCategory(user, params.id, params.category, await body(request))],
+  ["GET", "/worlds/:id/stories", "student", ({ user, params }) => stories.listStories(user, params.id)],
+  ["POST", "/worlds/:id/stories", "student", async ({ user, params, request }) => stories.createStory(user, params.id, await body(request))],
+  ["GET", "/worlds/:id/stories/:story", "student", ({ user, params }) => stories.getStory(user, params.id, params.story)],
+  ["PATCH", "/worlds/:id/stories/:story", "student", async ({ user, params, request }) => stories.renameStory(user, params.id, params.story, await body(request))],
+  ["DELETE", "/worlds/:id/stories/:story", "student", ({ user, params }) => stories.deleteStory(user, params.id, params.story)],
+  ["PUT", "/worlds/:id/stories/:story/board", "student", async ({ user, params, request }) => stories.saveBoard(user, params.id, params.story, await body(request))],
+  ["GET", "/worlds/:id/stories/:story/chapters/:chapter", "student", ({ user, params }) => stories.getText(user, params.id, params.story, params.chapter)],
+  ["PUT", "/worlds/:id/stories/:story/chapters/:chapter", "student", async ({ user, params, request }) => stories.saveText(user, params.id, params.story, params.chapter, await body(request))],
+  ["POST", "/worlds/:id/stories/:story/chapters/:chapter/help", "student", async ({ user, params, request }) => stories.helpWrite(user, params.id, params.story, params.chapter, await body(request))],
+  ["GET", "/dictionary", "student", ({ user }) => stories.listWords(user)],
+  ["POST", "/dictionary", "student", async ({ user, request }) => stories.addWord(user, await body(request))],
+  ["PUT", "/dictionary/:word", "student", async ({ user, params, request }) => stories.editWord(user, params.word, await body(request))],
+  ["DELETE", "/dictionary/:word", "student", ({ user, params }) => stories.deleteWord(user, params.word)],
+  ["GET", "/worlds/:id/people", "student", ({ user, params }) => people.listPeople(user, params.id)],
+  ["POST", "/worlds/:id/people", "student", async ({ user, params, request }) => people.invite(user, params.id, await body(request))],
+  ["DELETE", "/worlds/:id/people/:person", "student", ({ user, params }) => people.removePerson(user, params.id, params.person)],
+  ["GET", "/world-invites", "student", ({ user }) => people.listInvites(user)],
+  ["POST", "/world-invites/:invite", "student", async ({ user, params, request }) => people.answerInvite(user, params.invite, await body(request))],
+  ["POST", "/worlds/:id/proposals/:proposal", "student", async ({ user, params, request }) => worlds.answerProposal(user, params.id, params.proposal, await body(request))],
 
   ["GET", "/family", "parent", getFamily],
   ["POST", "/family/children", "parent", addChild],
@@ -2464,6 +2385,9 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
 /** Routes that cost more than a normal request, and the extra limit each one counts against. */
 const HEAVY: Record<string, RateBucket> = {
   "POST /chat": "ai",
+  "POST /worlds/:id/ask": "ai",
+  "POST /worlds/:id/check": "ai",
+  "POST /worlds/:id/stories/:story/chapters/:chapter/help": "ai",
   "POST /study-sets": "ai",
   "POST /worksheets": "ai",
   "POST /tutoring": "ai",

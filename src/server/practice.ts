@@ -18,7 +18,7 @@ import type {
   StudentPaper,
   TopicMastery,
 } from "@/lib/types";
-import { generate, parseJsonReply, planOf } from "./ai";
+import { generate, MAX_INPUT_CHARS, parseJsonReply, planOf } from "./ai";
 import { HttpError, type UserRow } from "./auth";
 import { newId } from "./crypto";
 import { db } from "./db";
@@ -170,8 +170,9 @@ export function topicMastery(user: UserRow, subject: string): TopicMastery[] {
   const rows = db()
     .prepare("SELECT topic, score, attempts, last_seen FROM topic_mastery WHERE user_id = ? AND subject = ?")
     .all(user.id, subject) as Array<{ topic: string; score: number; attempts: number; last_seen: number }>;
+  // Only topics with a question staff have checked: an unchecked one may be what another student typed.
   const bankTopics = db()
-    .prepare("SELECT DISTINCT topic FROM questions WHERE subject = ? AND level = ? AND status = 'live'")
+    .prepare("SELECT DISTINCT topic FROM questions WHERE subject = ? AND level = ? AND status = 'live' AND needs_check = 0")
     .all(subject, user.level) as Array<{ topic: string }>;
   const byTopic = new Map<string, TopicMastery>();
   for (const { topic } of bankTopics) byTopic.set(topic, { topic, score: null, attempts: 0, lastSeen: null });
@@ -311,7 +312,9 @@ function norm(text: string) {
   return text
     .toLowerCase()
     .replace(/\*\*/g, "")
-    .replace(/[\s.,;:!?'"]+/g, " ")
+    // The commas in 1,000 go; a decimal point stays, or "1.5 cm" would read as "15 cm".
+    .replace(/(?<=\d),(?=\d{3}(?!\d))/g, "")
+    .replace(/(?:[\s,;:!?'"]|\.(?!\d))+/g, " ")
     .trim();
 }
 
@@ -319,7 +322,8 @@ function norm(text: string) {
 function squeeze(text: string) {
   const plain = text.replace(/\*\*/g, "").trim();
   if (/\d/.test(plain) && /^[-+]?(?:\d{1,3}(?:,\d{3})+|\d*)(?:\.\d+)?$/.test(plain)) return String(Number(plain.replace(/,/g, "")));
-  return norm(plain).replace(/ /g, "");
+  // A space between two digits stays: "1 1/2" isn't "11/2".
+  return norm(plain).replace(/(?<!\d) | (?!\d)/g, "");
 }
 
 /** An option letter at the start of an answer ("A. 100", "(b) 2/3", "C) cat", "D: 9") and what follows it. "A 100" or "a lot" has no label. */
@@ -352,8 +356,10 @@ export function mcqAnswerIndex(q: Pick<BankQuestion, "options" | "answer">): num
   const options = q.options ?? [];
   const answer = norm(q.answer);
   if (!answer) return null;
-  const byText = options.findIndex((o) => norm(o) === answer || answer.startsWith(`${norm(o)} `));
-  if (byText >= 0) return byText;
+  // The whole answer first, then the longest option it starts with: "1 1/2 because…" is "1 1/2", not "1".
+  const texts = options.map(norm);
+  const start = texts.filter((t) => t === answer || answer.startsWith(`${t} `)).sort((a, b) => b.length - a.length)[0];
+  if (start) return texts.indexOf(start);
   const letter = /^(?:option\s*)?\(?([a-f])\)?(?:$|[\s.):,-])/i.exec(q.answer.trim());
   if (letter) {
     const i = letter[1].toLowerCase().charCodeAt(0) - 97;
@@ -389,8 +395,44 @@ export function markInCode(q: BankQuestion, response: string): { marksGot: numbe
   return null;
 }
 
-/** Asks the AI to mark answers against their questions and model answers, in one request. */
+/** Splits a list into runs whose texts fit in one AI request; a longer message would lose its start. */
+function batchesThatFit(texts: string[]) {
+  const batches: string[][] = [];
+  let room = 0;
+  for (const text of texts) {
+    if (batches.length === 0 || text.length > room) {
+      batches.push([]);
+      room = MAX_INPUT_CHARS - 2;
+    }
+    batches[batches.length - 1].push(text);
+    room -= text.length + 1;
+  }
+  return batches;
+}
+
+/** Asks the AI to mark answers against their questions and model answers, in as few requests as they fit in. */
 async function markWithAI(user: UserRow, subject: string, level: string, items: Array<{ q: BankQuestion; response: string }>) {
+  const texts = items.map(({ q, response }, i) =>
+    JSON.stringify({
+      item: i + 1,
+      question: q.text,
+      ...(q.options ? { options: q.options, studentPicked: q.options[Number(response)] ?? response } : {}),
+      ...(q.parts ? { parts: q.parts } : {}),
+      maxMarks: q.marks,
+      modelAnswer: q.answer || "(none: use your own judgement)",
+      ...(q.options ? {} : { studentAnswer: response.slice(0, 4000) }),
+    })
+  );
+  const results: Array<{ marks?: unknown; feedback?: unknown }> = [];
+  for (const batch of batchesThatFit(texts)) results.push(...(await markBatch(user, subject, level, batch, results.length + 1)));
+  return items.map((item, i) => ({
+    marksGot: Math.max(0, Math.min(item.q.marks, Math.round(Number(results[i].marks) || 0))),
+    feedback: typeof results[i].feedback === "string" ? results[i].feedback.slice(0, 1000) : "",
+  }));
+}
+
+/** One marking request: a result for each item, numbered from `first`. */
+async function markBatch(user: UserRow, subject: string, level: string, batch: string[], first: number) {
   // Marking runs on the Standard tier and counts on the weekly limit only (see GenerateInput.marking).
   const reply = await generate(user, {
     mode: "worksheets",
@@ -405,32 +447,17 @@ async function markWithAI(user: UserRow, subject: string, level: string, items: 
       "when the model answer is an option letter with its value, like \"A. 100\", the letter alone (\"A\") or the value alone (\"100\") is correct; so is the same number " +
       "written another way (1,000 and 1000; 0.5 and 1/2), or a difference only in capitals, spacing or punctuation. " +
       "Don't give the full model answer in the feedback.\n" +
-      'Reply with only JSON, no other text: {"results": [{"marks": 1, "feedback": "..."}]}, one result per item, in the same order.',
-    messages: [
-      {
-        role: "user",
-        text: JSON.stringify(
-          items.map(({ q, response }, i) => ({
-            item: i + 1,
-            question: q.text,
-            ...(q.options ? { options: q.options, studentPicked: q.options[Number(response)] ?? response } : {}),
-            ...(q.parts ? { parts: q.parts } : {}),
-            maxMarks: q.marks,
-            modelAnswer: q.answer || "(none: use your own judgement)",
-            ...(q.options ? {} : { studentAnswer: response.slice(0, 4000) }),
-          }))
-        ),
-      },
-    ],
+      'Reply with only JSON, no other text: {"results": [{"item": 1, "marks": 1, "feedback": "..."}]}, one result per item, with that item\'s number.',
+    messages: [{ role: "user", text: `[${batch.join(",")}]` }],
   });
   const parsed = parseJsonReply<{ results?: unknown }>(reply);
-  const results = Array.isArray(parsed.results) ? parsed.results : [];
-  return items.map((item, i) => {
-    const r = (results[i] ?? {}) as { marks?: unknown; feedback?: unknown };
-    return {
-      marksGot: Math.max(0, Math.min(item.q.marks, Math.round(Number(r.marks) || 0))),
-      feedback: typeof r.feedback === "string" ? r.feedback.slice(0, 1000) : "",
-    };
+  const results = (Array.isArray(parsed.results) ? parsed.results : []) as Array<{ item?: unknown; marks?: unknown; feedback?: unknown } | null>;
+  const numbered = results.some((r) => r?.item !== undefined);
+  return batch.map((_, i) => {
+    const result = numbered ? results.find((r) => Number(r?.item) === first + i) : results[i];
+    // Better to hand in again than to be given 0 for an answer nobody marked.
+    if (!result) throw new HttpError(502, "The AI didn't mark every answer. Please try again.");
+    return result;
   });
 }
 

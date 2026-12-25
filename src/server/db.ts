@@ -245,7 +245,7 @@ CREATE TABLE IF NOT EXISTS practice_sessions (
   score REAL NOT NULL DEFAULT 0,
   max_score REAL NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS sessions_by_user ON practice_sessions (user_id, started_at);
+CREATE INDEX IF NOT EXISTS practice_sessions_by_user ON practice_sessions (user_id, started_at);
 CREATE INDEX IF NOT EXISTS sessions_by_paper ON practice_sessions (paper_id, user_id);
 CREATE TABLE IF NOT EXISTS attempts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -327,6 +327,90 @@ CREATE TABLE IF NOT EXISTS relax_plays (
   last_seen INTEGER NOT NULL,
   used_ms INTEGER NOT NULL DEFAULT 0,
   score INTEGER
+);
+-- Worldbuilder (see ./worlds.ts). The *_rev numbers go up with each save, so a stale tab can't overwrite a newer one.
+-- user_id is the world's owner on everything in it, whoever wrote it.
+CREATE TABLE IF NOT EXISTS worlds (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  genre TEXT NOT NULL DEFAULT '',
+  premise TEXT NOT NULL DEFAULT '',
+  map TEXT NOT NULL DEFAULT '[]',
+  map_rev INTEGER NOT NULL DEFAULT 0,
+  eras TEXT NOT NULL DEFAULT '[]',
+  eras_rev INTEGER NOT NULL DEFAULT 0,
+  categories TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS worlds_by_user ON worlds (user_id, updated_at);
+CREATE TABLE IF NOT EXISTS world_entries (
+  id TEXT PRIMARY KEY,
+  world_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  name TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  year INTEGER,
+  year_end INTEGER,
+  date_label TEXT NOT NULL DEFAULT '',
+  facts TEXT NOT NULL DEFAULT '[]',
+  links TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS world_entries_by_world ON world_entries (world_id, name);
+CREATE INDEX IF NOT EXISTS world_entries_by_user ON world_entries (user_id);
+-- Stories set in a world (see ./stories.ts). The board is the storyboard: chapters, each with its scenes.
+CREATE TABLE IF NOT EXISTS world_stories (
+  id TEXT PRIMARY KEY,
+  world_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  board TEXT NOT NULL DEFAULT '[]',
+  board_rev INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS world_stories_by_world ON world_stories (world_id, updated_at);
+CREATE INDEX IF NOT EXISTS world_stories_by_user ON world_stories (user_id);
+-- What's written in each chapter. gone_at is when its chapter left the board; undo brings it back, and it's removed for good after a while.
+CREATE TABLE IF NOT EXISTS world_texts (
+  story_id TEXT NOT NULL,
+  chapter_id TEXT NOT NULL,
+  world_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  words INTEGER NOT NULL,
+  rev INTEGER NOT NULL,
+  gone_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (story_id, chapter_id)
+);
+CREATE INDEX IF NOT EXISTS world_texts_by_world ON world_texts (world_id);
+CREATE INDEX IF NOT EXISTS world_texts_by_user ON world_texts (user_id);
+-- People invited to someone else's world (see ./people.ts). user_id is empty until the person with that email joins.
+CREATE TABLE IF NOT EXISTS world_members (
+  id TEXT PRIMARY KEY,
+  world_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  user_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  UNIQUE (world_id, email)
+);
+CREATE INDEX IF NOT EXISTS world_members_by_user ON world_members (user_id);
+CREATE INDEX IF NOT EXISTS world_members_by_email ON world_members (email);
+-- Someone's personal dictionary, shared by all their worlds.
+CREATE TABLE IF NOT EXISTS world_words (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  word TEXT NOT NULL,
+  word_key TEXT NOT NULL,
+  meaning TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  UNIQUE (user_id, word_key)
 );
 CREATE INDEX IF NOT EXISTS relax_plays_by_user ON relax_plays (user_id, started_at);
 CREATE TABLE IF NOT EXISTS question_uploads (
@@ -573,6 +657,10 @@ function upgrade(conn: DatabaseSync) {
     ["stripe_subscription", "TEXT NOT NULL DEFAULT ''"],
     ["stripe_invoice", "TEXT NOT NULL DEFAULT ''"],
     ["stripe_payment_intent", "TEXT NOT NULL DEFAULT ''"],
+    // The plan the account was on before this payment, so a refund can put it back.
+    ["plan_before", "TEXT NOT NULL DEFAULT ''"],
+    // How much of the account's paid time is from this payment, in ms on its plan now; NULL on payments from before this was kept.
+    ["added_ms", "INTEGER"],
   ] as const) {
     if (!paymentColumns.some((c) => c.name === name)) conn.exec(`ALTER TABLE payments ADD COLUMN ${name} ${type}`);
   }
@@ -599,6 +687,11 @@ function upgrade(conn: DatabaseSync) {
     conn.exec(`UPDATE ${table} SET level = 'O Levels' WHERE level IN ('Secondary 3', 'Secondary 4', 'Secondary 5')`);
   }
 
+  // Worldbuilder's first version had no categories of one's own.
+  const worldColumns = conn.prepare("PRAGMA table_info(worlds)").all() as Array<{ name: string }>;
+  if (!worldColumns.some((c) => c.name === "categories")) {
+    conn.exec("ALTER TABLE worlds ADD COLUMN categories TEXT NOT NULL DEFAULT '[]'");
+  }
   // Test papers can cost points to unlock.
   const paperColumns = conn.prepare("PRAGMA table_info(papers)").all() as Array<{ name: string }>;
   if (!paperColumns.some((c) => c.name === "unlock_cost")) {
@@ -867,6 +960,21 @@ function seed(conn: DatabaseSync) {
     conn
       .prepare("INSERT INTO settings (key, value) VALUES ('admin_backup_hash', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(backup);
+  }
+}
+
+/** Runs several writes as one: all of them happen, or none. */
+export function together<T>(work: () => T): T {
+  // Already part of a bigger change, which is kept or undone as one.
+  if (db().isTransaction) return work();
+  db().exec("BEGIN IMMEDIATE");
+  try {
+    const result = work();
+    db().exec("COMMIT");
+    return result;
+  } catch (error) {
+    db().exec("ROLLBACK");
+    throw error;
   }
 }
 

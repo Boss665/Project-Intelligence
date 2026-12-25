@@ -83,14 +83,22 @@ class Groups {
   }
 }
 
+/** Longest the comparing below may hold up everyone else's requests, in ms: this is one process. */
+const MAX_HOLD = 20;
+
 /** Code's matches: the same words, or nearly the same words and exactly the same numbers. */
-function matchInCode(questions: BankQuestion[], groups: Groups) {
+async function matchInCode(questions: BankQuestion[], groups: Groups) {
   const prints = questions.map((q) => ({ q, ...fingerprint(q) }));
   // Only questions with the same numbers can be copies, so only those are compared word by word.
   const byNumbers = new Map<string, typeof prints>();
   for (const p of prints) byNumbers.set(p.numbers, [...(byNumbers.get(p.numbers) ?? []), p]);
+  let since = performance.now();
   for (const bucket of byNumbers.values()) {
     for (let i = 0; i < bucket.length; i++) {
+      if (performance.now() - since > MAX_HOLD) {
+        await new Promise((resolve) => setImmediate(resolve));
+        since = performance.now();
+      }
       for (let j = i + 1; j < bucket.length; j++) {
         const [a, b] = [bucket[i], bucket[j]];
         if (a.exact && a.exact === b.exact) groups.join(a.q.id, b.q.id, "exact");
@@ -165,7 +173,7 @@ export async function findDuplicates(user: UserRow, want: { subject: string; lev
   // Both approved questions and ones waiting in review: a copy of an approved question shouldn't be approved again.
   const questions = listQuestions({ subject: want.subject, level: want.level, topic: want.topic || undefined }, MAX_SCAN).sort((a, b) => a.number - b.number);
   const groups = new Groups();
-  matchInCode(questions, groups);
+  await matchInCode(questions, groups);
   const ai = want.useAI ? await matchWithAI(user, want.subject, want.level, questions, groups) : { checked: 0, problems: [] };
 
   const members = new Map<string, BankQuestion[]>();

@@ -35,6 +35,7 @@ const { generate } = await import("./ai");
 const { handle } = await import("./routes");
 const { checkTotp, currentStep, newTotpSecret, totpCode } = await import("./totp");
 const { buildSystemPrompt, GUARD } = await import("../lib/prompts");
+const { returnPath } = await import("../lib/return-to");
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -647,6 +648,8 @@ async function fakeStripe(tag = "test") {
   /** Calls to change or end subscriptions, as [method, id, form]. */
   const subscriptionCalls: Array<[string, string, URLSearchParams]> = [];
   const versions = new Set<string>();
+  /** What happens while Stripe is opening a payment page. */
+  const hooks: { onOpen?: () => void } = {};
   const server = createServer((req, res) => {
     let raw = "";
     req.on("data", (chunk) => (raw += chunk));
@@ -677,6 +680,7 @@ async function fakeStripe(tag = "test") {
           invoice: subscription ? `in_${tag}_${n}` : null,
         };
         sessions.set(session.id, session);
+        hooks.onOpen?.();
         return res.end(JSON.stringify(session));
       }
       if (req.method === "POST" && url === "/v1/coupons") {
@@ -706,6 +710,13 @@ async function fakeStripe(tag = "test") {
       if (url.startsWith("/v1/invoices/")) {
         return res.end(JSON.stringify({ id: last, payment_intent: `pi_${last}` }));
       }
+      if (last === "expire") {
+        const page = sessions.get(url.split("/").at(-2)!);
+        // Like Stripe, which only closes a page that's open.
+        if (page?.status !== "open" || page.stuck) return res.writeHead(400).end(JSON.stringify({ error: { message: "This session can't be expired." } }));
+        page.status = "expired";
+        return res.end(JSON.stringify(page));
+      }
       const session = sessions.get(last);
       res.statusCode = session ? 200 : 404;
       res.end(JSON.stringify(session ?? { error: { message: "No such session" } }));
@@ -716,6 +727,7 @@ async function fakeStripe(tag = "test") {
   process.env.STRIPE_SECRET_KEY = "sk_test_x";
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
   return {
+    hooks,
     sessions,
     opened,
     refunds,
@@ -858,6 +870,7 @@ test("the admin can add a Chat-only plan and remove it, but not a built-in plan 
 test("the Chat site has its own opening rules instead of Study's", () => {
   const chat = buildSystemPrompt({ tier: "lite", mode: "general", level: "Not set" });
   const study = buildSystemPrompt({ tier: "lite", mode: "chat", level: "Primary 5" });
+  assert.ok(buildSystemPrompt({ tier: "standard", mode: "world", level: "Not set" }, { world: "In {{mode}} mode." }).startsWith("In world mode."), "values are filled in for Worldbuilder too");
   assert.match(chat, /Nightfall Chat/);
   assert.doesNotMatch(chat, /Nightfall Study/);
   assert.match(study, /Nightfall Study/);
@@ -1839,7 +1852,8 @@ test("Recall Rush and Match Up use the student's flashcards", async () => {
   assert.equal(rush.source, "your flashcards");
   const match = (await (await api("POST", "games/match-up/start", { cookie: student })).json()) as { id: string; prompts: Array<{ id: string; prompt: string }>; matches: Array<{ id: string; text: string }> };
   assert.equal(match.prompts.length, 6);
-  assert.equal(match.matches.length, 6);
+  // Numbered in the order they're shown, so an ID gives nothing away.
+  assert.deepEqual(match.matches.map((m) => m.id), ["m0", "m1", "m2", "m3", "m4", "m5"]);
   db().prepare("UPDATE practice_sessions SET started_at = ? WHERE id = ?").run(Date.now() - 30_000, match.id);
   const answers = Object.fromEntries(match.prompts.map((p) => [p.id, match.matches.find((m) => m.text === `Meaning of ${/a (\w+)\?/.exec(p.prompt)![1]}`)!.id]));
   const result = (await (await api("POST", `games/rounds/${match.id}/finish`, { cookie: student, json: { answers } })).json()) as { correct: number; score: number };
@@ -2756,7 +2770,7 @@ test("marking runs on Standard whatever the plan, and only the weekly limit hold
     const w = windowsOf(id);
     assert.equal(w.fiveHour.used, 210_000, "marking isn't counted on the 5-hour limit");
     assert.equal(w.daily.used, 210_000, "nor on the daily one");
-    assert.equal(w.weekly.used, 210_000 + row.units, "but it is on the week");
+    assert.equal(w.weekly.used, Math.round(210_000 + row.units), "but it is on the week");
 
     // With the week used up, marking waits too.
     addUsage(id, 300_000, 1);
@@ -3003,6 +3017,21 @@ test("repeated questions are found in code, the best copy is kept, and only conf
   void upload;
 });
 
+test("looking for repeated questions in a big bank lets other requests in", async () => {
+  const { insertQuestions } = await import("./question-bank");
+  const { findDuplicates } = await import("./question-prune");
+  // No numbers in them, so every question is compared with every other one.
+  const word = (n: number) => [...String(n)].map((d) => "abcdefghij"[Number(d)]).join("");
+  const drafts = Array.from({ length: 700 }, (_, i) => ({ topic: "Words", difficulty: 1 as const, type: "short" as const, text: `Use ${word(i + 100)} and ${word(i * 7 + 1000)} in one sentence about ${word(i * 13 + 2000)}`, marks: 1, answer: "any", explanation: "" }));
+  insertQuestions([...drafts, { ...drafts[0] }], { subject: "Prune Big Test", level: "Primary 6", source: "bank", status: "live" });
+  const admin = db().prepare("SELECT * FROM users WHERE role = 'admin'").get() as unknown as Parameters<typeof findDuplicates>[0];
+  let others = 0;
+  const timer = setInterval(() => others++, 0);
+  const scan = await findDuplicates(admin, { subject: "Prune Big Test", level: "Primary 6" }).finally(() => clearInterval(timer));
+  assert.equal(scan.extras, 1);
+  assert.ok(others > 0, "something else ran while it was comparing");
+});
+
 test("the private writer finds reworded copies, and keeping a copy in review approves it in place of the live one removed", async () => {
   const api = (method: string, route: string, init: Parameters<typeof callApi>[2] = {}) => callApi(method, route, { ...init, ip: "203.0.113.92" });
   const admin = newAdminCookie();
@@ -3115,4 +3144,993 @@ test("the admin isn't held to the per-minute upload cap or a plan's usage limits
   } finally {
     gateway.close();
   }
+});
+
+/* ---------- Worldbuilder ---------- */
+
+const { canonFor, CANON_CHARS, readProposals } = await import("./worlds");
+const { inside, mapFacts } = await import("../lib/world-map");
+const wiki = await import("../lib/wiki");
+const spelling = await import("../lib/spelling");
+const { countWords } = await import("../lib/stories");
+
+type TestEntry = { id: string; name: string; type: string; body: string; summary: string; updatedAt: number; links: Array<{ to: string; label: string }> };
+type TestWorld = Parameters<typeof canonFor>[0];
+type TestStory = { id: string; title: string; board: Array<{ id: string; title: string; scenes: Array<Record<string, unknown>> }>; boardRev: number; wordsIn: Record<string, number> };
+
+function addTester() {
+  const id = addStudent();
+  db().prepare("UPDATE users SET plan_id = 'contributor' WHERE id = ?").run(id);
+  return id;
+}
+
+/** A tester with one world, and short ways to call its addresses. */
+async function testWorld() {
+  const userId = addTester();
+  const cookie = cookieFor(userId);
+  const world = (await (await api("POST", "worlds", { cookie, json: { name: "Orrin", genre: "Fantasy", premise: "Tides run backwards." } })).json()) as TestWorld;
+  const call = (method: string, route: string, json?: unknown) => api(method, `worlds/${world.id}${route}`, { cookie, json });
+  const page = async (draft: Record<string, unknown>) => (await (await call("POST", "/entries", draft)).json()) as TestEntry;
+  const read = async () => (await (await call("GET", "")).json()) as TestWorld;
+  return { userId, cookie, id: world.id, call, page, read };
+}
+
+/** A stand-in gateway whose replies the test writes; `seen` is each request's system prompt. */
+async function scriptedGateway(reply: () => string) {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      seen.push((JSON.parse(raw) as { messages: Array<{ content: string }> }).messages[0].content);
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ choices: [{ message: { content: reply() } }], usage: { prompt_tokens: 10, completion_tokens: 5 } }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  setSetting("gateway", { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, keyEnc: encrypt("test-key"), keyLast4: "-key", autoFailover: false });
+  const tiers = getSetting<{ tiers: Array<{ modelId: string }> }>("tiers");
+  tiers.tiers.forEach((t) => (t.modelId = "test-model"));
+  setSetting("tiers", tiers);
+  return { seen, close: () => server.close() };
+}
+
+test("Worldbuilder is for Contributors and the admin only, on every address, and nobody sees another person's world", async () => {
+  const mine = await testWorld();
+  const entry = await mine.page({ type: "place", name: "Vell" });
+  const paid = addStudent();
+  addPaidDays(paid, 30, "plus");
+  const outsider = cookieFor(paid);
+  const other = cookieFor(addTester());
+  const admin = db().prepare("SELECT id FROM users WHERE role = 'admin'").get() as { id: string };
+  assert.equal((await api("GET", "worlds", { cookie: cookieFor(admin.id) })).status, 200);
+
+  const w = `worlds/${mine.id}`;
+  const made = (await (await mine.call("POST", "/stories", { title: "Mine" })).json()) as TestStory;
+  const story = `${w}/stories/${made.id}`;
+  const chapter = `${story}/chapters/${made.board[0].id}`;
+  const calls: Array<[string, string, unknown?]> = [
+    ["GET", w],
+    ["PATCH", w, { name: "Taken" }],
+    ["POST", `${w}/entries`, { type: "place", name: "Intruder" }],
+    ["PUT", `${w}/entries/${entry.id}`, { name: "Taken", updatedAt: entry.updatedAt }],
+    ["DELETE", `${w}/entries/${entry.id}`],
+    ["PUT", `${w}/map`, { map: [], rev: 0 }],
+    ["PUT", `${w}/eras`, { eras: [], rev: 0 }],
+    ["GET", `${w}/chat`],
+    ["DELETE", `${w}/chat`],
+    ["POST", `${w}/ask`, { text: "Hi" }],
+    ["POST", `${w}/check`, {}],
+    ["POST", `${w}/proposals/x`, { answer: "add" }],
+    ["POST", `${w}/categories`, { label: "Spell" }],
+    ["PUT", `${w}/categories/x`, { label: "Spell" }],
+    ["DELETE", `${w}/categories/x`, {}],
+    ["GET", `${w}/stories`],
+    ["POST", `${w}/stories`, { title: "Intruder" }],
+    ["GET", story],
+    ["PATCH", story, { title: "Taken" }],
+    ["PUT", `${story}/board`, { board: [], rev: 0 }],
+    ["GET", chapter],
+    ["PUT", chapter, { text: "Taken", rev: 0 }],
+    ["POST", `${chapter}/help`, { action: "ideas" }],
+    ["DELETE", story],
+    ["GET", `${w}/people`],
+    ["POST", `${w}/people`, { email: "friend@test.sg" }],
+    ["DELETE", `${w}/people/x`],
+    ["DELETE", w],
+  ];
+  for (const [method, route, json] of [["GET", "worlds"], ["POST", "worlds", { name: "New" }], ["GET", "dictionary"], ["POST", "dictionary", { word: "skerrow" }], ["PUT", "dictionary/x", { word: "skerrow" }], ["DELETE", "dictionary/x"], ["GET", "world-invites"], ["POST", "world-invites/x", { answer: "join" }], ...calls] as typeof calls) {
+    resetRateLimits();
+    const res = await api(method, route, { cookie: outsider, json });
+    assert.equal(res.status, 403, `${method} ${route} is refused on a paid plan`);
+    assert.equal(((await res.json()) as { code: string }).code, "no-product");
+  }
+  for (const [method, route, json] of calls) {
+    resetRateLimits();
+    assert.equal((await api(method, route, { cookie: other, json })).status, 404, `${method} ${route} is hidden from another tester`);
+  }
+  resetRateLimits();
+  const world = await mine.read();
+  assert.equal(world.name, "Orrin");
+  assert.equal(((await (await mine.call("GET", "/stories")).json()) as TestStory[])[0].title, "Mine");
+  assert.deepEqual(world.entries.map((e) => e.name), ["Vell"]);
+});
+
+test("wiki links: found, renamed everywhere, and names stay unique", async () => {
+  assert.deepEqual(wiki.linkedNames("[[Vell]] and [[vell|the city]] by [[The Glass Coast]]"), ["Vell", "The Glass Coast"]);
+  assert.equal(wiki.toMarkdown("See [[Vell (old)|the *city*]]."), "See [the \\*city\\*](#page:Vell%20%28old%29).");
+  assert.deepEqual(wiki.headings("# One\n```\n# not this\n```\n## [[Vell|Two]]"), [{ level: 1, text: "One" }, { level: 2, text: "Two" }]);
+  assert.deepEqual(wiki.headings("Title\n=====\n\n~~~\n# not this\n~~~\n\n> ## In a *quote*\n\n#### too small").map((h) => h.text), ["Title", "In a quote"], "read as the page is drawn");
+  assert.equal(wiki.pageIn("#page:Vell%20%28old%29"), "Vell (old)");
+  assert.equal(wiki.pageIn("#page:%FF"), null, "a broken link typed by hand is an ordinary link");
+
+  const { page, call, read } = await testWorld();
+  const vell = await page({ type: "place", name: "Vell", body: "[[Vell]] is old." });
+  await page({ type: "character", name: "Maren", body: "Born in [[vell]], ruler of [[Vell|the city]].", links: [{ to: "Vell", label: "rules" }] });
+  assert.equal((await call("POST", "/entries", { type: "place", name: " VELL " })).status, 409, "the same name in capitals is the same page");
+  assert.equal((await call("POST", "/entries", { type: "place", name: " [[]] " })).status, 400);
+
+  assert.equal((await call("PUT", `/entries/${vell.id}`, { name: "New Vell", updatedAt: vell.updatedAt })).status, 200);
+  const after = (await read()).entries;
+  const maren = after.find((e) => e.name === "Maren")!;
+  assert.equal(maren.body, "Born in [[New Vell]], ruler of [[New Vell|the city]].");
+  assert.deepEqual(maren.links, [{ to: "New Vell", label: "rules" }]);
+  assert.equal(after.find((e) => e.name === "New Vell")!.body, "[[New Vell]] is old.");
+});
+
+test("a stale save is refused, for pages, the map and the eras", async () => {
+  const { page, call, read } = await testWorld();
+  const vell = await page({ type: "place", name: "Vell" });
+  assert.equal((await call("PUT", `/entries/${vell.id}`, { summary: "First", updatedAt: vell.updatedAt })).status, 200);
+  const stale = await call("PUT", `/entries/${vell.id}`, { summary: "Second", updatedAt: vell.updatedAt });
+  assert.equal(stale.status, 409);
+  assert.equal(((await stale.json()) as { code: string }).code, "stale");
+  const mark = { id: "s1", kind: "landmark", points: [[10, 10]], entryId: vell.id, name: "", style: "town" };
+  assert.equal((await call("PUT", "/map", { map: [mark], rev: 0 })).status, 200);
+  assert.equal((await call("PUT", "/map", { map: [], rev: 0 })).status, 409);
+  assert.equal((await call("PUT", "/eras", { eras: [{ name: "First Age", start: 0, end: null }], rev: 0 })).status, 200);
+  assert.equal((await call("PUT", "/eras", { eras: [], rev: 0 })).status, 409);
+  const world = await read();
+  assert.equal(world.entries[0].summary, "First");
+  assert.equal(world.map.length, 1);
+  assert.equal(world.eras[0].name, "First Age");
+});
+
+test("events carry years in order; eras and maps are cleaned", async () => {
+  const { page, call } = await testWorld();
+  assert.equal((await call("POST", "/entries", { type: "event", name: "Backwards", year: 10, yearEnd: 5 })).status, 400);
+  const war = (await page({ type: "event", name: "The Long War", year: -20, yearEnd: 5 })) as TestEntry & { year: number };
+  assert.equal(war.year, -20);
+  const town = (await page({ type: "place", name: "Vell", year: 5 })) as TestEntry & { year: number | null };
+  assert.equal(town.year, null, "only events are dated");
+  assert.equal((await call("PUT", "/eras", { eras: [{ name: "Bad", start: 5, end: 1 }], rev: 0 })).status, 400);
+  const saved = (await (
+    await call("PUT", "/map", {
+      rev: 0,
+      map: [
+        { id: "a", kind: "landmark", points: [[-50, 5000]], entryId: "someone-elses", name: "Edge", style: "nope" },
+        { id: "a", kind: "landmark", points: [[1, 1]] },
+        { id: "b", kind: "region", points: [[1, 1], [2, 2]] },
+        { id: "c", kind: "constructor", points: [[1, 1]] },
+      ],
+    })
+  ).json()) as { map: Array<Record<string, unknown>> };
+  assert.deepEqual(saved.map, [{ id: "a", kind: "landmark", points: [[0, 1000]], entryId: "", name: "Edge", style: "town" }]);
+});
+
+test("the map is told to the AI in words", () => {
+  assert.equal(inside([5, 5], [[0, 0], [10, 0], [10, 10], [0, 10]]), true);
+  assert.equal(inside([15, 5], [[0, 0], [10, 0], [10, 10], [0, 10]]), false);
+  const shape = (kind: string, name: string, points: number[][], style = "") => ({ id: name, kind, name, points, style, entryId: "" });
+  const facts = mapFacts(
+    [
+      shape("region", "Ashfall", [[0, 0], [500, 0], [500, 300], [0, 300]]),
+      shape("landmark", "Vell", [[100, 100]], "capital"),
+      shape("landmark", "Port Orr", [[900, 100]], "port"),
+      shape("landmark", "Far Isle", [[1500, 900]], "ruin"),
+      shape("route", "The North Road", [[910, 110], [90, 90]], "road"),
+    ] as Parameters<typeof mapFacts>[0],
+    (s) => s.name
+  );
+  assert.ok(facts.includes("Vell (capital): northwest of the map, in Ashfall."));
+  assert.ok(facts.includes("Far Isle (ruin): southeast of the map."));
+  assert.ok(facts.includes("The North Road (road): joins Port Orr, then Vell."));
+});
+
+test("a big world stays within the AI's room, with rules and the pages being talked about in full", () => {
+  const entry = (i: number, type: string, name: string, body: string, links: unknown[] = []) => ({
+    id: `e${i}`, type, name, body, links, summary: "s".repeat(200), year: null, yearEnd: null, dateLabel: "", facts: [], createdAt: i, updatedAt: i,
+  });
+  const entries = [
+    entry(0, "rule", "Magic has a price", "RULE-BODY"),
+    entry(1, "character", "Maren", "MAREN-BODY", [{ to: "Vell", label: "rules" }]),
+    entry(2, "place", "Vell", "VELL-BODY"),
+    ...Array.from({ length: 397 }, (_, i) => entry(i + 3, "place", `Hollow number ${i}`, "x".repeat(5900))),
+  ];
+  const world = { id: "w", name: "Orrin", genre: "", premise: "", pages: 400, updatedAt: 0, entries, categories: [], eras: [], erasRev: 0, map: [], mapRev: 0 } as unknown as TestWorld;
+  const { text, readInFull } = canonFor(world, "Who does MAREN trust?");
+  assert.ok(text.length <= CANON_CHARS, `${text.length} characters`);
+  for (const body of ["RULE-BODY", "MAREN-BODY", "VELL-BODY"]) assert.ok(text.includes(body), body);
+  assert.ok(entries.every((e) => text.includes(`- ${e.name} (`)), "every page is at least named");
+  const long = { ...world, entries: entries.map((e) => ({ ...e, name: `${e.name} ${"of the far hollows ".repeat(4)}` })) } as unknown as TestWorld;
+  assert.ok(canonFor(long, "").text.includes("more not shown"), "it says when names are left out");
+  assert.ok(readInFull >= 3 && readInFull < 20);
+});
+
+test("the AI only suggests: nothing is canon until it's added, once, and a dismissed idea stays out", async () => {
+  const world = await testWorld();
+  const vell = await world.page({ type: "place", name: "Vell", summary: "A port", body: "Old text." });
+  const pages = [
+    { action: "add", type: "character", name: "Maren", summary: "A queen", body: "Rules [[Vell]].", links: [{ to: "Vell", label: "rules" }] },
+    { action: "change", name: "vell", summary: "A drowned port" },
+    { action: "add", type: "item", name: "The Bell" },
+    { action: "change", name: "Nowhere", summary: "?" },
+  ];
+  const gateway = await scriptedGateway(() => `Here are some ideas.\n\n\`\`\`canon\n${JSON.stringify({ pages })}\n\`\`\``);
+  try {
+    const messages = (await (await world.call("POST", "/ask", { text: "Who rules Vell?" })).json()) as Array<{ text: string; proposals?: Array<{ id: string; action: string; draft: Record<string, unknown> }> }>;
+    const reply = messages[1];
+    assert.equal(reply.text, "Here are some ideas.");
+    assert.deepEqual(reply.proposals!.map((p) => p.action), ["add", "change", "add"], "a change to a page that isn't there is dropped");
+    assert.deepEqual(reply.proposals![1].draft, { name: "Vell", summary: "A drowned port" });
+    assert.ok(gateway.seen[0].includes("Old text."), "the AI is sent the page being asked about");
+    assert.ok(!gateway.seen[0].includes("Primary 5") && !gateway.seen[0].includes("PSLE"), "and none of Study's rules");
+    assert.equal((await world.read()).entries.length, 1, "nothing was added yet");
+
+    const [maren, change, bell] = reply.proposals!.map((p) => `/proposals/${p.id}`);
+    assert.equal((await world.call("POST", maren, { answer: "add" })).status, 200);
+    assert.equal((await world.call("POST", maren, { answer: "add" })).status, 409, "only once");
+    // The page is renamed before the change is accepted: the change still lands on it, under its new name.
+    assert.equal((await world.call("PUT", `/entries/${vell.id}`, { name: "New Vell", updatedAt: vell.updatedAt })).status, 200);
+    assert.equal((await world.call("POST", change, { answer: "add", updatedAt: vell.updatedAt })).status, 409, "but not over a page that changed since it was shown");
+    assert.equal((await world.call("POST", change, { answer: "add" })).status, 409, "nor without saying which version was shown");
+    const { updatedAt } = (await world.read()).entries.find((e) => e.name === "New Vell")!;
+    assert.equal((await world.call("POST", change, { answer: "add", updatedAt })).status, 200);
+    assert.equal((await world.call("POST", bell, { answer: "dismiss" })).status, 200);
+    assert.equal((await world.call("POST", bell, { answer: "add" })).status, 409);
+    const { entries } = await world.read();
+    assert.deepEqual(entries.map((e) => e.name), ["Maren", "New Vell"]);
+    assert.equal(entries[1].summary, "A drowned port");
+    assert.equal(entries[1].body, "Old text.", "a change keeps what it didn't mention");
+
+    await world.call("POST", "/ask", { text: "More?" });
+    assert.ok(gateway.seen[1].includes("- The Bell: turned down"));
+    const usage = db().prepare("SELECT mode FROM usage WHERE user_id = ?").all(world.userId) as Array<{ mode: string }>;
+    assert.deepEqual(usage.map((u) => u.mode), ["world", "world"]);
+  } finally {
+    gateway.close();
+  }
+});
+
+test("a garbled suggestion block still gives the reply", () => {
+  assert.deepEqual(readProposals("An idea.\n```canon\n{\"pages\": [{\"name\": \"Ma", { entries: [], categories: [] }), { text: "An idea.", proposals: [], lost: true });
+  const plain = readProposals("Sure:\n```json\n{\"a\": 1}\n```", { entries: [], categories: [] });
+  assert.equal(plain.text, "Sure:\n```json\n{\"a\": 1}\n```", "JSON the person asked for stays");
+  assert.equal(plain.lost, false);
+});
+
+test("the contradiction check names real pages and says how much it read", async () => {
+  const world = await testWorld();
+  assert.equal((await world.call("POST", "/check", {})).status, 400, "nothing to compare yet");
+  await world.page({ type: "place", name: "Vell" });
+  await world.page({ type: "character", name: "Maren" });
+  const gateway = await scriptedGateway(() => JSON.stringify({ issues: [{ pages: ["maren", "Vell", "Made up"], problem: "Maren was born before Vell.", fix: "Move her birth." }] }));
+  try {
+    const result = (await (await world.call("POST", "/check", {})).json()) as { issues: Array<{ pages: string[] }>; readInFull: number; total: number };
+    assert.deepEqual(result.issues[0].pages, ["Maren", "Vell"]);
+    assert.deepEqual([result.readInFull, result.total], [2, 2]);
+  } finally {
+    gateway.close();
+  }
+});
+
+type TestPerson = { id: string; name: string; email: string; joined: boolean; you: boolean };
+const emailOf = (id: string) => (db().prepare("SELECT email FROM users WHERE id = ?").get(id) as { email: string }).email;
+
+/** Another tester, invited to a world and joined, with the same short ways to call it. */
+async function joinWorld(world: Awaited<ReturnType<typeof testWorld>>) {
+  const userId = addTester();
+  const cookie = cookieFor(userId);
+  assert.equal((await world.call("POST", "/people", { email: ` ${emailOf(userId).toUpperCase()} ` })).status, 200);
+  const [invite] = (await (await api("GET", "world-invites", { cookie })).json()) as Array<{ id: string; world: string; from: string }>;
+  assert.equal((await api("GET", `worlds/${world.id}`, { cookie })).status, 404, "being invited isn't being in it");
+  const joined = await api("POST", `world-invites/${invite.id}`, { cookie, json: { answer: "join" } });
+  assert.deepEqual(await joined.json(), { worldId: world.id });
+  const call = (method: string, route: string, json?: unknown) => api(method, `worlds/${world.id}${route}`, { cookie, json });
+  return { userId, cookie, inviteId: invite.id, call };
+}
+
+test("a world is worked on together: people join by invitation, change what's in it, and leave without taking anything", async () => {
+  const mine = await testWorld();
+  const page = await mine.page({ type: "place", name: "Vell" });
+  const guest = await joinWorld(mine);
+  type Card = { id: string; owner: string | null; people: number };
+  const seen = (await (await api("GET", "worlds", { cookie: guest.cookie })).json()) as Card[];
+  const ownerName = (db().prepare("SELECT name FROM users WHERE id = ?").get(mine.userId) as { name: string }).name;
+  assert.deepEqual(seen.map((w) => [w.id, w.owner, w.people]), [[mine.id, ownerName, 1]]);
+  const own = (await mine.read()) as unknown as Card;
+  assert.deepEqual([own.owner, own.people], [null, 1]);
+
+  // Pages, the map, eras, categories and stories are everyone's; the version check keeps two people from undoing each other.
+  const edited = await guest.call("PUT", `/entries/${page.id}`, { summary: "A drowned city", updatedAt: page.updatedAt });
+  assert.equal(edited.status, 200);
+  assert.equal((await mine.call("PUT", `/entries/${page.id}`, { summary: "Mine", updatedAt: page.updatedAt })).status, 409);
+  assert.equal((await guest.call("POST", "/entries", { type: "character", name: "Maren" })).status, 200);
+  assert.equal((await guest.call("PUT", "/map", { map: [], rev: 0 })).status, 200);
+  assert.equal((await guest.call("PUT", "/eras", { eras: [], rev: 0 })).status, 200);
+  assert.equal((await guest.call("POST", "/categories", { label: "Spell" })).status, 200);
+  const story = (await (await guest.call("POST", "/stories", { title: "Low Water" })).json()) as TestStory;
+  assert.equal((await guest.call("PUT", `/stories/${story.id}/chapters/${story.board[0].id}`, { text: "The boat was late.", rev: 0 })).status, 200);
+
+  // What only its owner may do.
+  for (const [method, route, json] of [["PATCH", "", { name: "Taken" }], ["DELETE", ""], ["DELETE", `/stories/${story.id}`], ["POST", "/people", { email: "friend@test.sg" }]] as Array<[string, string, unknown?]>) {
+    const res = await guest.call(method, route, json);
+    assert.equal(res.status, 403, `${method} ${route}`);
+    assert.equal(((await res.json()) as { code: string }).code, "not-owner");
+  }
+
+  // Each has a conversation of their own.
+  const gateway = await scriptedGateway(() => "The tide keeps its own time.");
+  try {
+    assert.equal((await mine.call("POST", "/ask", { text: "What is Vell?" })).status, 200);
+    assert.equal((await guest.call("POST", "/ask", { text: "Who is Maren?" })).status, 200);
+    const said = async (call: typeof mine.call) => ((await (await call("GET", "/chat")).json()) as Array<{ role: string; text: string }>).filter((m) => m.role === "user").map((m) => m.text);
+    assert.deepEqual(await said(mine.call), ["What is Vell?"]);
+    assert.deepEqual(await said(guest.call), ["Who is Maren?"]);
+  } finally {
+    gateway.close();
+  }
+
+  // A second guest sees names, never email addresses or who hasn't answered.
+  const second = await joinWorld(mine);
+  await mine.call("POST", "/people", { email: "waiting@test.sg" });
+  const all = (await (await mine.call("GET", "/people")).json()) as TestPerson[];
+  assert.deepEqual(all.map((p) => [p.email, p.joined]), [[emailOf(guest.userId), true], [emailOf(second.userId), true], ["waiting@test.sg", false]]);
+  const shown = (await (await second.call("GET", "/people")).json()) as TestPerson[];
+  assert.deepEqual(shown.map((p) => [p.email, p.joined, p.you]), [["", true, false], ["", true, true]]);
+  assert.equal((await second.call("DELETE", `/people/${guest.inviteId}`)).status, 404, "one guest can't remove another");
+
+  // Leaving, or being removed: they're out at once, their conversation goes, and what they wrote stays.
+  const chats = (id: string) => (db().prepare("SELECT COUNT(*) AS n FROM items WHERE user_id = ? AND kind = 'world-chat'").get(id) as { n: number }).n;
+  assert.equal(chats(guest.userId), 1);
+  assert.equal((await guest.call("DELETE", `/people/${guest.inviteId}`)).status, 200);
+  assert.equal((await mine.call("DELETE", `/people/${second.inviteId}`)).status, 200);
+  assert.equal(chats(guest.userId), 0);
+  assert.equal(chats(mine.userId), 1);
+  assert.equal((await guest.call("GET", "")).status, 404);
+  assert.equal((await second.call("PUT", `/entries/${page.id}`, { summary: "Taken", updatedAt: 0 })).status, 404);
+  assert.deepEqual((await mine.read()).entries.map((e) => [e.name, e.summary]), [["Maren", ""], ["Vell", "A drowned city"]]);
+});
+
+test("an invitation is only for the address it was sent to, and can be turned down or taken back", async () => {
+  const mine = await testWorld();
+  const friend = addTester();
+  const asFriend = cookieFor(friend);
+  const invitesOf = async (cookie: string) => (await (await api("GET", "world-invites", { cookie })).json()) as Array<{ id: string; world: string }>;
+  const send = (email: string) => mine.call("POST", "/people", { email });
+
+  assert.equal((await send("not an address")).status, 400);
+  assert.equal((await send(emailOf(mine.userId))).status, 400, "not yourself");
+  assert.equal((await send(emailOf(friend))).status, 200);
+  assert.equal((await send(emailOf(friend))).status, 409, "once is enough");
+  const [invite] = await invitesOf(asFriend);
+  assert.equal(invite.world, "Orrin");
+  const other = cookieFor(addTester());
+  assert.deepEqual(await invitesOf(other), []);
+  assert.equal((await api("POST", `world-invites/${invite.id}`, { cookie: other, json: { answer: "join" } })).status, 404);
+  assert.equal((await api("POST", `world-invites/${invite.id}`, { cookie: asFriend, json: {} })).status, 400);
+  assert.deepEqual(await (await api("POST", `world-invites/${invite.id}`, { cookie: asFriend, json: { answer: "decline" } })).json(), { worldId: null });
+  assert.equal((await mine.call("GET", "/people").then((r) => r.json()) as TestPerson[]).length, 0);
+  assert.equal((await api("POST", `world-invites/${invite.id}`, { cookie: asFriend, json: { answer: "join" } })).status, 404, "it can't be answered twice");
+
+  await send(emailOf(friend));
+  const [again] = await invitesOf(asFriend);
+  assert.equal((await mine.call("DELETE", `/people/${again.id}`)).status, 200);
+  assert.equal((await api("POST", `world-invites/${again.id}`, { cookie: asFriend, json: { answer: "join" } })).status, 404, "taken back");
+
+  // An address gets three a day at most, and a world holds ten people.
+  assert.equal((await send(emailOf(friend))).status, 200);
+  await mine.call("DELETE", `/people/${(await invitesOf(asFriend))[0].id}`);
+  assert.equal((await send(emailOf(friend))).status, 429);
+  for (let i = 0; i < 10; i++) assert.equal((await send(`full-${i}@test.sg`)).status, 200);
+  assert.equal((await send("one-more@test.sg")).status, 409);
+});
+
+test("the invitation email names who sent it and the world, without links of theirs, and the app says if it didn't go out", async (t) => {
+  const { inviteEmail } = await import("./mail");
+  const mail = inviteEmail("Maren\nhttps://evil.example/k", "Orrin: evil.example Low Water", "https://world.test");
+  assert.equal(mail.subject, "Maren invited you to a world on Nightfall Worldbuilder");
+  assert.ok(mail.text.includes("on Orrin: Low Water, in"), mail.text);
+  assert.deepEqual(mail.text.match(/https?:\S+/g), ["https://world.test"]);
+  assert.ok(!mail.text.includes("evil"));
+
+  const mine = await testWorld();
+  const send = async (email: string) => ((await (await mine.call("POST", "/people", { email })).json()) as { emailed: boolean }).emailed;
+  assert.equal(await send("no-mail@test.sg"), false, "email isn't set up");
+  const before = [process.env.RESEND_API_KEY, process.env.MAIL_FROM];
+  process.env.RESEND_API_KEY = "re_test";
+  process.env.MAIL_FROM = "Test <no-reply@test.sg>";
+  const sent: Array<{ to: string[] }> = [];
+  let ok = true;
+  t.mock.method(globalThis, "fetch", async (_: unknown, init?: RequestInit) => {
+    sent.push(JSON.parse(String(init?.body)) as { to: string[] });
+    return new Response("{}", { status: ok ? 200 : 500 });
+  });
+  try {
+    assert.equal(await send("got-it@test.sg"), true);
+    assert.deepEqual(sent[0].to, ["got-it@test.sg"]);
+    ok = false;
+    assert.equal(await send("bounced@test.sg"), false);
+  } finally {
+    for (const [i, key] of ["RESEND_API_KEY", "MAIL_FROM"].entries()) {
+      if (before[i] === undefined) delete process.env[key];
+      else process.env[key] = before[i];
+    }
+  }
+  assert.equal(((await (await mine.call("GET", "/people")).json()) as TestPerson[]).length, 3, "the invitations wait in the app either way");
+});
+
+test("a shared world outlives a guest's account, and takes everyone's conversations with it when it goes", async () => {
+  const mine = await testWorld();
+  const [leaver, stayer] = [await joinWorld(mine), await joinWorld(mine)];
+  assert.equal((await leaver.call("POST", "/entries", { type: "place", name: "Vell" })).status, 200);
+  for (const guest of [leaver, stayer]) saveItem(guest.userId, "world-chat", { id: `wc_${mine.id}_${guest.userId}` });
+  saveItem(mine.userId, "world-chat", { id: `wc_${mine.id}` });
+  const elsewhere = await testWorld();
+  assert.equal((await elsewhere.call("POST", "/people", { email: emailOf(leaver.userId) })).status, 200);
+  db().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword("right-password"), leaver.userId);
+  assert.equal((await api("POST", "me/delete", { cookie: leaver.cookie, json: { password: "right-password" } })).status, 200);
+  assert.deepEqual((await mine.read()).entries.map((e) => e.name), ["Vell"], "their page stays");
+  assert.equal(((await (await mine.call("GET", "/people")).json()) as TestPerson[]).length, 1);
+  assert.equal(((await (await elsewhere.call("GET", "/people")).json()) as TestPerson[]).length, 0, "invitations to them go too");
+
+  assert.equal((await mine.call("DELETE", "")).status, 200);
+  for (const table of ["world_entries", "world_members"]) assert.equal((db().prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE world_id = ?`).get(mine.id) as { n: number }).n, 0);
+  assert.equal((db().prepare("SELECT COUNT(*) AS n FROM items WHERE id LIKE ?").get(`wc_${mine.id}%`) as { n: number }).n, 0);
+  assert.deepEqual(await (await api("GET", "worlds", { cookie: stayer.cookie })).json(), []);
+});
+
+test("deleting a page, a world or an account leaves nothing behind", async () => {
+  const world = await testWorld();
+  const vell = await world.page({ type: "place", name: "Vell" });
+  await world.page({ type: "character", name: "Maren", body: "From [[Vell]].", links: [{ to: "Vell", label: "rules" }, { to: "Orr", label: "fears" }] });
+  await world.call("PUT", "/map", { rev: 0, map: [{ id: "s1", kind: "landmark", points: [[10, 10]], entryId: vell.id, name: "", style: "town" }] });
+  assert.equal((await world.call("DELETE", `/entries/${vell.id}`)).status, 200);
+  const after = await world.read();
+  assert.deepEqual(after.entries[0].links, [{ to: "Orr", label: "fears" }]);
+  assert.equal(after.entries[0].body, "From [[Vell]].");
+  assert.deepEqual([after.map[0].entryId, after.map[0].name], ["", "Vell"], "the landmark keeps its label");
+
+  const left = (id: string) =>
+    ["worlds", "world_entries", "items", "world_stories", "world_texts", "world_words"].map((t) => (db().prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = ?`).get(id) as { n: number }).n);
+  saveItem(world.userId, "world-chat", { id: `wc_${world.id}` });
+  /** A story with something written in it. */
+  const write = async (w: typeof world) => {
+    const story = (await (await w.call("POST", "/stories", { title: "Low Water" })).json()) as TestStory;
+    assert.equal((await w.call("PUT", `/stories/${story.id}/chapters/${story.board[0].id}`, { text: "The boat was late.", rev: 0 })).status, 200);
+    return story;
+  };
+  const gone = await write(world);
+  assert.equal((await world.call("DELETE", `/stories/${gone.id}`)).status, 200);
+  assert.deepEqual(left(world.userId).slice(3), [0, 0, 0], "a story takes its text with it");
+  await write(world);
+  assert.equal((await world.call("DELETE", "")).status, 200);
+  assert.deepEqual(left(world.userId), [0, 0, 0, 0, 0, 0]);
+
+  const second = await testWorld();
+  await second.page({ type: "place", name: "Vell" });
+  await write(second);
+  await api("POST", "dictionary", { cookie: second.cookie, json: { word: "skerrow" } });
+  assert.deepEqual(left(second.userId).slice(3), [1, 1, 1]);
+  db().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword("right-password"), second.userId);
+  assert.equal((await api("POST", "me/delete", { cookie: second.cookie, json: { password: "right-password" } })).status, 200);
+  assert.deepEqual(left(second.userId), [0, 0, 0, 0, 0, 0]);
+});
+
+test("a world has categories of its own; deleting one moves its pages", async () => {
+  const world = await testWorld();
+  type Category = { id: string; label: string; plural: string; icon: string };
+  const add = (json: unknown) => world.call("POST", "/categories", json);
+  const spell = (await (await add({ label: "Spell", plural: "Spells", icon: "spell" })).json()) as Category;
+  assert.deepEqual([spell.label, spell.plural, spell.icon], ["Spell", "Spells", "spell"]);
+  assert.equal((await add({ label: "" })).status, 400);
+  assert.equal((await add({ label: "spells" })).status, 409, "its own name twice");
+  assert.equal((await add({ label: "PLACE" })).status, 409, "a built-in name");
+  assert.equal(((await (await add({ label: "Dish", plural: "Dishes", icon: "nope" })).json()) as Category).icon, "book", "an icon that isn't there");
+
+  const tide = await world.page({ type: spell.id, name: "Calling the Tide" });
+  assert.equal(tide.type, spell.id);
+  assert.equal((await world.call("PUT", `/categories/${spell.id}`, { label: "Rite", plural: "Rites", icon: "flame" })).status, 200);
+  assert.equal((await world.read()).categories.find((c) => c.id === spell.id)!.plural, "Rites");
+
+  const gateway = await scriptedGateway(() => 'Try this.\n\n```canon\n{"pages": [{"action": "add", "type": "Rite", "name": "Salt Oath"}]}\n```');
+  try {
+    const messages = (await (await world.call("POST", "/ask", { text: "Another rite?" })).json()) as Array<{ proposals?: Array<{ draft: { type: string } }> }>;
+    assert.equal(messages[1].proposals![0].draft.type, spell.id, "Lightspeed can use it");
+    assert.ok(gateway.seen[0].includes("Rite"));
+  } finally {
+    gateway.close();
+  }
+
+  assert.equal((await world.call("DELETE", `/categories/${spell.id}`, {})).status, 400, "its page needs somewhere to go");
+  assert.equal((await world.call("DELETE", `/categories/${spell.id}`, { moveTo: spell.id })).status, 400);
+  assert.equal((await world.call("DELETE", `/categories/${spell.id}`, { moveTo: "rule" })).status, 200);
+  const after = await world.read();
+  assert.deepEqual(after.categories.map((c) => c.label), ["Dish"]);
+  assert.equal(after.entries.find((e) => e.name === "Calling the Tide")!.type, "rule");
+});
+
+test("Worldbuilder's AI is Lightspeed, always on Standard, whatever the plan's own model", async () => {
+  const world = await testWorld();
+  const gateway = await scriptedGateway(() => "Tides, mostly.");
+  try {
+    assert.equal((await world.call("POST", "/ask", { text: "What do people fear?", tier: "pro" })).status, 200);
+    assert.ok(gateway.seen[0].includes("Lightspeed"));
+    const used = db().prepare("SELECT tier FROM usage WHERE user_id = ?").all(world.userId) as Array<{ tier: string }>;
+    assert.deepEqual(used.map((u) => u.tier), ["standard"]);
+  } finally {
+    gateway.close();
+  }
+});
+
+test("a storyboard is cleaned and saved in turn, and a deleted chapter comes back with its text", async () => {
+  const world = await testWorld();
+  const vell = await world.page({ type: "place", name: "Vell" });
+  const story = (await (await world.call("POST", "/stories", { title: " Low  Water " })).json()) as TestStory;
+  assert.equal(story.title, "Low Water");
+  assert.equal(story.board.length, 1, "it starts with a chapter");
+  assert.equal((await world.call("POST", "/stories", { title: " " })).status, 400);
+  const at = `/stories/${story.id}`;
+  const first = story.board[0].id;
+  const board = [
+    {
+      id: first,
+      title: "One",
+      scenes: [
+        { id: "sc_a", title: "The stair", note: "She waits.", pages: [vell.id, vell.id, "someone-elses"], sketch: [{ ink: "gold", width: 40, points: [-5, 9999, 10.4, 20, 7] }, { ink: "teal", width: 9, points: [] }] },
+        { id: "sc_a", title: "Same ID" },
+      ],
+    },
+    { id: "ch_two", title: "Two", scenes: [] },
+  ];
+  const saved = (await (await world.call("PUT", `${at}/board`, { board, rev: 0 })).json()) as TestStory;
+  assert.equal(saved.boardRev, 1);
+  const [a, b] = saved.board[0].scenes;
+  assert.deepEqual(a, { id: "sc_a", title: "The stair", note: "She waits.", pages: [vell.id], sketch: [{ ink: "silver", width: 3, points: [0, 360, 10, 20] }] });
+  assert.notEqual(b.id, "sc_a", "two scenes can't share an ID");
+  assert.equal((await world.call("PUT", `${at}/board`, { board, rev: 0 })).status, 409, "an older board can't replace a newer one");
+  assert.equal((await world.call("PUT", `${at}/board`, { board: [{ scenes: Array(41).fill({}) }], rev: 1 })).status, 400, "too many scenes are refused, not dropped");
+
+  const text = `${at}/chapters/ch_two`;
+  assert.deepEqual(await (await world.call("GET", text)).json(), { text: "", rev: 0 });
+  assert.deepEqual(await (await world.call("PUT", text, { text: "The tide's out.\r\nIt stays out.", rev: 0 })).json(), { rev: 1, words: 6 });
+  assert.equal((await world.call("PUT", text, { text: "Older", rev: 0 })).status, 409);
+  const long = await world.call("PUT", text, { text: "x".repeat(100_001), rev: 1 });
+  assert.equal(long.status, 400, "a chapter too long is refused, never cut short");
+  assert.equal((await world.call("GET", `${at}/chapters/nowhere`)).status, 404);
+
+  // Deleted, then brought back by undo.
+  assert.equal((await world.call("PUT", `${at}/board`, { board: [saved.board[0]], rev: 1 })).status, 200);
+  assert.equal((await world.call("GET", text)).status, 404);
+  assert.deepEqual(((await (await world.call("GET", at)).json()) as TestStory).wordsIn, {});
+  assert.equal((await world.call("PUT", `${at}/board`, { board: saved.board, rev: 2 })).status, 200);
+  assert.equal(((await (await world.call("GET", text)).json()) as { text: string }).text, "The tide's out.\nIt stays out.");
+  assert.equal(((await (await world.call("GET", "/stories")).json()) as Array<{ words: number }>)[0].words, 6);
+});
+
+test("Lightspeed helps with a chapter from the world, the plan and the person's dictionary, and changes nothing", async () => {
+  const world = await testWorld();
+  const vell = await world.page({ type: "place", name: "Vell", body: "VELL-BODY" });
+  await api("POST", "dictionary", { cookie: world.cookie, json: { word: "skerrow", meaning: "MUD-MEANING" } });
+  const story = (await (await world.call("POST", "/stories", { title: "Low Water" })).json()) as TestStory;
+  const chapter = story.board[0].id;
+  const at = `/stories/${story.id}/chapters/${chapter}`;
+  await world.call("PUT", `/stories/${story.id}/board`, { rev: 0, board: [{ id: chapter, title: "", scenes: [{ id: "sc_a", title: "The stair", note: "SCENE-NOTE", pages: [vell.id] }] }] });
+  const help = (json: unknown) => world.call("POST", `${at}/help`, json);
+  assert.equal((await help({ action: "continue" })).status, 400, "there's nothing to carry on from");
+  await world.call("PUT", at, { text: "They crossed the skerrow at dawn.", rev: 0 });
+  assert.equal((await help({ action: "rewrite" })).status, 400);
+  assert.equal((await help({ action: "rewrite", selection: "x".repeat(6001) })).status, 400, "never rewritten in part");
+  assert.equal((await help({ action: "ask", request: " " })).status, 400);
+  assert.equal((await help({ action: "constructor" })).status, 400);
+  const gateway = await scriptedGateway(() => "They crossed to [[Vell]], and [[Vell|the city]] woke.");
+  try {
+    const written = (await (await help({ action: "rewrite", selection: "at dawn" })).json()) as { text: string };
+    assert.equal(written.text, "They crossed to Vell, and the city woke.", "prose carries no wiki links");
+    for (const part of ["VELL-BODY", "SCENE-NOTE", "MUD-MEANING", "They crossed the skerrow at dawn.", "Lightspeed"]) assert.ok(gateway.seen[0].includes(part), part);
+    assert.equal(((await (await help({ action: "ideas" })).json()) as { text: string }).text.includes("[[Vell]]"), true, "ideas keep theirs, to press");
+  } finally {
+    gateway.close();
+  }
+  assert.equal(((await (await world.call("GET", at)).json()) as { text: string }).text, "They crossed the skerrow at dawn.");
+});
+
+test("the dictionary is one per person, with each word once", async () => {
+  const [mine, theirs] = [cookieFor(addTester()), cookieFor(addTester())];
+  const call = (cookie: string, method: string, route = "", json?: unknown) => api(method, `dictionary${route}`, { cookie, json });
+  const word = (await (await call(mine, "POST", "", { word: "Isa’s", meaning: "Hers" })).json()) as { id: string; word: string };
+  assert.equal(word.word, "Isa's", "apostrophes are kept one way");
+  assert.equal((await call(mine, "POST", "", { word: "ISA'S" })).status, 409);
+  assert.equal((await call(mine, "POST", "", { word: "123" })).status, 400);
+  assert.equal((await call(theirs, "PUT", `/${word.id}`, { word: "Taken" })).status, 404);
+  assert.equal((await call(theirs, "DELETE", `/${word.id}`)).status, 200);
+  assert.deepEqual(await (await call(theirs, "GET")).json(), []);
+  assert.equal((await call(mine, "PUT", `/${word.id}`, { word: "Isa", meaning: "The pilot's daughter" })).status, 200);
+  assert.deepEqual(await (await call(mine, "GET")).json(), [{ id: word.id, word: "Isa", meaning: "The pilot's daughter" }]);
+});
+
+test("the spell checker's words: found, counted and matched the way people write them", () => {
+  assert.deepEqual(spelling.wordsIn("Isa’s 3rd boat, a_b, 潮汐 well-known").map((w) => w.word), ["Isa’s", "boat", "well", "known"]);
+  assert.deepEqual(spelling.wordsIn("abc'def2 don't").map((w) => w.word), ["don't"], "a digit anywhere rules out the whole word");
+  assert.deepEqual(spelling.wordsIn("Oh, wich").at(-1), { word: "wich", start: 4, end: 8 });
+  assert.equal(spelling.iseOf("organizing"), "organising");
+  assert.equal(spelling.iseOf("prize-fight"), "prize-fight");
+  const known = spelling.knownWords(["The Tidewardens", "Vell"]);
+  for (const word of ["Vell’s", "VELL", "Tidewardens'"]) assert.ok(known.has(spelling.wordKey(word)), word);
+  assert.equal(countWords("The tide’s out: 潮汐, half-gone."), 6);
+  assert.equal(countWords("hello世界 e-世"), 5, "Chinese characters count one each, even right after a word");
+});
+
+test("worldbuilder. shows its own pages, and Study and the Chat site are as they were", async () => {
+  const { proxy } = await import("../proxy");
+  const { NextRequest } = await import("next/server");
+  const go = (host: string, path: string, signedIn = true) => {
+    const res = proxy(new NextRequest(`http://${host}${path}`, { headers: { host, ...(signedIn ? { cookie: "sid=x" } : {}) } }));
+    const rewrite = res.headers.get("x-middleware-rewrite");
+    return res.headers.get("location") ?? (rewrite ? `shows ${new URL(rewrite).pathname}${new URL(rewrite).search}` : "as is");
+  };
+  assert.equal(go("worldbuilder.localhost", "/"), "shows /world-app");
+  assert.equal(go("worldbuilder.localhost", "/world?id=w1"), "shows /world-app/world?id=w1");
+  assert.equal(go("worldbuilder.localhost", "/", false), "http://worldbuilder.localhost/login");
+  assert.equal(go("worldbuilder.localhost", "/world?id=w1&tab=map", false), "http://worldbuilder.localhost/login?next=%2Fworld%3Fid%3Dw1%26tab%3Dmap");
+  assert.equal(returnPath("?next=%2Fworld%3Fid%3Dw1%26tab%3Dmap"), "/world?id=w1&tab=map");
+  for (const next of ["", "world", "https://evil.test/", "//evil.test", "/\\evil.test", "/\t/evil.test", "/.//evil.test", "javascript:alert(1)", "//"]) {
+    assert.equal(returnPath(`?next=${encodeURIComponent(next)}`), "/", `${next} isn't a page here`);
+  }
+  assert.equal(go("worldbuilder.localhost", "/login", false), "shows /world-app/login");
+  assert.equal(go("worldbuilder.localhost", "/signup"), "http://worldbuilder.localhost/login");
+  assert.equal(go("worldbuilder.localhost", "/world-app/world"), "http://worldbuilder.localhost/");
+  assert.ok(go("worldbuilder.localhost", "/family").startsWith("https://app."));
+  assert.equal(go("chat.localhost", "/"), "shows /chat-app");
+  assert.equal(go("chat.localhost", "/plans"), "shows /chat-app/plans");
+  assert.equal(go("chat.localhost", "/signup", false), "shows /chat-app/signup");
+  assert.equal(go("chat.localhost", "/chat"), "http://chat.localhost/");
+  assert.equal(go("localhost", "/study"), "as is");
+  assert.ok(go("localhost", "/world-app").startsWith("https://worldbuilder."));
+  assert.ok(go("localhost", "/chat").startsWith("https://chat."));
+});
+
+/* ---------- audit fixes ---------- */
+
+const accountOf = (id: string) => db().prepare("SELECT plan_id, paid_until FROM users WHERE id = ?").get(id) as { plan_id: string; paid_until: number };
+const daysLeft = (id: string) => Math.round((accountOf(id).paid_until - Date.now()) / DAY);
+
+function addMember() {
+  const id = newId("u");
+  db()
+    .prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, 'Ash', ?, ?, 'member', 'active', ?)")
+    .run(id, `${id}@chat.test`, hashPassword("member-pass"), Date.now());
+  return id;
+}
+
+test("deleting an account ends its subscription and closes its open payment page; if Stripe can't, nothing is deleted", async () => {
+  const stripe = await fakeStripe("gone");
+  try {
+    const id = addMember();
+    const cookie = cookieFor(id);
+    await api("POST", "billing/payments", { cookie, json: { planId: "standard", method: "subscription" } });
+    // Paid, but the webhook hasn't arrived: the subscription is only known to Stripe.
+    Object.assign(stripe.sessions.get("cs_test_1")!, { status: "complete", payment_status: "paid" });
+    const base = process.env.STRIPE_API_BASE;
+    process.env.STRIPE_API_BASE = "http://127.0.0.1:1";
+    const failed = await api("POST", "me/delete", { cookie, json: { password: "member-pass" } });
+    assert.ok(failed.status >= 500);
+    assert.ok(db().prepare("SELECT 1 FROM users WHERE id = ?").get(id), "still there while Stripe can't be reached");
+
+    process.env.STRIPE_API_BASE = base;
+    assert.equal((await api("POST", "me/delete", { cookie, json: { password: "member-pass" } })).status, 200);
+    assert.deepEqual(stripe.subscriptionCalls.map((c) => c.slice(0, 2)), [["DELETE", "sub_gone_1"]]);
+    assert.equal(db().prepare("SELECT 1 FROM users WHERE id = ?").get(id), undefined);
+
+    // A page that's still open is closed; if Stripe won't close it, it can still be paid, so the account stays.
+    const waiting = addMember();
+    await api("POST", "billing/payments", { cookie: cookieFor(waiting), json: { planId: "standard", method: "stripe" } });
+    const page = stripe.sessions.get("cs_test_2")!;
+    page.stuck = true;
+    const leave = () => api("POST", "me/delete", { cookie: cookieFor(waiting), json: { password: "member-pass" } });
+    assert.ok((await leave()).status >= 400);
+    assert.ok(db().prepare("SELECT 1 FROM users WHERE id = ?").get(waiting), "still there while the page can be paid");
+    page.stuck = false;
+    assert.equal((await leave()).status, 200);
+    assert.equal(page.status, "expired");
+
+    // Deleted while Stripe was still opening the page: it's closed as soon as it's open.
+    const quick = addMember();
+    const cookieOfQuick = cookieFor(quick);
+    stripe.hooks.onOpen = () => void db().prepare("DELETE FROM users WHERE id = ?").run(quick);
+    assert.equal((await api("POST", "billing/payments", { cookie: cookieOfQuick, json: { planId: "standard", method: "stripe" } })).status, 404);
+    assert.equal(stripe.sessions.get("cs_test_3")!.status, "expired");
+    stripe.hooks.onOpen = undefined;
+
+    // A child the admin removes: the subscription their parent pays for ends, and so does one a leaving parent pays for.
+    for (const leaving of ["child", "parent"]) {
+      const child = addStudent();
+      const parent = addMember();
+      db().prepare("UPDATE users SET role = 'parent' WHERE id = ?").run(parent);
+      db().prepare("INSERT INTO subscriptions (id, payer_id, child_id, plan_id, status, created_at, updated_at) VALUES (?, ?, ?, 'standard', 'active', 0, 0)").run(`sub_${leaving}`, parent, child);
+      assert.equal((await api("DELETE", `admin/students/${leaving === "child" ? child : parent}`, { cookie: adminCookie() })).status, 200);
+      assert.deepEqual(stripe.subscriptionCalls.at(-1)?.slice(0, 2), ["DELETE", `sub_${leaving}`]);
+    }
+  } finally {
+    stripe.close();
+  }
+});
+
+test("a deleted student leaves no notes, game history or resets behind; the question's report stays without them", async () => {
+  const id = addStudent();
+  db().prepare("INSERT INTO limit_resets (id, user_id, kind, source, created_at, expires_at) VALUES (?, ?, 'full', 'admin', 0, 1)").run(newId("rst"), id);
+  db().prepare("INSERT INTO relax_plays (id, user_id, game, started_at, last_seen) VALUES (?, ?, 'comet', 0, 0)").run(newId("rp"), id);
+  const report = newId("qr");
+  db().prepare("INSERT INTO question_reports (id, question_id, user_id, session_id, reason, note, created_at) VALUES (?, 'q', ?, 's', 'wrong', 'from Mei', 0)").run(report, id);
+  assert.equal((await api("DELETE", `admin/students/${id}`, { cookie: adminCookie() })).status, 200);
+  for (const table of ["limit_resets", "relax_plays", "question_reports"]) {
+    assert.equal(db().prepare(`SELECT 1 FROM ${table} WHERE user_id = ?`).get(id), undefined, table);
+  }
+  assert.equal((db().prepare("SELECT note FROM question_reports WHERE id = ?").get(report) as { note: string }).note, "");
+  db().prepare("DELETE FROM question_reports WHERE id = ?").run(report);
+});
+
+test("changing plan converts the time left by price, and a refund puts the old plan and time back", async () => {
+  const id = addMember();
+  for (let i = 0; i < 11; i++) addPaidDays(id, 30, "studylite");
+  assert.equal(daysLeft(id), 330, "the same plan again just adds up");
+  const payment = newId("pay");
+  db()
+    .prepare("INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, status, amount_cents, created_at) VALUES (?, ?, ?, 'plus', 'S$22', ?, 'waiting', 2200, ?)")
+    .run(payment, id, id, payment, Date.now());
+  assert.equal((await api("POST", `admin/payments/${payment}/confirm`, { cookie: adminCookie() })).status, 200);
+  assert.equal(accountOf(id).plan_id, "plus");
+  assert.equal(daysLeft(id), 120, "330 days at S$6 are 90 at S$22, plus the 30 bought");
+  assert.equal((await api("POST", `admin/payments/${payment}/confirm`, { cookie: adminCookie() })).status, 404, "confirmed once");
+
+  assert.equal((await api("POST", `payments/${payment}/refund`, { cookie: cookieFor(id) })).status, 200);
+  assert.equal((await api("POST", `admin/payments/${payment}/refund`, { cookie: adminCookie(), json: { action: "manual" } })).status, 200);
+  assert.equal(accountOf(id).plan_id, "studylite");
+  assert.equal(daysLeft(id), 330);
+});
+
+test("a refund takes back only what its own payment still has, and never a plan set since", async () => {
+  const pay = async (id: string, plan: string, cents: number, at = Date.now()) => {
+    const payment = newId("pay");
+    db()
+      .prepare("INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, status, amount_cents, created_at) VALUES (?, ?, ?, ?, 'S$', ?, 'waiting', ?, ?)")
+      .run(payment, id, id, plan, payment, cents, at);
+    assert.equal((await api("POST", `admin/payments/${payment}/confirm`, { cookie: adminCookie() })).status, 200);
+    db().prepare("UPDATE payments SET decided_at = ? WHERE id = ?").run(at, payment);
+    return payment;
+  };
+  const ask = async (id: string, payment: string) => assert.equal((await api("POST", `payments/${payment}/refund`, { cookie: cookieFor(id) })).status, 200);
+  const give = async (payment: string) => assert.equal((await api("POST", `admin/payments/${payment}/refund`, { cookie: adminCookie(), json: { action: "manual" } })).status, 200);
+
+  // Light, a refund asked for, then Standard before the admin has answered.
+  const two = addMember();
+  const light = await pay(two, "studylite", 600, Date.now() - 60_000);
+  await ask(two, light);
+  await pay(two, "standard", 1100);
+  assert.equal(daysLeft(two), 46, "30 days at S$6 are 16 at S$11, plus the 30 bought");
+  await give(light);
+  assert.equal(accountOf(two).plan_id, "standard");
+  assert.equal(daysLeft(two), 30, "all of the second payment is left");
+
+  // Two payments for the same plan: the earlier one's old plan isn't put back while the later one stands.
+  const same = addMember();
+  const first = await pay(same, "standard", 1100, Date.now() - 60_000);
+  await ask(same, first);
+  await pay(same, "standard", 1100);
+  await give(first);
+  assert.deepEqual([accountOf(same).plan_id, daysLeft(same)], ["standard", 30]);
+
+  // A tester pays for Standard, then the admin puts them on Standard: a refund doesn't make them a tester again.
+  const tester = addMember();
+  db().prepare("UPDATE users SET plan_id = 'contributor' WHERE id = ?").run(tester);
+  const once = await pay(tester, "standard", 1100);
+  await ask(tester, once);
+  assert.equal((await api("PATCH", `admin/students/${tester}`, { cookie: adminCookie(), json: { planId: "standard" } })).status, 200);
+  await give(once);
+  assert.equal(accountOf(tester).plan_id, "standard");
+  assert.ok(accountOf(tester).paid_until <= Date.now());
+
+  // The admin's change of plan leaves the time as it is, so all of it goes.
+  const moved = addMember();
+  const paid = await pay(moved, "studylite", 600);
+  await ask(moved, paid);
+  assert.equal((await api("PATCH", `admin/students/${moved}`, { cookie: adminCookie(), json: { planId: "plus" } })).status, 200);
+  await give(paid);
+  assert.equal(accountOf(moved).plan_id, "plus");
+  assert.ok(accountOf(moved).paid_until <= Date.now());
+});
+
+test("unchecked questions don't crowd out the checked ones a game can use", async () => {
+  const { insertQuestions, liveCandidates } = await import("./question-bank");
+  const at = { subject: "Crowd Test", level: "Primary 6", source: "bank", status: "live" } as const;
+  const make = (n: number) => Array.from({ length: n }, (_, i) => ({ topic: "Words", difficulty: 1 as const, type: "short" as const, text: `Crowd ${n} ${i}`, marks: 1, answer: "any", explanation: "" }));
+  insertQuestions(make(450), at);
+  db().prepare("UPDATE questions SET needs_check = 1 WHERE subject = 'Crowd Test'").run();
+  insertQuestions(make(6), at);
+  assert.equal(liveCandidates({ subject: "Crowd Test", level: "Primary 6", checked: true }).length, 6);
+});
+
+test("Autosave: undone work, clashes, new versions and deleted work", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { Autosave } = await import("../components/world/autosave");
+  const calls: string[] = [];
+  let reply: (value: number) => void = () => {};
+  let fail: (error: Error) => void = () => {};
+  const server = { value: "A", rev: 1 };
+  const open = () =>
+    new Autosave<string>({ value: "A", rev: 1 }, {
+      load: async () => ({ ...server }),
+      save: (value, rev) => {
+        calls.push(`${value}@${rev}`);
+        return new Promise<number>((resolve, reject) => ([reply, fail] = [resolve, reject]));
+      },
+      saved: () => {},
+    });
+  const settled = async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  };
+
+  const store = open();
+  store.change("B");
+  assert.equal(store.snapshot().status, "waiting");
+  store.undo();
+  assert.equal(store.snapshot().status, "saved", "back to what the server has");
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(calls, []);
+
+  // Someone else saved "Z"; the person goes back to the old text and keeps it.
+  store.type("B");
+  t.mock.timers.tick(3000);
+  fail(Object.assign(new Error("changed"), { code: "stale" }));
+  await settled();
+  assert.equal(store.snapshot().status, "stale");
+  store.type("A");
+  Object.assign(server, { value: "Z", rev: 7 });
+  void store.settle("this");
+  await settled();
+  assert.deepEqual(calls, ["B@1", "A@7"], "what they kept is saved over the newer one");
+  reply(8);
+  await settled();
+  assert.equal(store.snapshot().status, "saved");
+
+  // A newer version from someone else starts a new history, even in the middle of typing a title.
+  store.change("A1", "title");
+  t.mock.timers.tick(3000);
+  reply(9);
+  await settled();
+  store.adopt({ value: "Q", rev: 10 });
+  store.change("Q1", "title");
+  assert.ok(store.snapshot().canUndo);
+
+  // Deleted while a save is under way: nothing more is sent.
+  store.drop();
+  calls.length = 0;
+  const gone = open();
+  gone.change("B");
+  t.mock.timers.tick(3000);
+  gone.change("C");
+  gone.drop();
+  reply(2);
+  await settled();
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(calls, ["B@1"]);
+});
+
+test("a payment that can't be given in full isn't confirmed", async () => {
+  const payment = newId("pay");
+  db()
+    .prepare("INSERT INTO payments (id, parent_id, child_id, plan_id, amount, reference, status, created_at) VALUES (?, 'p', 'nobody', 'plus', 'S$22', ?, 'waiting', 0)")
+    .run(payment, payment);
+  assert.equal((await api("POST", `admin/payments/${payment}/confirm`, { cookie: adminCookie() })).status, 404);
+  assert.equal((db().prepare("SELECT status FROM payments WHERE id = ?").get(payment) as { status: string }).status, "waiting");
+  db().prepare("DELETE FROM payments WHERE id = ?").run(payment);
+});
+
+test("decimals, fractions and units: only the same value is marked right in code", async () => {
+  const { markInCode, mcqAnswerIndex, sameAnswer } = await import("./practice");
+  for (const [typed, key] of [["15 cm", "1.5 cm"], ["$250", "$2.50"], ["5 kg", ".5 kg"], ["11/2", "1 1/2"], ["x = 34", "x = 3, 4"], ["23", "2:3"]]) {
+    assert.equal(sameAnswer(typed, key), false, `${typed} isn't ${key}`);
+  }
+  for (const [typed, key] of [["1.5cm", "1.5 cm"], ["1000 cm", "1,000 cm."], ["$ 2.50", "$2.50"], ["2 : 3", "2:3"], ["1  1/2", "1 1/2"], ["the cat", "The cat."]]) {
+    assert.equal(sameAnswer(typed, key), true, `${typed} is ${key}`);
+  }
+  const options = ["1", "1.5", "2", "2.5"];
+  assert.equal(mcqAnswerIndex({ options, answer: "2.5" }), 3);
+  assert.equal(mcqAnswerIndex({ options: ["1", "1 1/2", "2"], answer: "1 1/2 because 3 ÷ 2" }), 1);
+  const q = { id: "q", type: "mcq", text: "5 ÷ 2?", marks: 1, options, answer: "2.5" } as Parameters<typeof markInCode>[0];
+  assert.equal(markInCode(q, "3")!.marksGot, 1);
+  assert.equal(markInCode(q, "2")!.marksGot, 0);
+});
+
+test("a long paper is marked in batches that fit, each answer with its own result; a missing result isn't a 0", async () => {
+  const id = addStudent();
+  addPaidDays(id, 30, "standard");
+  const questions = Array.from({ length: 14 }, (_, i) => ({ id: `long${i + 1}`, type: "open", text: `Explain ${i + 1}.`, marks: 20, topic: "Essays", difficulty: 1, answer: "", explanation: "" }));
+  const session = newId("ps");
+  db()
+    .prepare("INSERT INTO practice_sessions (id, user_id, kind, title, subject, level, questions, started_at, max_score) VALUES (?, ?, 'paper', 'Long', 'English', 'Primary 5', ?, ?, 280)")
+    .run(session, id, JSON.stringify(questions), Date.now());
+  let skip = true;
+  const gateway = await fakeVisionGateway((_, request) => {
+    const items = JSON.parse(request.messages.at(-1)!.content as string) as Array<{ item: number }>;
+    // Out of order, and one left out the first time.
+    const results = items.map(({ item }) => ({ item, marks: item, feedback: `for ${item}` })).reverse();
+    return { results: skip ? results.slice(1) : results };
+  });
+  try {
+    const responses = Object.fromEntries(questions.map((q) => [q.id, 'He said "go". '.repeat(280)]));
+    const finish = () => api("POST", `practice/sessions/${session}/finish`, { cookie: cookieFor(id), json: { responses } });
+    assert.equal((await finish()).status, 502);
+    skip = false;
+    const before = gateway.requests.length;
+    const done = (await (await finish()).json()) as { score: number; marked: Array<{ marksGot: number; feedback: string }> };
+    assert.ok(gateway.requests.length - before > 1, "more than one request");
+    assert.deepEqual(done.marked.map((m) => [m.marksGot, m.feedback]), questions.map((_, i) => [i + 1, `for ${i + 1}`]));
+  } finally {
+    gateway.close();
+  }
+});
+
+test("a blank answer or unusable question doesn't shift a worksheet's answer key", async () => {
+  const id = addStudent();
+  addPaidDays(id, 30, "standard");
+  const gateway = await fakeVisionGateway(() => ({ title: "T", questions: ["One", "", "Three", "Four"], answers: ["a1", "a2", "", "a4"] }));
+  try {
+    const sheet = (await (await api("POST", "worksheets", { cookie: cookieFor(id), json: { subject: "Science", level: "Primary 5", topic: "Plants", answerKey: true } })).json()) as {
+      questions: Array<{ text: string }>;
+      answers: string[];
+    };
+    assert.deepEqual(sheet.questions.map((q) => q.text), ["One", "Three", "Four"]);
+    assert.deepEqual(sheet.answers, ["a1", "No answer given.", "a4"]);
+  } finally {
+    gateway.close();
+  }
+});
+
+test("a chat member, who has no school level, can save their name and profile", async () => {
+  const cookie = cookieFor(addMember());
+  const saved = await api("PATCH", "me", { cookie, json: { name: "New name", profile: {} } });
+  assert.equal(saved.status, 200);
+  assert.equal(((await saved.json()) as { name: string }).name, "New name");
+  assert.equal((await api("PATCH", "me", { cookie, json: { level: "Primary 99" } })).status, 400);
+});
+
+test("a topic a student types isn't shown to others until staff check a question on it", async () => {
+  const [mei, ravi] = [addStudent(), addStudent()];
+  [mei, ravi].forEach((id) => addPaidDays(id, 30, "standard"));
+  const topic = "Something about a classmate";
+  const gateway = await fakeVisionGateway(() => ({ questions: [1, 2, 3, 4, 5].map((n) => ({ topic, type: "short", text: `Typed topic question ${n}`, marks: 1, answer: `${n}` })) }));
+  try {
+    const drill = (await (await api("POST", "practice/drills", { cookie: cookieFor(mei), json: { subject: "Science", topics: [topic] } })).json()) as { questions: Array<{ id: string }> };
+    assert.equal(drill.questions.length, 5, "the student still gets their drill");
+    const topics = async () =>
+      ((await (await api("GET", "practice/overview?subject=Science", { cookie: cookieFor(ravi) })).json()) as { topics: Array<{ topic: string }> }).topics.map((t) => t.topic);
+    assert.ok(!(await topics()).includes(topic));
+    await api("POST", "admin/questions/review", { cookie: adminCookie(), json: { action: "approve", ids: [drill.questions[0].id] } });
+    assert.ok((await topics()).includes(topic), "shown once checked");
+  } finally {
+    gateway.close();
+  }
+});
+
+test("an image in a reply is shown as its description, never loaded", async () => {
+  const [{ renderToStaticMarkup }, { createElement }, { Markdown }] = await Promise.all([import("react-dom/server"), import("react"), import("../components/ui/markdown")]);
+  const html = renderToStaticMarkup(createElement(Markdown, null, "See ![a plan](https://evil.example/x.png?chat=secret)"));
+  assert.ok(html.includes("a plan"));
+  assert.ok(!html.includes("evil.example"));
+});
+
+test("looking up a student's practice uses an index", () => {
+  const plan = db().prepare("EXPLAIN QUERY PLAN SELECT * FROM practice_sessions WHERE user_id = 'x' ORDER BY started_at").all() as Array<{ detail: string }>;
+  assert.match(plan[0].detail, /practice_sessions_by_user/);
 });

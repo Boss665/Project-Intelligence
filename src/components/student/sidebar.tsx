@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, BookOpen, Bookmark, ChevronDown, ChevronRight, CreditCard, FileText, Globe, GraduationCap, KeyRound, LifeBuoy, LogOut, Menu, MessageCircle, PanelLeft, ShieldCheck, SlidersHorizontal, SquarePen, Trash2, User, UserPen, UserX, X, Target, Flame, Gem, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, BookOpen, Bookmark, ChevronDown, ChevronRight, CreditCard, Earth, FileText, Globe, GraduationCap, KeyRound, LifeBuoy, LogOut, Menu, MessageCircle, PanelLeft, ShieldCheck, SlidersHorizontal, SquarePen, Trash2, User, UserPen, UserX, X, Target, Flame, Gem, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -8,7 +8,7 @@ import useSWR, { useSWRConfig } from "swr";
 import { Brand } from "@/components/brand";
 import { ProgressBar } from "@/components/ui/core";
 import { deleteChat, getChat, getMe, getMyUsage, getPoints, go, keys, listChats, signOut, type Site } from "@/lib/api";
-import { CHAT_NAME, CHAT_URL, STUDY_URL } from "@/lib/config";
+import { CHAT_NAME, CHAT_URL, STUDY_URL, WORLD_URL } from "@/lib/config";
 import { CHAT_KEEP_DAYS, formatReset } from "@/lib/limits";
 import { chatStore, generalChatStore, useChatMessages } from "@/lib/chat-store";
 import { cn } from "@/lib/cn";
@@ -66,7 +66,7 @@ export function StudentSidebar({ site = "study" }: { site?: Site }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(true);
-  const { tutoring } = useMyPlan();
+  const { tutoring, worldbuilder } = useMyPlan();
   // Tutoring isn't on every plan (not on Light).
   const mainNav = MAIN_NAV.filter((item) => tutoring || item.href !== "/tutoring");
 
@@ -98,6 +98,15 @@ export function StudentSidebar({ site = "study" }: { site?: Site }) {
           <MessageCircle size={18} className="text-muted" aria-hidden="true" />
           <span className="flex-1">Chat</span>
           <span className="text-xs text-muted">New site</span>
+          <ArrowUpRight size={15} className="text-muted" aria-hidden="true" />
+        </a>
+      )}
+
+      {worldbuilder && (
+        <a href={WORLD_URL} className={rowClass}>
+          <Earth size={18} className="text-muted" aria-hidden="true" />
+          <span className="flex-1">Worldbuilder</span>
+          <span className="text-xs text-muted">Testing</span>
           <ArrowUpRight size={15} className="text-muted" aria-hidden="true" />
         </a>
       )}
@@ -370,7 +379,8 @@ function RailLink({ item, active }: { item: NavItem; active: boolean }) {
   );
 }
 
-function UsageMeter() {
+/** How much of each usage limit is gone. Worldbuilder shows it too, where the Plans page is on Study. */
+export function UsageMeter({ plansUrl = "" }: { plansUrl?: string }) {
   const { data } = useSWR(keys.myUsage, getMyUsage, { refreshInterval: 60_000 });
   const windows = data?.windows.filter((w) => w.limit > 0) ?? [];
   return (
@@ -394,7 +404,7 @@ function UsageMeter() {
       })}
       {windows.some((w) => w.boost) && <span className="text-xs text-accent">Your AI boost is adding to these limits</span>}
       {windows.some((w) => w.window !== "total" && w.used >= w.limit) && (
-        <Link href="/plans#resets" className="text-xs text-accent underline-offset-2 hover:underline">
+        <Link href={`${plansUrl}/plans#resets`} className="text-xs text-accent underline-offset-2 hover:underline">
           Use a limit reset
         </Link>
       )}

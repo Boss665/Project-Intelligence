@@ -8,6 +8,7 @@ import { Field, Input, Segmented } from "@/components/ui/form";
 import { LevelPicker } from "@/components/ui/level-picker";
 import { ACCESS_EMAIL, ADMIN_URL, CHAT_NAME, APP_NAME, signupOpen } from "@/lib/config";
 import { forgotPassword, getSession, go, resetPassword, signIn, signInCode, signOut, signUp, type SessionInfo, type Site } from "@/lib/api";
+import { returnPath } from "@/lib/return-to";
 import { Turnstile } from "./turnstile";
 
 /** The admin panel's own address (home.), where signing in leads to the panel. */
@@ -21,12 +22,13 @@ function onAdminHost() {
  * Where someone belongs once the server knows who they are. Everyone stays
  * on the site they signed in on: the admin too, who reaches the panel from
  * the sidebar, apart from on the panel's own address. Parents go to their
- * Family page on Study.
+ * Family page on Study. Anyone else goes back to the page that sent them to
+ * sign in, if one did.
  */
 function homeFor(session: SessionInfo, site: Site = "study", toPanel = false) {
   if (session.status !== "active") return "/pending";
   if (session.role === "parent") return "/family";
-  return session.role === "admin" && site === "study" && (toPanel || onAdminHost()) ? "/admin" : "/";
+  return session.role === "admin" && site === "study" && (toPanel || onAdminHost()) ? "/admin" : returnPath(window.location.search);
 }
 
 function noChanges() {
@@ -208,6 +210,8 @@ export function SignInForm({ recovery = false, site = "study" }: { recovery?: bo
           <button type="button" onClick={switchMode} className={linkClass}>
             Sign in with a password instead
           </button>
+        ) : site === "world" ? (
+          "Worldbuilder is in private testing. Sign in with your Nightfall account."
         ) : (
           <>
             New here?{" "}

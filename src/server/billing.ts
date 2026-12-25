@@ -15,7 +15,8 @@ import type { AccessInfo, BillingSettings, Payment, PaymentRefund, PaymentStatus
 import { sgd } from "@/lib/refunds";
 import { CONTRIBUTOR_PLAN } from "@/lib/products";
 import { HttpError, type UserRow } from "./auth";
-import { db, getSetting } from "./db";
+import { db, getSetting, together } from "./db";
+import { grantReset } from "./resets";
 import { canonicalEmail } from "./signup-checks";
 import { formatDate, formatDateTime } from "./time";
 
@@ -92,16 +93,94 @@ export function startTrial(userId: string, now = Date.now()) {
   db().prepare(update).run(ends, settings.chatTrialPlan, userId, "member");
 }
 
-/** Adds paid days to a student or chat member, counting from whenever their current access ends. */
+/** What paid time is multiplied by when it moves to another plan, so it's worth the same money: 30 days at S$6 are about 8 at S$22. 1 if either plan has no price. */
+function rate(from: PlanId, to: PlanId) {
+  const plans = getSetting<Plan[]>("plans");
+  const [a, b] = [from, to].map((id) => priceCents(plans.find((p) => p.id === id)?.price ?? ""));
+  return a && b ? a / b : 1;
+}
+
+/** An account's paid time left, at another plan's rate. What each payment still has in it changes with it, so a refund later takes back the right amount. */
+function convert(userId: string, by: number, left: number) {
+  const now = Math.round(left * by);
+  db().prepare("UPDATE payments SET added_ms = MIN(ROUND(added_ms * ?), ?) WHERE child_id = ?").run(by, now, userId);
+  return now;
+}
+
+/**
+ * Adds paid days to a student or chat member, counting from whenever their
+ * current access ends. On a change of plan, paid time still left is
+ * converted by price, so a month of Plus doesn't upgrade a year of Light.
+ */
 export function addPaidDays(userId: string, days: number, planId?: PlanId, now = Date.now()) {
-  const user = db().prepare("SELECT trial_ends_at, paid_until FROM users WHERE id = ? AND role IN ('student', 'member')").get(userId) as
-    | Pick<UserRow, "trial_ends_at" | "paid_until">
+  const user = db().prepare("SELECT trial_ends_at, paid_until, plan_id FROM users WHERE id = ? AND role IN ('student', 'member')").get(userId) as
+    | Pick<UserRow, "trial_ends_at" | "paid_until" | "plan_id">
     | undefined;
   if (!user) throw new HttpError(404, "Account not found.");
-  const from = Math.max(now, user.paid_until, user.trial_ends_at);
-  const until = from + days * DAY_MS;
-  if (planId) db().prepare("UPDATE users SET paid_until = ?, plan_id = ? WHERE id = ?").run(until, planId, userId);
-  else db().prepare("UPDATE users SET paid_until = ? WHERE id = ?").run(until, userId);
+  const plan = planId ?? user.plan_id;
+  const start = Math.max(now, user.trial_ends_at);
+  const left = convert(userId, rate(user.plan_id, plan), Math.max(0, user.paid_until - start));
+  db().prepare("UPDATE users SET paid_until = ?, plan_id = ? WHERE id = ?").run(start + left + days * DAY_MS, plan, userId);
+}
+
+/** Adds the days a payment bought, and notes the plan it replaced. */
+export function addPaymentDays(payment: Pick<PaymentRow, "id" | "child_id" | "plan_id">) {
+  db()
+    .prepare("UPDATE payments SET plan_before = COALESCE((SELECT plan_id FROM users WHERE id = child_id), '') WHERE id = ?")
+    .run(payment.id);
+  const days = billing().paidDays;
+  addPaidDays(payment.child_id, days, payment.plan_id);
+  db().prepare("UPDATE payments SET added_ms = ? WHERE id = ?").run(days * DAY_MS, payment.id);
+}
+
+/** The admin puts an account on a plan. Its paid time stays as it is, and refunds of earlier payments leave the plan alone. */
+export function setPlan(userId: string, plan: PlanId) {
+  together(() => {
+    db().prepare("UPDATE users SET plan_id = ? WHERE id = ? AND role IN ('student', 'member')").run(plan, userId);
+    db().prepare("UPDATE payments SET plan_before = '' WHERE child_id = ?").run(userId);
+  });
+}
+
+/** Takes back the time a refunded payment added, and the plan with it unless something later set the plan. */
+export function takeBackDays(id: string, now = Date.now()) {
+  // Read now: another payment may have gone through while Stripe was paying this one back.
+  const payment = db().prepare("SELECT * FROM payments WHERE id = ?").get(id) as unknown as PaymentRow;
+  const user = db().prepare("SELECT trial_ends_at, paid_until, plan_id FROM users WHERE id = ?").get(payment.child_id) as
+    | Pick<UserRow, "trial_ends_at" | "paid_until" | "plan_id">
+    | undefined;
+  if (!user) return;
+  const later = db()
+    .prepare(
+      "SELECT 1 FROM payments WHERE child_id = ? AND status = 'confirmed' AND kind != 'reset' AND refund_status != 'refunded' AND id != ? AND COALESCE(decided_at, created_at) > ?"
+    )
+    .get(payment.child_id, id, payment.decided_at ?? payment.created_at);
+  // plan_before is emptied when the admin sets the plan, so theirs stays.
+  const plan = payment.plan_before && !later && user.plan_id === payment.plan_id ? payment.plan_before : user.plan_id;
+  const start = Math.max(now, user.trial_ends_at);
+  const left = Math.max(0, user.paid_until - (payment.added_ms ?? billing().paidDays * DAY_MS) - start);
+  const kept = convert(payment.child_id, rate(user.plan_id, plan), left);
+  db().prepare("UPDATE users SET paid_until = ?, plan_id = ? WHERE id = ?").run(start + kept, plan, payment.child_id);
+}
+
+/**
+ * Confirms a payment and gives what it bought: days on the plan, or a limit
+ * reset. All or nothing, and only once however often it's called. `also`
+ * runs in the same transaction, after the days are added.
+ */
+export function settlePayment(payment: PaymentRow, decidedBy: string, also?: () => void) {
+  together(() => {
+    const claimed = db()
+      .prepare("UPDATE payments SET status = 'confirmed', decided_at = ?, decided_by = ? WHERE id = ? AND status IN ('waiting', 'cancelled')")
+      .run(Date.now(), decidedBy, payment.id);
+    if (claimed.changes === 0) return;
+    // A limit reset adds no days: the child gets a full reset to use within 7 days.
+    if (payment.kind === "reset") grantReset(payment.child_id, "full", "payment", payment.id);
+    else addPaymentDays(payment);
+    also?.();
+    if (payment.promo_code_id) {
+      db().prepare("UPDATE promo_redemptions SET payment_id = ? WHERE code_id = ? AND user_id = ?").run(payment.id, payment.promo_code_id, payment.child_id);
+    }
+  });
 }
 
 /* ---------- link codes ---------- */
@@ -156,6 +235,9 @@ export interface PaymentRow {
   stripe_subscription: string;
   stripe_invoice: string;
   stripe_payment_intent: string;
+  /** The plan the account was on before this payment; "" if the admin has set the plan since, or on payments from before this was kept. */
+  plan_before: string;
+  added_ms: number | null;
 }
 
 const PAYMENT_SELECT = `
@@ -211,6 +293,14 @@ function toPayment(row: JoinedPayment): Payment {
 
 export function listPayments(where: string, ...args: Array<string | number>): Payment[] {
   return (db().prepare(`${PAYMENT_SELECT} WHERE ${where} ORDER BY p.created_at DESC`).all(...args) as unknown as JoinedPayment[]).map(toPayment);
+}
+
+/** A price such as "S$12" or "S$4.50", in cents; null if it has no number. */
+export function priceCents(price: string, discountPercent = 0) {
+  const match = price.match(/(\d+(?:\.\d+)?)/);
+  if (!match) return null;
+  const off = Math.min(100, Math.max(0, discountPercent));
+  return Math.round(Number(match[1]) * 100 * (1 - off / 100));
 }
 
 /**

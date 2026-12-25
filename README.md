@@ -1,6 +1,6 @@
 # Nightfall Study
 
-A student AI study app for Singapore, primary to JC: a chat home screen, Study, Worksheets, Tutoring, Syllabus and Plans for students; **Nightfall Chat**, an everyday-chat site on its own subdomain; and one admin panel for both, covering access, providers and API keys, AI tiers, system prompts, plans and usage.
+A student AI study app for Singapore, primary to JC: a chat home screen, Study, Worksheets, Tutoring, Syllabus and Plans for students; **Nightfall Chat**, an everyday-chat site on its own subdomain; **Nightfall Worldbuilder**, for building the settings of stories and games (in private testing); and one admin panel for both, covering access, providers and API keys, AI tiers, system prompts, plans and usage.
 
 The app has its own server built in: sign-up with admin approval, a database, and the calls to your AI gateway. Nothing is sample data any more.
 
@@ -70,7 +70,7 @@ Nightfall Chat lives at `chat.nightfall-lightspeedai.xyz` and is served by this 
 
 ## The admin panel
 
-One admin panel covers Study and the Chat site, at `home.nightfall-lightspeedai.xyz`. `src/proxy.ts` sends `/admin` (and the admin's `/login/recovery`) there from the other sites, and any other page on `home.` to Study. On your own computer the panel works at http://localhost:3000/admin as before (or http://home.localhost:3000). Set `ADMIN_HOSTS` empty to serve it on every host again.
+One admin panel covers Study, the Chat site and Worldbuilder, at `home.nightfall-lightspeedai.xyz`. `src/proxy.ts` sends `/admin` (and the admin's `/login/recovery`) there from the other sites, and any other page on `home.` to Study. On your own computer the panel works at http://localhost:3000/admin as before (or http://home.localhost:3000). Set `ADMIN_HOSTS` empty to serve it on every host again.
 
 | Address (on `chat.`) | Screen |
 | --- | --- |
@@ -82,6 +82,34 @@ One admin panel covers Study and the Chat site, at `home.nightfall-lightspeedai.
 - **Plans.** Each plan covers Study, the Chat site or both (`products` on the plan; set on Plans & limits). The app ships with three plans: **Light** (S$6; Study only, the Lite tier, L1 test papers, no drills or Tutoring), **Standard** (S$11; Study and Chat, Lite and Standard tiers, everything in Practice) and **Plus** (S$22; every tier, no peak-hour rate), with one set of limits shared across the two sites. On Light and Standard, usage on weekdays from 5pm to 9pm (Singapore time) counts 1.5x. Parents see the plans that cover Study; chat members see the ones that cover Chat. The **Contributor** plan isn't sold: the admin is always on it, and the admin can give it to testers, who then keep access without paying. Chat members start on the **chat trial plan** (Payments screen); students on the student trial plan.
 - **Prompts.** The Chat site starts with its own rules (`chat_shared`, "Chat site · Rules" on System prompts) instead of Study's shared rules, then the everyday-chat block.
 - **Study's Chat page** (`/chat`) now redirects to the Chat site. Chats saved there show up in the Chat site's history. The study-help chat on Study's home screen stays.
+
+## Worldbuilder
+
+Nightfall Worldbuilder lives at `worldbuilder.nightfall-lightspeedai.xyz` and is served by this same app (locally: http://worldbuilder.localhost:3000). It works like the Chat site: pages in `src/app/world-app`, shown at the site's own paths by `src/proxy.ts`, with the same accounts, usage limits and admin panel.
+
+It's in private testing. Only the admin and people on the **Contributor** plan get in (set the plan on Users & access); the server refuses everyone else, and the main website still says "Coming soon". To open it to paid plans, change `planIncludes` in `src/lib/products.ts`.
+
+| Address (on `worldbuilder.`) | Screen |
+| --- | --- |
+| `/login`, `/forgot`, `/reset`, `/pending` | Sign in. There is no sign-up here |
+| `/` | Your worlds, those you've joined, and invitations |
+| `/world?id=…` | **Wiki**: pages for places, peoples, characters, factions, events, items and rules, or categories of your own with an icon, linked with `[[Page name]]` |
+| `/world?id=…&tab=map` | **Map**: land, regions, routes and landmarks, each of which can be a page's place on the map |
+| `/world?id=…&tab=timeline` | **Timeline**: eras, and events by year |
+| `/world?id=…&tab=storyboard` | **Storyboard**: a story's chapters and scenes, each with a sketch, a note and the wiki pages in it. Drag scenes into order |
+| `/world?id=…&tab=write` | **Write**: the story chapter by chapter, with a spell checker, a personal dictionary and Lightspeed beside it |
+| `/world?id=…&tab=lightspeed` | **Lightspeed**: chat with the AI that reads the world, and check it for contradictions |
+
+- **Private.** Only the person who made a world, and the people they invite, can open it. Not even the admin panel shows it.
+- **Sharing.** The owner invites people by email address with the Share button at the top of a world (`src/server/people.ts`). The invitation waits at the top of that person's list of worlds until they join or decline; an email tells them, if email is set up. They need to be let in to Worldbuilder like anyone else. People who've joined can add, change and delete pages, the map, the timeline and what's in a story. Only the owner can rename or delete the world, delete a story, and invite or remove people. Everyone has their own conversation with Lightspeed, on their own plan's usage, and their own dictionary. What someone wrote stays when they leave or delete their account.
+- **Two people at once.** A shared world is fetched again every 30 seconds. A save never passes over someone else's: a page or the eras changed meanwhile are refused, and for the map, a storyboard or a chapter the person picks which version to keep. There's no live typing together.
+- **Lightspeed is the AI's name here.** It always runs on the Standard tier, whatever the plan's own tiers are, and counts towards the plan's usage at Standard's rate. If the admin switches Standard off, it uses the plan's default tier, at that tier's rate. There is no model to pick.
+- **Lightspeed proposes, the person decides.** Pages it suggests arrive as cards, and what it writes for a chapter shows beside it. Nothing is added or changed until the person presses the button.
+- **What Lightspeed reads.** About 24,000 characters per question (`canonFor` in `src/server/worlds.ts`): every page's name and one-line summary, the eras, rules, dated events and what the map shows, then full pages, starting with the ones the question names. A contradiction check says how many pages it read in full. For a chapter it also gets the scenes planned for it, the text around where the story is, and the meanings in the person's dictionary (`src/server/stories.ts`).
+- **Prompt.** One block, "Worldbuilder" on System prompts, replaces all of Study's.
+- **Spelling** is checked in the browser, in British English, by `nspell` in a web worker. The word list is SCOWL's en_GB-ise (`src/components/world/spelling/`, with its licence). It accepts -ise and -ize, every name in the world, and the person's dictionary, which all their worlds share.
+- **Saving.** The map, storyboard and chapters save by themselves a few seconds after a change (`autosave.ts`). If the same thing was changed in another tab or by someone else, the person picks which to keep.
+- **Limits.** 20 worlds each, 10 invited people per world, 400 pages and 400 map shapes per world, 6,000 characters per article (`WORLD_LIMITS` in `src/lib/worlds.ts`); 20 stories per world, 100 chapters each, 100,000 characters per chapter (`STORY_LIMITS` in `src/lib/stories.ts`).
 
 ## Where things live
 
@@ -114,18 +142,22 @@ src/
     extract.ts          Reads text from uploaded PDF, Word and text files
   app/chat-app/         The Chat site (chat. subdomain), shown at its own paths by proxy.ts
   components/chat-site/ The Chat site's Plans page
-  lib/products.ts       Which product (Study or Chat) a request is for, and whether a plan covers it
+  app/world-app/        Worldbuilder (worldbuilder. subdomain), shown at its own paths by proxy.ts
+  components/world/     Worldbuilder's screens: wiki, map, timeline, storyboard, Write, Lightspeed, its icons and the chart backdrop
+  lib/worlds.ts         Worldbuilder's shapes and limits; wiki.ts has its [[links]], world-map.ts its geometry, stories.ts its stories
+  server/worlds.ts      Worldbuilder on the server: saving, and what Lightspeed is told; stories.ts has stories and the dictionary, people.ts invitations
+  lib/products.ts       Which product (Study, Chat or Worldbuilder) a request is for, and whether a plan covers it
   app/site/             The main website (products page)
   components/site/      The website's starfield, product art, chat preview and motion
   lib/motion.ts         GSAP, registered once (use it inside useGSAP only)
-  proxy.ts              Shows the website on the main domain and the Chat site on chat.; sends signed-out visitors to /login
+  proxy.ts              Shows the website on the main domain, the Chat site on chat. and Worldbuilder on worldbuilder.; sends signed-out visitors to /login
 ```
 
 To rename the app, change `APP_NAME` in `src/lib/config.ts`. To change colours, edit the tokens at the top of `src/app/globals.css`. [DESIGN.md](DESIGN.md) explains the look (a night sky, moonlight silver and one lamplight-gold signal) and when to use each colour.
 
 ## Main website
 
-The same app also serves the main website for `nightfall-lightspeedai.xyz`. It shows every Nightfall product: Study (live, at `app.`), Chat (live, at `chat.`), and Worldbuilder and Tactical Simulator (coming soon, planned at `worldbuilder.` and `tactical.`).
+The same app also serves the main website for `nightfall-lightspeedai.xyz`. It shows every Nightfall product: Study (live, at `app.`), Chat (live, at `chat.`), and Worldbuilder (in private testing, so shown as coming soon) and Tactical Simulator (coming soon, planned at `tactical.`).
 
 - `src/proxy.ts` checks the address each visitor asked for. On the main domain (and `www.`), `/` shows the website from `src/app/site`; any other path is sent to the same path on `app.`, so an old link such as `/login` still works.
 - On any other address, the website is at `/site`. Locally, open http://localhost:3000/site.
@@ -138,7 +170,7 @@ DEPLOY.md has the Caddy and DNS steps.
 
 - **Accounts.** Students and parents sign up and wait; an admin approves them under Users & access. Parents can also make logins for their children, which are ready at once. Students and parents can delete their own account (Settings, or the Family page) after typing their password; the admin account can only be changed on the server. Anyone can turn on two-step sign-in with an authenticator app (`src/server/totp.ts`); the admin can turn it off for someone who lost their phone.
 - **Question bank.** The admin uploads questions (CSV, JSON, papers or photos), reviews them, and can generate more modelled on the bank with a **private question writer**: an OpenAI-compatible model the admin runs on their own machine or a rented GPU (`privateWriter()` in `src/server/ai.ts`). Once it is set up, every question the app writes comes from it, and bank questions are only ever sent to it. **Question templates** (`src/server/templates.ts`) are question patterns whose answers the app works out in code (`src/lib/template-math.ts`, arithmetic only): the Pro tier writes them, the admin approves them, and drills make fresh questions from them before asking any AI. Students report unclear or wrong questions from Practice; three reports take a question out of drills until the admin looks (`src/server/question-reports.ts`). An admin can send an AI-written question back to the AI with a note on what's wrong (`reviseWithAI()` in `src/server/question-bank.ts`) and save the fix after comparing it with the original.
-- **Trials and payments.** Each student gets one free trial (3 days on the Free trial plan by default, with a usage limit that never resets). After it, the AI is locked until a parent pays: by a card subscription through Stripe that renews every 30 days until turned off, by a one-off Stripe Checkout payment (PayNow or card), or by a PayNow transfer with a reference code that an admin confirms. Each payment adds 30 days. Refunds follow the policy at `/refunds` (48 hours, under 10% of usage, S$2 fee); the admin approves them on Payments, and a refund takes the time back and ends any subscription. Stripe is in `src/server/stripe.ts`. The rules are in `src/server/billing.ts`. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
+- **Trials and payments.** Each student gets one free trial (3 days on the Free trial plan by default, with a usage limit that never resets). After it, the AI is locked until a parent pays: by a card subscription through Stripe that renews every 30 days until turned off, by a one-off Stripe Checkout payment (PayNow or card), or by a PayNow transfer with a reference code that an admin confirms. Each payment adds 30 days; on a change of plan, paid time still left is converted by price. A plan the admin sets on Students leaves the paid time as it is. Deleting an account ends its subscriptions first. Refunds follow the policy at `/refunds` (48 hours, under 10% of usage, S$2 fee); the admin approves them on Payments, and a refund takes the time back and ends any subscription. Stripe is in `src/server/stripe.ts`. Starting a payment is in `src/server/payments.ts`. The rules are in `src/server/billing.ts`. The admin account comes from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings, not from sign-up. Passwords are stored hashed.
 - **Every message is checked on the server** before anything is sent to a provider: signed in, approved, plan includes the tier, under the plan's 5-hour, daily and weekly usage limits (tokens x tier multiplier, counted from the last limit reset the student used; see `src/server/resets.ts`), under the monthly spend limit. Marking practice answers runs on the Standard tier and counts on the weekly limit only.
 - **Where requests go.** The gateway first, then each switched-on provider that has a key, in list order. Turning off "Switch providers automatically" uses only the first.
 - **Keys.** Gateway and provider keys are stored encrypted and never sent back to the browser. The encryption secret is `APP_SECRET` if set, otherwise a file in the data folder.
@@ -153,7 +185,7 @@ Settings the server reads:
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Creates the admin account, and resets its password on each start |
 | `ADMIN_NAME` | Name shown for the admin (default "Admin") |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Online payments through Stripe Checkout (DEPLOY.md, online payments) |
-| `RESEND_API_KEY`, `MAIL_FROM`, `APP_ORIGIN` | Send password-reset emails through Resend; `APP_ORIGIN` is the address put in the link (DEPLOY.md, password-reset email) |
+| `RESEND_API_KEY`, `MAIL_FROM`, `APP_ORIGIN` | Send password-reset emails and Worldbuilder invitations through Resend; `APP_ORIGIN` is the address put in the link (DEPLOY.md, password-reset email) |
 | `ADMIN_BACKUP_HASH` | Hash of the admin's backup code, a second way to sign in as the admin if the password or phone is lost (DEPLOY.md step 9) |
 | `DATA_DIR` | Where the database and files are kept |
 | `APP_SECRET` | Secret used to encrypt saved API keys (optional) |
@@ -164,6 +196,8 @@ Settings the server reads:
 | `ADMIN_HOSTS` | Hosts that show the admin panel (default `home.` + the main domain, and `home.localhost`); empty serves it everywhere |
 | `ADMIN_ORIGIN` | Where `/admin` on the other sites is sent (default `https://home.` + the main domain) |
 | `CHAT_ORIGIN` | The Chat site's address, for Study's old `/chat` link and reset emails asked for there (default `https://chat.` + the main domain) |
+| `WORLD_HOSTS` | Hosts that show Worldbuilder (default `worldbuilder.` + the main domain, and `worldbuilder.localhost`) |
+| `WORLD_ORIGIN` | Worldbuilder's address, for invitations and reset emails asked for there (default `https://worldbuilder.` + the main domain) |
 
 ### The AI's system prompt
 
@@ -175,7 +209,6 @@ The prompt the app ships with is in `src/lib/prompts.ts`. The server fills the d
 - **Streaming.** A reply appears when it is complete, not word by word.
 - **Files in chat.** The home chat doesn't take attachments. Study sets do. Syllabus files are emailed in and added by the admin; they must be PDF, `.docx` or text, and scanned PDFs are marked as having no readable text.
 - **Spend alerts by email.** The admin panel shows a warning at the alert level and at the limit, but nothing is emailed.
-- **Password reset for students.** An admin can remove the account so the student signs up again.
 
 ## Placeholders to fill in
 

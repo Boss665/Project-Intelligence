@@ -42,8 +42,8 @@
   --color-dusk-deep: oklch(0.26 0.09 285);
 
   /*
-    Product lights, for the main website only. Study shares the lamplight
-    accent; each coming product has its own colour.
+    Product lights, for the main website, and teal for the ink on Worldbuilder
+    itself. Study shares the lamplight accent; each other product has its own.
   */
   --color-world: oklch(0.83 0.1 182);
   --color-tactical: oklch(0.75 0.155 32);
@@ -60,6 +60,8 @@
 
   --font-sans: "Inter Variable", system-ui, sans-serif;
   --font-display: "Archivo Variable", "Inter Variable", system-ui, sans-serif;
+  /* Worldbuilder only: articles and stories, where someone reads or writes at length. */
+  --font-prose: "Literata Variable", Georgia, "Times New Roman", serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, Menlo, Consolas, monospace;
 
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
@@ -418,6 +420,59 @@
 }
 
 /*
+  Worldbuilder's chart (ChartSky): contour lines over a survey grid. The land
+  drifts and a patch of moonlight crosses it; both use transforms only. The
+  light is a window moving one way over land moving the other, so the lines
+  under it stay where they are.
+*/
+.chart-sky {
+  /* Its own base, so it fully covers the body's sky behind it. */
+  background:
+    radial-gradient(90% 60% at 80% -10%, oklch(0.42 0.13 292 / 0.2), transparent 65%),
+    radial-gradient(80% 60% at 10% 105%, oklch(0.4 0.07 190 / 0.2), transparent 70%),
+    var(--color-canvas);
+}
+.chart-grid {
+  background-image:
+    linear-gradient(to right, oklch(0.86 0.018 262 / 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, oklch(0.86 0.018 262 / 0.035) 1px, transparent 1px);
+  background-size: 96px 96px;
+}
+@keyframes chart-drift {
+  from { transform: translate3d(-1.5%, -1%, 0) rotate(-0.6deg); }
+  to { transform: translate3d(1.5%, 1.5%, 0) rotate(0.6deg); }
+}
+@keyframes chart-light {
+  from { transform: translate3d(-45%, -12%, 0); }
+  to { transform: translate3d(45%, 14%, 0); }
+}
+@keyframes chart-light-land {
+  from { transform: translate3d(45%, 12%, 0); }
+  to { transform: translate3d(-45%, -14%, 0); }
+}
+.chart-drift {
+  animation: chart-drift 120s ease-in-out infinite alternate;
+}
+.chart-light {
+  mask-image: radial-gradient(closest-side at 50% 45%, black, transparent);
+  animation: chart-light 75s ease-in-out infinite alternate;
+}
+.chart-light-land {
+  animation: chart-light-land 75s ease-in-out infinite alternate;
+}
+/* Nothing moves behind the map or the timeline. */
+body:has([data-still]) :is(.chart-drift, .chart-light, .chart-light-land) {
+  animation-play-state: paused;
+}
+/* Their own lines are the ones to read. */
+body:has([data-still]) .chart-grid {
+  display: none;
+}
+body:has([data-still]) .chart-drift {
+  opacity: 0.5;
+}
+
+/*
   The Nightfall mark wakes up: point at a link or button that holds it and
   the sun peeks up over the horizon while the star flares.
 */
@@ -454,6 +509,9 @@
   .comet-trail,
   .comet-head,
   .star-twinkle,
+  .chart-drift,
+  .chart-light,
+  .chart-light-land,
   .sky-sparkle,
   .mark-rise .brand-sun,
   .mark-rise .brand-star {
