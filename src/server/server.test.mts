@@ -4134,3 +4134,18 @@ test("looking up a student's practice uses an index", () => {
   const plan = db().prepare("EXPLAIN QUERY PLAN SELECT * FROM practice_sessions WHERE user_id = 'x' ORDER BY started_at").all() as Array<{ detail: string }>;
   assert.match(plan[0].detail, /practice_sessions_by_user/);
 });
+
+test("the waitlist takes an email once, and only the admin sees it or sets announcements", async () => {
+  const ip = "203.0.113.90";
+  for (let i = 0; i < 2; i++) assert.equal((await api("POST", "waitlist", { json: { email: " Wait@Example.com " }, ip })).status, 200);
+  assert.equal((await api("POST", "waitlist", { json: { email: "nope" }, ip })).status, 400);
+  const rows = db().prepare("SELECT email FROM waitlist").all() as Array<{ email: string }>;
+  assert.deepEqual(rows.map((r) => r.email), ["wait@example.com"]);
+
+  assert.equal((await api("GET", "admin/waitlist", { cookie: cookieFor(addStudent()), ip })).status, 403);
+  assert.equal((await api("PUT", "admin/announcements", { json: {}, ip })).status, 401);
+  const admin = db().prepare("SELECT id FROM users WHERE role = 'admin'").get() as { id: string };
+  const cookie = cookieFor(admin.id);
+  const blank = { maintenance: { on: true, message: " " }, launch: { on: false, message: "" } };
+  assert.equal((await api("PUT", "admin/announcements", { cookie, json: blank, ip })).status, 400);
+});
