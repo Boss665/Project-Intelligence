@@ -11,6 +11,8 @@
 import { DEFAULT_PROMPTS } from "./prompts";
 import type {
   AdminLogEntry,
+  Announcements,
+  WaitlistEntry,
   QuestionTemplate,
   TemplateStatus,
   ReportReason,
@@ -107,6 +109,8 @@ export const keys = {
   spend: "admin/spend",
   usage: (period: UsagePeriod) => ["admin/usage", period] as const,
   accessLog: "admin/access-log",
+  announcements: "admin/announcements",
+  waitlist: "admin/waitlist",
   questionUploads: "admin/question-uploads",
   practice: (subject: string) => ["practice/overview", subject] as const,
   studentPapers: (subject: string) => ["practice/papers", subject] as const,
@@ -686,3 +690,11 @@ export const deletePromoCode = (id: string) => call<void>("DELETE", `/admin/prom
 export const getUsage = (period: UsagePeriod) => get<UsageSummary>(`/admin/usage?period=${period}`);
 export const getSpendSettings = () => get<SpendSettings>("/admin/spend");
 export const saveSpendSettings = (settings: SpendSettings) => call<SpendSettings>("PUT", "/admin/spend", settings);
+
+/* ---------- the main website ---------- */
+
+export const joinWaitlist = (input: { email: string; turnstileToken: string }) => call<{ ok: true }>("POST", "/waitlist", input, true);
+export const getAnnouncements = () => get<Announcements>("/admin/announcements");
+export const saveAnnouncements = (value: Announcements) => call<Announcements>("PUT", "/admin/announcements", value);
+export const getWaitlist = () => get<WaitlistEntry[]>("/admin/waitlist");
+export const removeFromWaitlist = (email: string) => call<{ ok: true }>("DELETE", `/admin/waitlist/${encodeURIComponent(email)}`);

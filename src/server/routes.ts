@@ -108,6 +108,7 @@ import { QUESTION_TYPES_LINE, wordProblemRules } from "./question-rules";
 import * as games from "./games";
 import * as relax from "./relax";
 import * as stories from "./stories";
+import * as site from "./site";
 import * as worlds from "./worlds";
 import * as people from "./people";
 import { fileName, worksheetDocx, worksheetPdf } from "./worksheet-export";
@@ -2188,6 +2189,18 @@ const putBilling: Handler = async ({ request }) => {
 
 const ROUTES: Array<[method: string, pattern: string, access: Access, handler: Handler]> = [
   ["GET", "/health", "public", () => ({ ok: true })],
+  [
+    "POST",
+    "/waitlist",
+    "public",
+    async ({ request }) => {
+      const ip = clientIp(request);
+      rateLimit("waitlist", ip);
+      const data = await body(request);
+      await checkHuman(data.turnstileToken, "waitlist", ip);
+      site.joinWaitlist(data.email);
+    },
+  ],
   ["POST", "/auth/signup", "public", signUp],
   ["POST", "/auth/login", "public", signIn],
   ["POST", "/auth/login/code", "public", signInCode],
@@ -2303,6 +2316,10 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["POST", "/subscriptions/:id/card", "active", openCardPortal],
   ["POST", "/stripe/webhook", "public", stripeWebhook],
 
+  ["GET", "/admin/announcements", "admin", () => site.announcements()],
+  ["PUT", "/admin/announcements", "admin", async ({ request }) => site.saveAnnouncements(await body(request))],
+  ["GET", "/admin/waitlist", "admin", () => site.waitlist()],
+  ["DELETE", "/admin/waitlist/:email", "admin", ({ params }) => site.removeFromWaitlist(decodeURIComponent(params.email))],
   ["GET", "/admin/pending", "admin", listPending],
   ["POST", "/admin/accounts", "admin", addAccount],
   ["POST", "/admin/pending/:id/approve", "admin", approve],

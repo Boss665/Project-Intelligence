@@ -87,7 +87,7 @@ One admin panel covers Study, the Chat site and Worldbuilder, at `home.nightfall
 
 Nightfall Worldbuilder lives at `worldbuilder.nightfall-lightspeedai.xyz` and is served by this same app (locally: http://worldbuilder.localhost:3000). It works like the Chat site: pages in `src/app/world-app`, shown at the site's own paths by `src/proxy.ts`, with the same accounts, usage limits and admin panel.
 
-It's in private testing. Only the admin and people on the **Contributor** plan get in (set the plan on Users & access); the server refuses everyone else, and the main website still says "Coming soon". To open it to paid plans, change `planIncludes` in `src/lib/products.ts`.
+It's in private testing. Only the admin and people on the **Contributor** plan get in (set the plan on Users & access); the server refuses everyone else, and the main website says "In testing". To open it to paid plans, change `planIncludes` in `src/lib/products.ts`.
 
 | Address (on `worldbuilder.`) | Screen |
 | --- | --- |
@@ -157,9 +157,10 @@ To rename the app, change `APP_NAME` in `src/lib/config.ts`. To change colours, 
 
 ## Main website
 
-The same app also serves the main website for `nightfall-lightspeedai.xyz`. It shows every Nightfall product: Study (live, at `app.`), Chat (live, at `chat.`), and Worldbuilder (in private testing, so shown as coming soon) and Tactical Simulator (coming soon, planned at `tactical.`).
+The same app also serves the main website for `nightfall-lightspeedai.xyz`. It shows every Nightfall product: Study (waitlist, at `app.`), Chat (open, at `chat.`), Worldbuilder (in testing) and Tactical Simulator (coming soon, planned at `tactical.`).
 
 - `src/proxy.ts` checks the address each visitor asked for. On the main domain (and `www.`), `/` shows the website from `src/app/site`; any other path is sent to the same path on `app.`, so an old link such as `/login` still works.
+- On the admin panel's **Website** page you can show a maintenance or launch announcement at the top of the website, and see who joined the Study waitlist. The product statuses themselves are written in `src/app/site/page.tsx`.
 - On any other address, the website is at `/site`. Locally, open http://localhost:3000/site.
 - The domain, company name and Study address are in `src/lib/config.ts` (`MAIN_DOMAIN`, `COMPANY_NAME`, `STUDY_URL`).
 - To serve the website on other hosts (a staging domain, say), set `SITE_HOSTS` to a comma-separated list, and `APP_ORIGIN` to where app paths should go.

@@ -1021,3 +1021,15 @@ export interface SpendSettings {
   alertPercent: string;
   blockAtLimit: boolean;
 }
+
+/* ---------- the main website ---------- */
+
+export type AnnouncementKind = "maintenance" | "launch";
+
+/** The two notices the admin can put at the top of the main website. */
+export type Announcements = Record<AnnouncementKind, { on: boolean; message: string }>;
+
+export interface WaitlistEntry {
+  email: string;
+  joinedAt: string;
+}
