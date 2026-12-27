@@ -55,6 +55,7 @@ export function WaitlistForm() {
           type="email"
           autoComplete="email"
           required
+          disabled={busy}
           value={email}
           onChange={(e) => {
             setEmail(e.target.value);

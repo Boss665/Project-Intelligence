@@ -11,6 +11,7 @@
 import { DEFAULT_PROMPTS } from "./prompts";
 import type {
   AdminLogEntry,
+  AnnouncementEdits,
   Announcements,
   WaitlistEntry,
   QuestionTemplate,
@@ -700,6 +701,6 @@ export const saveSpendSettings = (settings: SpendSettings) => call<SpendSettings
 
 export const joinWaitlist = (input: { email: string; turnstileToken: string }) => call<{ ok: true }>("POST", "/waitlist", input, true);
 export const getAnnouncements = () => get<Announcements>("/admin/announcements");
-export const saveAnnouncements = (changes: Partial<Announcements>) => call<Announcements>("PUT", "/admin/announcements", changes, true);
+export const saveAnnouncements = (edits: AnnouncementEdits) => call<Announcements>("PUT", "/admin/announcements", edits, true);
 export const getWaitlist = () => get<WaitlistEntry[]>("/admin/waitlist");
 export const removeFromWaitlist = (id: string) => call<{ ok: true }>("DELETE", `/admin/waitlist/${id}`, undefined, true);

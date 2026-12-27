@@ -5,7 +5,7 @@ import useSWR from "swr";
 import { Button, EmptyState, ErrorNote, List, ListRow, LoadingRows, Page, PageHeader, StatusNote } from "@/components/ui/core";
 import { SwitchRow, Textarea } from "@/components/ui/form";
 import { getAnnouncements, getWaitlist, keys, problemText, removeFromWaitlist, saveAnnouncements } from "@/lib/api";
-import type { AnnouncementKind, Announcements, WaitlistEntry } from "@/lib/types";
+import type { Announcement, AnnouncementEdits, AnnouncementKind, WaitlistEntry } from "@/lib/types";
 
 const KINDS: Array<{ kind: AnnouncementKind; title: string; example: string }> = [
   { kind: "maintenance", title: "Maintenance", example: "Study and Chat will be down on Saturday from 10pm to 11pm." },
@@ -25,19 +25,19 @@ export function WebsiteScreen() {
 
 function AnnouncementsForm() {
   const { data, error, mutate } = useSWR(keys.announcements, getAnnouncements);
-  const [edits, setEdits] = useState<Partial<Announcements>>({});
+  const [edits, setEdits] = useState<AnnouncementEdits>({});
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [problem, setProblem] = useState("");
   const value = data && { ...data, ...edits };
 
   if (error) return <ErrorNote>Couldn&apos;t load the announcements.</ErrorNote>;
-  if (!value) return <LoadingRows count={2} />;
+  if (!data || !value) return <LoadingRows count={2} />;
 
-  const change = (kind: AnnouncementKind, patch: Partial<Announcements[AnnouncementKind]>) => {
+  const change = (kind: AnnouncementKind, patch: Partial<Announcement>) => {
     setSaved(false);
     setProblem("");
-    setEdits({ ...edits, [kind]: { ...value[kind], ...patch } });
+    setEdits({ ...edits, [kind]: { was: data[kind], ...value[kind], ...patch } });
   };
 
   async function save() {

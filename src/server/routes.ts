@@ -2196,6 +2196,11 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
     async ({ request }) => {
       const ip = clientIp(request);
       rateLimit("waitlist", ip);
+      // Anyone can write to this list, so the live site only takes sign-ups it can check for bots.
+      if (process.env.NODE_ENV === "production" && !process.env.TURNSTILE_SECRET_KEY?.trim()) {
+        console.error("[waitlist] Refused: set TURNSTILE_SECRET_KEY to open the waitlist (DEPLOY.md, step 8).");
+        throw new HttpError(503, `The waitlist form isn't working just now. Email ${ACCESS_EMAIL} to join.`);
+      }
       const data = await body(request);
       await checkHuman(data.turnstileToken, "waitlist", ip);
       site.joinWaitlist(data.email);

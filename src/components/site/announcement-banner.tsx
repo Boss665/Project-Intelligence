@@ -10,20 +10,21 @@ const KINDS = [
 /** The admin's announcements, read on each visit so a change shows without a rebuild. */
 export async function AnnouncementBanner() {
   await connection();
-  let current: ReturnType<typeof announcements>;
+  let shown;
   try {
-    current = announcements();
+    const current = announcements();
+    shown = KINDS.filter(({ kind }) => current[kind].on).map((item) => ({ ...item, message: current[item.kind].message }));
   } catch (error) {
     // The website matters more than its banner.
     console.error("[site] Couldn't read the announcements:", error);
     return null;
   }
-  return KINDS.filter(({ kind }) => current[kind].on).map(({ kind, label, icon: Icon, tone }) => (
+  return shown.map(({ kind, label, icon: Icon, tone, message }) => (
     <div key={kind} role="status" className={`flex items-start justify-center gap-2.5 border-b border-line px-5 py-2.5 text-[14px] ${tone}`}>
       <Icon size={16} aria-hidden="true" className="mt-0.5 shrink-0" />
       <p className="min-w-0 break-words">
         <span className="font-semibold">{label}: </span>
-        {current[kind].message}
+        {message}
       </p>
     </div>
   ));
