@@ -31,6 +31,8 @@ export const RATE_LIMITS = {
   aiIp: 150,
   /** File uploads and worksheet downloads per account: these are heavy to process. */
   files: 6,
+  /** Joining the Study waitlist, per address: it needs no account. */
+  waitlist: 6,
 } as const;
 
 export type RateBucket = keyof typeof RATE_LIMITS;

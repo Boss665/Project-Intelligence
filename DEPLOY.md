@@ -522,7 +522,7 @@ cd /opt/routing-stack && docker compose up -d web
 | `APP_SECRET` | Optional. The secret that encrypts saved API keys. Leave it out and the app makes one and keeps it in the data volume, which is the simplest choice. |
 | `STRIPE_SECRET_KEY` | The Stripe secret key (`sk_live_…`), for online payments by PayNow or card (see [online payments](#online-payments-stripe)). Without it only the manual PayNow transfer is offered. |
 | `STRIPE_WEBHOOK_SECRET` | The signing secret (`whsec_…`) of the Stripe webhook that tells the app a payment went through. |
-| `TURNSTILE_SECRET_KEY` | The Cloudflare Turnstile **secret** key, which checks that sign-ins and sign-ups come from a person, not a bot (see [Turnstile](#turnstile-bot-check-on-sign-in-and-sign-up)). Without it the check is skipped. |
+| `TURNSTILE_SECRET_KEY` | The Cloudflare Turnstile **secret** key, which checks that sign-ins and sign-ups come from a person, not a bot (see [Turnstile](#turnstile-bot-check-on-sign-in-and-sign-up)). Without it the check is skipped, and the Study waitlist form on the main website is closed. |
 | `CLIENT_IP_HEADER` | Optional. Where to read a visitor's real address for rate limits. Leave it out behind Caddy alone. For Cloudflare, use `x-nightfall-client-ip` only after the trusted Caddy configuration is live (see [step 10](#10-only-accept-traffic-from-cloudflare-authenticated-origin-pulls)). |
 | `ADMIN_REQUIRE_2FA` | Optional. `1` (the default in production) keeps the admin panel locked until the admin turns on two-step sign-in; `0` doesn't (see [step 11](#11-lock-down-the-admin-panel)). |
 | `ADMIN_SESSION_HOURS` | Optional. How long an admin sign-in lasts, in hours. Defaults to `12`. |

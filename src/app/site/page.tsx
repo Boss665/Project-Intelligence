@@ -11,28 +11,29 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment, type CSSProperties, type ReactNode } from "react";
+import { Fragment, Suspense, type CSSProperties, type ReactNode } from "react";
 import { BrandMark } from "@/components/brand";
 import { NightSky } from "@/components/night-sky";
 import { ShootingStars } from "@/components/shooting-stars";
+import { AnnouncementBanner } from "@/components/site/announcement-banner";
 import { ArtStage, BackToStars, Constellation, LightspeedButton } from "@/components/site/motion";
 import { ContourMap, HexRadar } from "@/components/site/product-art";
 import { StudyPreview } from "@/components/site/study-preview";
+import { WaitlistForm } from "@/components/site/waitlist-form";
 import { WarpField } from "@/components/site/warp-field";
 import { buttonClass } from "@/components/ui/core";
 import { cn } from "@/lib/cn";
 import { APP_NAME, CHAT_NAME, CHAT_URL, COMPANY_NAME, MAIN_DOMAIN, STUDY_URL, testLaunch } from "@/lib/config";
 
-/** During the test launch Study covers Primary only, products say "Test launch", and accounts are asked for by email. */
+/** During the test launch Study covers Primary only, and accounts are asked for by email. */
 const TEST = testLaunch();
 const STUDY_LEVELS = TEST ? "Primary 1 to 6, with Secondary and JC coming soon" : "Primary 1 to JC 2";
-const LIVE = TEST ? "Test launch" : "Live";
 const ASK = TEST ? "Request access" : "Ask for an account";
 
 export const metadata: Metadata = {
   title: { absolute: `${COMPANY_NAME}: Study, Worldbuilder and Tactical Simulator` },
   description:
-    `Nightfall builds focused AI tools. Nightfall Study is open ${TEST ? "for testing" : "now"} for students in Singapore, ${STUDY_LEVELS}. Worldbuilder and Tactical Simulator are coming soon.`,
+    `Nightfall builds focused AI tools. Nightfall Chat is open, Nightfall Study has a waitlist for students in Singapore, Worldbuilder is in testing and Tactical Simulator is coming soon.`,
 };
 
 /*
@@ -47,9 +48,9 @@ export const metadata: Metadata = {
 */
 
 const PRODUCTS = [
-  { name: "Study", status: LIVE, host: `app.${MAIN_DOMAIN}`, colour: "var(--color-accent)", href: "#study" },
-  { name: "Chat", status: LIVE, host: `chat.${MAIN_DOMAIN}`, colour: "var(--color-chat)", href: "#chat" },
-  { name: "Worldbuilder", status: "Coming soon", host: `worldbuilder.${MAIN_DOMAIN}`, colour: "var(--color-world)", href: "#worldbuilder" },
+  { name: "Study", status: "Waitlist", host: `app.${MAIN_DOMAIN}`, colour: "var(--color-accent)", href: "#study" },
+  { name: "Chat", status: "Open", host: `chat.${MAIN_DOMAIN}`, colour: "var(--color-chat)", href: "#chat" },
+  { name: "Worldbuilder", status: "In testing", host: `worldbuilder.${MAIN_DOMAIN}`, colour: "var(--color-world)", href: "#worldbuilder" },
   { name: "Tactical Simulator", status: "Coming soon", host: `tactical.${MAIN_DOMAIN}`, colour: "var(--color-tactical)", href: "#tactical" },
 ];
 
@@ -84,6 +85,9 @@ export default function SitePage() {
   return (
     <div className="flex min-h-dvh flex-col bg-canvas">
       <SiteHeader />
+      <Suspense>
+        <AnnouncementBanner />
+      </Suspense>
       <main className="flex flex-col">
         <Hero />
         <Products />
@@ -132,12 +136,12 @@ function Hero() {
         <div className="flex max-w-[800px] flex-col gap-6">
           <HeroHeading />
           <p className="rise-in max-w-[58ch] text-[17px] leading-relaxed text-ink/80 [--i:5] sm:text-[18.5px]">
-            Nightfall makes focused AI tools that do one job well. Study is open {TEST ? "for testing" : "now"} for students in Singapore,
-            from {STUDY_LEVELS}. Worldbuilder and Tactical Simulator are on their way.
+            Nightfall makes focused AI tools that do one job well. Chat is open, Study has a waitlist for students in Singapore,
+            Worldbuilder is in testing and Tactical Simulator is on its way.
           </p>
           <div className="rise-in flex flex-wrap gap-3 pt-2 [--i:6]">
-            <a href={STUDY_URL} className={cn(buttonClass("primary"), "min-h-12 px-5 text-[15.5px]")}>
-              Open {APP_NAME}
+            <a href="#waitlist" className={cn(buttonClass("primary"), "min-h-12 px-5 text-[15.5px]")}>
+              Join the Study waitlist
               <ArrowRight size={18} aria-hidden="true" />
             </a>
             <a href="#products" className={cn(buttonClass("ghost"), "glass min-h-12 px-5 text-[15.5px]")}>
@@ -154,7 +158,7 @@ function Hero() {
                 <a href={product.href} className="group flex h-full flex-col gap-1.5 px-5 py-4 transition-colors hover:bg-white/[0.03]">
                   <span className="flex items-center justify-between gap-3">
                     <span className="font-display text-[16px] font-semibold">{product.name}</span>
-                    <StatusLight colour={product.colour} live={product.status === LIVE}>
+                    <StatusLight colour={product.colour} live={product.status !== "Coming soon"}>
                       {product.status}
                     </StatusLight>
                   </span>
@@ -246,7 +250,7 @@ function Products() {
       <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-10 px-5 py-20 sm:px-8 sm:py-28">
         <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
           <SectionHeading title="Every tool, one night sky.">
-            Each product has its own address under {MAIN_DOMAIN}, and one account works on all of them. Two are ready; two are being built.
+            Each product has its own address under {MAIN_DOMAIN}, and one account works on all of them. Chat is open, Study has a waitlist, Worldbuilder is in testing and Tactical Simulator is being built.
           </SectionHeading>
           <Constellation className="shrink-0 self-center lg:-mb-2 lg:self-end" />
         </div>
@@ -255,23 +259,27 @@ function Products() {
         <ChatCard />
 
         <div className="grid gap-5 lg:grid-cols-2">
-          <ComingSoonCard
+          <ProductCard
+            status="In testing"
+            listTitle="Being tested"
             id="worldbuilder"
             name="Worldbuilder"
             host={`worldbuilder.${MAIN_DOMAIN}`}
             colour="var(--color-world)"
             art={<ContourMap />}
             summary="Build settings for stories and games with an AI that keeps track of your world: its maps, peoples, histories and rules."
-            plans={["Maps with regions, routes and landmarks", "A canon the AI checks new ideas against", "Timelines, factions and family trees"]}
+            points={["Maps with regions, routes and landmarks", "A wiki the AI checks for contradictions", "Timelines, storyboards and writing"]}
           />
-          <ComingSoonCard
+          <ProductCard
+            status="Coming soon"
+            listTitle="Planned"
             id="tactical"
             name="Tactical Simulator"
             host={`tactical.${MAIN_DOMAIN}`}
             colour="var(--color-tactical)"
             art={<HexRadar />}
             summary="Set up a scenario on a hex map, play it turn by turn against an AI opponent, then replay every move to see what worked."
-            plans={["Hex maps with terrain and line of sight", "An AI opponent that adapts to your plan", "Turn-by-turn replays and after-action notes"]}
+            points={["Hex maps with terrain and line of sight", "An AI opponent that adapts to your plan", "Turn-by-turn replays and after-action notes"]}
           />
         </div>
       </div>
@@ -306,7 +314,7 @@ function StudyCard() {
               </div>
               <span className="ml-auto">
                 <StatusLight colour="var(--color-accent)" live>
-                  {LIVE}
+                  Waitlist
                 </StatusLight>
               </span>
             </div>
@@ -328,14 +336,14 @@ function StudyCard() {
               </li>
             ))}
           </ul>
-          <div className="flex flex-wrap gap-3 pt-1">
-            <a href={STUDY_URL} className={cn(buttonClass("primary"), "min-h-12 px-5")}>
-              Open {APP_NAME}
-              <ArrowRight size={18} aria-hidden="true" />
-            </a>
-            <a href={`${STUDY_URL}/signup`} className={cn(buttonClass("ghost"), "min-h-12 px-5")}>
-              {ASK}
-            </a>
+          <div id="waitlist" className="flex scroll-mt-24 flex-col gap-3 pt-1">
+            <WaitlistForm />
+            <p className="text-[14px] text-muted">
+              Already have an account?{" "}
+              <a href={`${STUDY_URL}/login`} className="font-medium text-ink underline underline-offset-4">
+                Sign in
+              </a>
+            </p>
           </div>
         </div>
         <StudyPreview />
@@ -346,7 +354,7 @@ function StudyCard() {
 
 const CHAT_POINTS = ["Questions, explanations and everyday advice", "Drafts of messages, emails and stories", "Your recent chats, kept for a week"];
 
-/** The Chat site: live, so it has buttons, but no product art. */
+/** The Chat site: open, so it has buttons, but no product art. */
 function ChatCard() {
   return (
     <article id="chat" className="surface relative flex scroll-mt-24 flex-col gap-6 overflow-hidden rounded-[24px] border border-line p-6 sm:p-8 lg:flex-row lg:items-center lg:gap-10">
@@ -359,7 +367,7 @@ function ChatCard() {
           </div>
           <span className="ml-auto">
             <StatusLight colour="var(--color-chat)" live>
-              {LIVE}
+              Open
             </StatusLight>
           </span>
         </div>
@@ -388,22 +396,27 @@ function ChatCard() {
   );
 }
 
-function ComingSoonCard({
+/** A product that can't be opened from here yet. */
+function ProductCard({
+  status,
+  listTitle,
   id,
   name,
   host,
   colour,
   art,
   summary,
-  plans,
+  points,
 }: {
+  status: string;
+  listTitle: string;
   id: string;
   name: string;
   host: string;
   colour: string;
   art: ReactNode;
   summary: string;
-  plans: string[];
+  points: string[];
 }) {
   return (
     <article id={id} className="surface group relative flex scroll-mt-24 flex-col overflow-hidden rounded-[24px] border border-line">
@@ -413,7 +426,7 @@ function ComingSoonCard({
           className="eyebrow glass absolute top-4 left-4 rounded-full border px-3 py-1.5 text-[10.5px]"
           style={{ borderColor: `color-mix(in oklch, ${colour} 45%, transparent)`, color: colour }}
         >
-          Coming soon
+          {status}
         </span>
       </div>
       <div className="flex flex-1 flex-col gap-5 p-6 sm:p-8">
@@ -426,12 +439,12 @@ function ComingSoonCard({
         </div>
         <p className="text-[15.5px] leading-relaxed text-ink/85">{summary}</p>
         <div className="mt-auto flex flex-col gap-2.5 border-t border-line pt-5">
-          <span className="eyebrow text-[10.5px] text-silver-dim">Planned</span>
+          <span className="eyebrow text-[10.5px] text-silver-dim">{listTitle}</span>
           <ul className="flex flex-col gap-2">
-            {plans.map((plan) => (
-              <li key={plan} className="flex items-start gap-2.5 text-[14.5px] text-ink/85">
+            {points.map((point) => (
+              <li key={point} className="flex items-start gap-2.5 text-[14.5px] text-ink/85">
                 <span aria-hidden="true" className="mt-[7px] size-1.5 shrink-0 rotate-45" style={{ background: colour }} />
-                {plan}
+                {point}
               </li>
             ))}
           </ul>
@@ -492,7 +505,7 @@ function SiteFooter() {
               {APP_NAME}
               <ArrowUpRight size={14} aria-hidden="true" />
             </a>
-            <span className="text-muted">Worldbuilder · soon</span>
+            <span className="text-muted">Worldbuilder · in testing</span>
             <span className="text-muted">Tactical Simulator · soon</span>
           </nav>
         </div>

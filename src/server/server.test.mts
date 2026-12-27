@@ -4134,3 +4134,50 @@ test("looking up a student's practice uses an index", () => {
   const plan = db().prepare("EXPLAIN QUERY PLAN SELECT * FROM practice_sessions WHERE user_id = 'x' ORDER BY started_at").all() as Array<{ detail: string }>;
   assert.match(plan[0].detail, /practice_sessions_by_user/);
 });
+
+test("the waitlist takes an email once, and only the admin sees it or sets announcements", async () => {
+  const ip = "203.0.113.90";
+  for (let i = 0; i < 2; i++) assert.equal((await api("POST", "waitlist", { json: { email: " Wait@Example.com " }, ip })).status, 200);
+  assert.equal((await api("POST", "waitlist", { json: { email: "nope" }, ip })).status, 400);
+  const rows = db().prepare("SELECT email FROM waitlist").all() as Array<{ email: string }>;
+  assert.deepEqual(rows.map((r) => r.email), ["wait@example.com"]);
+
+  assert.equal((await api("GET", "admin/waitlist", { cookie: cookieFor(addStudent()), ip })).status, 403);
+  assert.equal((await api("PUT", "admin/announcements", { json: {}, ip })).status, 401);
+  const admin = db().prepare("SELECT id FROM users WHERE role = 'admin'").get() as { id: string };
+  const cookie = cookieFor(admin.id);
+  const off = { on: false, message: "" };
+  const blank = { maintenance: { on: true, message: " ", was: off } };
+  assert.equal((await api("PUT", "admin/announcements", { cookie, json: blank, ip })).status, 400);
+
+  // Saving one announcement leaves the other as it is.
+  const maintenance = { on: true, message: "Down at 10pm" };
+  const launch = { on: true, message: "Open now" };
+  await api("PUT", "admin/announcements", { cookie, json: { maintenance: { ...maintenance, was: off } }, ip });
+  const both = await api("PUT", "admin/announcements", { cookie, json: { launch: { ...launch, was: off } }, ip });
+  assert.deepEqual(await both.json(), { maintenance, launch });
+
+  // A tab opened before the notice was taken down can't put it back.
+  assert.equal((await api("PUT", "admin/announcements", { cookie, json: { maintenance: { ...off, was: maintenance } }, ip })).status, 200);
+  const stale = { maintenance: { on: true, message: "Down at 11pm", was: maintenance } };
+  assert.equal((await api("PUT", "admin/announcements", { cookie, json: stale, ip })).status, 409);
+  assert.deepEqual(await (await api("GET", "admin/announcements", { cookie, ip })).json(), { maintenance: off, launch });
+
+  // The live site takes no unchecked sign-ups.
+  const mode = process.env.NODE_ENV;
+  try {
+    Object.assign(process.env, { NODE_ENV: "production" });
+    assert.equal((await api("POST", "waitlist", { json: { email: "bot@example.com" }, ip })).status, 503);
+  } finally {
+    if (mode === undefined) Reflect.deleteProperty(process.env, "NODE_ENV");
+    else Object.assign(process.env, { NODE_ENV: mode });
+  }
+
+  // Removing someone doesn't leave their email in the access log.
+  const [entry] = (await (await api("GET", "admin/waitlist", { cookie, ip })).json()) as Array<{ id: string }>;
+  assert.equal((await api("DELETE", `admin/waitlist/${entry.id}`, { cookie, ip })).status, 200);
+  assert.deepEqual(await (await api("GET", "admin/waitlist", { cookie, ip })).json(), []);
+  const log = db().prepare("SELECT * FROM admin_log").all();
+  assert.ok(JSON.stringify(log).includes(entry.id));
+  assert.ok(!JSON.stringify(log).includes("wait@example.com"));
+});
