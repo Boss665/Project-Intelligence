@@ -404,7 +404,8 @@ CREATE INDEX IF NOT EXISTS world_members_by_user ON world_members (user_id);
 CREATE INDEX IF NOT EXISTS world_members_by_email ON world_members (email);
 -- Someone's personal dictionary, shared by all their worlds.
 CREATE TABLE IF NOT EXISTS waitlist (
-  email TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS world_words (

@@ -3,6 +3,7 @@ import type { Announcements, WaitlistEntry } from "@/lib/types";
 import { db, getSetting, setSetting } from "./db";
 import { EMAIL } from "./signup-checks";
 import { HttpError } from "./auth";
+import { newId } from "./crypto";
 import { formatDate } from "./time";
 
 export const MAX_ANNOUNCEMENT_CHARS = 200;
@@ -11,8 +12,11 @@ export function announcements(): Announcements {
   return getSetting<Announcements | undefined>("announcements") ?? { maintenance: { on: false, message: "" }, launch: { on: false, message: "" } };
 }
 
+/** Changes only the announcements sent, so saving one can't undo a change to the other made in another tab. */
 export function saveAnnouncements(input: Record<string, unknown>): Announcements {
+  const current = announcements();
   const clean = (kind: keyof Announcements) => {
+    if (input[kind] === undefined) return current[kind];
     const value = (input[kind] ?? {}) as { on?: unknown; message?: unknown };
     const message = typeof value.message === "string" ? value.message.trim() : "";
     const on = value.on === true;
@@ -29,14 +33,15 @@ export function saveAnnouncements(input: Record<string, unknown>): Announcements
 export function joinWaitlist(input: unknown) {
   const email = typeof input === "string" ? input.trim().toLowerCase() : "";
   if (email.length > 254 || !EMAIL.test(email)) throw new HttpError(400, "Enter a valid email address.");
-  db().prepare("INSERT OR IGNORE INTO waitlist (email, created_at) VALUES (?, ?)").run(email, Date.now());
+  db().prepare("INSERT INTO waitlist (id, email, created_at) VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING").run(newId("w"), email, Date.now());
 }
 
 export function waitlist(): WaitlistEntry[] {
-  const rows = db().prepare("SELECT email, created_at FROM waitlist ORDER BY created_at DESC").all() as Array<{ email: string; created_at: number }>;
-  return rows.map((row) => ({ email: row.email, joinedAt: formatDate(row.created_at) }));
+  const rows = db().prepare("SELECT id, email, created_at FROM waitlist ORDER BY created_at DESC").all() as Array<{ id: string; email: string; created_at: number }>;
+  return rows.map((row) => ({ id: row.id, email: row.email, joinedAt: formatDate(row.created_at) }));
 }
 
-export function removeFromWaitlist(email: string) {
-  db().prepare("DELETE FROM waitlist WHERE email = ?").run(email);
+/** By ID, not email: the access log records the address of each admin request, and must not keep the person's email. */
+export function removeFromWaitlist(id: string) {
+  db().prepare("DELETE FROM waitlist WHERE id = ?").run(id);
 }

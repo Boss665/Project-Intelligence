@@ -1030,6 +1030,7 @@ export type AnnouncementKind = "maintenance" | "launch";
 export type Announcements = Record<AnnouncementKind, { on: boolean; message: string }>;
 
 export interface WaitlistEntry {
+  id: string;
   email: string;
   joinedAt: string;
 }

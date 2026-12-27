@@ -4148,4 +4148,19 @@ test("the waitlist takes an email once, and only the admin sees it or sets annou
   const cookie = cookieFor(admin.id);
   const blank = { maintenance: { on: true, message: " " }, launch: { on: false, message: "" } };
   assert.equal((await api("PUT", "admin/announcements", { cookie, json: blank, ip })).status, 400);
+
+  // Saving one announcement leaves the other as it is.
+  const maintenance = { on: true, message: "Down at 10pm" };
+  const launch = { on: true, message: "Open now" };
+  await api("PUT", "admin/announcements", { cookie, json: { maintenance }, ip });
+  const both = await api("PUT", "admin/announcements", { cookie, json: { launch }, ip });
+  assert.deepEqual(await both.json(), { maintenance, launch });
+
+  // Removing someone doesn't leave their email in the access log.
+  const [entry] = (await (await api("GET", "admin/waitlist", { cookie, ip })).json()) as Array<{ id: string }>;
+  assert.equal((await api("DELETE", `admin/waitlist/${entry.id}`, { cookie, ip })).status, 200);
+  assert.deepEqual(await (await api("GET", "admin/waitlist", { cookie, ip })).json(), []);
+  const log = db().prepare("SELECT * FROM admin_log").all();
+  assert.ok(JSON.stringify(log).includes(entry.id));
+  assert.ok(!JSON.stringify(log).includes("wait@example.com"));
 });

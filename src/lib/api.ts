@@ -196,6 +196,11 @@ async function call<T>(method: string, path: string, data?: unknown, quiet = fal
   return (await response.json()) as T;
 }
 
+/** What to tell someone when a call fails: the server's own message, or that it couldn't be reached. */
+export function problemText(error: unknown) {
+  return error instanceof Error && "code" in error ? error.message : "Couldn't reach the server. Check your connection and try again.";
+}
+
 const get = <T,>(path: string) => call<T>("GET", path);
 
 /* ---------- signing in and out ---------- */
@@ -695,6 +700,6 @@ export const saveSpendSettings = (settings: SpendSettings) => call<SpendSettings
 
 export const joinWaitlist = (input: { email: string; turnstileToken: string }) => call<{ ok: true }>("POST", "/waitlist", input, true);
 export const getAnnouncements = () => get<Announcements>("/admin/announcements");
-export const saveAnnouncements = (value: Announcements) => call<Announcements>("PUT", "/admin/announcements", value);
+export const saveAnnouncements = (changes: Partial<Announcements>) => call<Announcements>("PUT", "/admin/announcements", changes, true);
 export const getWaitlist = () => get<WaitlistEntry[]>("/admin/waitlist");
-export const removeFromWaitlist = (email: string) => call<{ ok: true }>("DELETE", `/admin/waitlist/${encodeURIComponent(email)}`);
+export const removeFromWaitlist = (id: string) => call<{ ok: true }>("DELETE", `/admin/waitlist/${id}`, undefined, true);

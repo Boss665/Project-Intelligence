@@ -2319,7 +2319,7 @@ const ROUTES: Array<[method: string, pattern: string, access: Access, handler: H
   ["GET", "/admin/announcements", "admin", () => site.announcements()],
   ["PUT", "/admin/announcements", "admin", async ({ request }) => site.saveAnnouncements(await body(request))],
   ["GET", "/admin/waitlist", "admin", () => site.waitlist()],
-  ["DELETE", "/admin/waitlist/:email", "admin", ({ params }) => site.removeFromWaitlist(decodeURIComponent(params.email))],
+  ["DELETE", "/admin/waitlist/:id", "admin", ({ params }) => site.removeFromWaitlist(params.id)],
   ["GET", "/admin/pending", "admin", listPending],
   ["POST", "/admin/accounts", "admin", addAccount],
   ["POST", "/admin/pending/:id/approve", "admin", approve],

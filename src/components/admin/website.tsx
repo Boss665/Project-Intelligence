@@ -4,8 +4,8 @@ import { useState } from "react";
 import useSWR from "swr";
 import { Button, EmptyState, ErrorNote, List, ListRow, LoadingRows, Page, PageHeader, StatusNote } from "@/components/ui/core";
 import { SwitchRow, Textarea } from "@/components/ui/form";
-import { getAnnouncements, getWaitlist, keys, removeFromWaitlist, saveAnnouncements } from "@/lib/api";
-import type { AnnouncementKind, Announcements } from "@/lib/types";
+import { getAnnouncements, getWaitlist, keys, problemText, removeFromWaitlist, saveAnnouncements } from "@/lib/api";
+import type { AnnouncementKind, Announcements, WaitlistEntry } from "@/lib/types";
 
 const KINDS: Array<{ kind: AnnouncementKind; title: string; example: string }> = [
   { kind: "maintenance", title: "Maintenance", example: "Study and Chat will be down on Saturday from 10pm to 11pm." },
@@ -25,28 +25,30 @@ export function WebsiteScreen() {
 
 function AnnouncementsForm() {
   const { data, error, mutate } = useSWR(keys.announcements, getAnnouncements);
-  const [edits, setEdits] = useState<Announcements | null>(null);
+  const [edits, setEdits] = useState<Partial<Announcements>>({});
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
-  const value = edits ?? data;
+  const [problem, setProblem] = useState("");
+  const value = data && { ...data, ...edits };
 
   if (error) return <ErrorNote>Couldn&apos;t load the announcements.</ErrorNote>;
   if (!value) return <LoadingRows count={2} />;
 
   const change = (kind: AnnouncementKind, patch: Partial<Announcements[AnnouncementKind]>) => {
     setSaved(false);
-    setEdits({ ...value, [kind]: { ...value[kind], ...patch } });
+    setProblem("");
+    setEdits({ ...edits, [kind]: { ...value[kind], ...patch } });
   };
 
   async function save() {
-    if (!value) return;
     setBusy(true);
+    setProblem("");
     try {
-      await mutate(await saveAnnouncements(value), { revalidate: false });
-      setEdits(null);
+      await mutate(await saveAnnouncements(edits), { revalidate: false });
+      setEdits({});
       setSaved(true);
-    } catch {
-      // The error toast already says why.
+    } catch (e) {
+      setProblem(problemText(e));
     }
     setBusy(false);
   }
@@ -58,11 +60,13 @@ function AnnouncementsForm() {
           <SwitchRow
             title={`Show the ${title.toLowerCase()} announcement`}
             checked={value[kind].on}
+            disabled={busy}
             onChange={(on) => change(kind, { on })}
           />
           <Textarea
             aria-label={`${title} message`}
             rows={2}
+            disabled={busy}
             maxLength={200}
             placeholder={example}
             value={value[kind].message}
@@ -70,8 +74,9 @@ function AnnouncementsForm() {
           />
         </div>
       ))}
+      {problem && <ErrorNote>{problem}</ErrorNote>}
       <div className="flex items-center gap-3">
-        <Button variant="primary" onClick={save} disabled={busy || !edits}>
+        <Button variant="primary" onClick={save} disabled={busy || Object.keys(edits).length === 0}>
           {busy ? "Saving…" : "Save announcements"}
         </Button>
         <StatusNote tone="good">{saved ? "Saved. The website shows it now." : ""}</StatusNote>
@@ -83,11 +88,28 @@ function AnnouncementsForm() {
 function Waitlist() {
   const { data, error, isLoading, mutate } = useSWR(keys.waitlist, getWaitlist);
   const [copied, setCopied] = useState(false);
+  const [problem, setProblem] = useState("");
 
-  async function remove(email: string) {
-    if (!window.confirm(`Remove ${email} from the waitlist?`)) return;
-    await removeFromWaitlist(email).catch(() => {});
-    await mutate();
+  async function remove(entry: WaitlistEntry) {
+    if (!window.confirm(`Remove ${entry.email} from the waitlist?`)) return;
+    setProblem("");
+    try {
+      await removeFromWaitlist(entry.id);
+      await mutate();
+    } catch (e) {
+      setProblem(problemText(e));
+    }
+  }
+
+  async function copyAll(entries: WaitlistEntry[]) {
+    setProblem("");
+    setCopied(false);
+    try {
+      await navigator.clipboard.writeText(entries.map((entry) => entry.email).join(", "));
+      setCopied(true);
+    } catch {
+      setProblem("Couldn't copy the emails. Allow clipboard access for this site, then try again.");
+    }
   }
 
   return (
@@ -95,22 +117,20 @@ function Waitlist() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-display text-lg font-semibold">Study waitlist{data ? ` (${data.length})` : ""}</h2>
         {data && data.length > 0 && (
-          <Button
-            size="sm"
-            onClick={() => navigator.clipboard.writeText(data.map((entry) => entry.email).join(", ")).then(() => setCopied(true))}
-          >
+          <Button size="sm" onClick={() => copyAll(data)}>
             {copied ? "Copied" : "Copy all emails"}
           </Button>
         )}
       </div>
+      {problem && <ErrorNote>{problem}</ErrorNote>}
       {error && <ErrorNote>Couldn&apos;t load the waitlist.</ErrorNote>}
       {isLoading && <LoadingRows count={3} />}
       {data && data.length === 0 && <EmptyState>Nobody has joined yet.</EmptyState>}
       {data && data.length > 0 && (
         <List>
           {data.map((entry) => (
-            <ListRow key={entry.email} title={entry.email} meta={`Joined ${entry.joinedAt}`}>
-              <Button size="sm" onClick={() => remove(entry.email)}>
+            <ListRow key={entry.id} title={entry.email} meta={`Joined ${entry.joinedAt}`}>
+              <Button size="sm" onClick={() => remove(entry)}>
                 Remove
               </Button>
             </ListRow>
