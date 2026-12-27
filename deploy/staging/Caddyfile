@@ -1,0 +1,3 @@
+staging.nightfall-lightspeedai.xyz, app.staging.nightfall-lightspeedai.xyz, chat.staging.nightfall-lightspeedai.xyz, home.staging.nightfall-lightspeedai.xyz, worldbuilder.staging.nightfall-lightspeedai.xyz {
+	reverse_proxy web:3000
+}

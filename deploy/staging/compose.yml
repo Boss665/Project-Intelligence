@@ -1,0 +1,20 @@
+# A throwaway copy of the app for security testing, on its own server. See README.md.
+services:
+  web:
+    build: ../..
+    restart: unless-stopped
+    env_file: ./web.env
+    volumes:
+      - web-data:/data
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+volumes:
+  web-data:
+  caddy-data:
